@@ -44,6 +44,19 @@ int pf_cookfile_finish(double start_wall, double end_wall, double auger_on_s, do
 	cJSON_AddNumberToObject(metrics, "pellets_g", auger_on_s * pf_set_num("globals.augerrate", 0.3));
 	cJSON_AddNumberToObject(metrics, "max_pit", pf_from_c(max_pit_c, pf_settings_units()));
 	cJSON *hist = pf_db_history_query(start_wall, end_wall, 0);
+	/* The database is Celsius; the file says which unit it is in, so its chart has to be in that
+	 * unit too. It went in as it came out, under a label that said Fahrenheit, and a saved 225 F
+	 * cook opened with the pit drawn at 107 "F". `history_units` marks a file written since, so the
+	 * page can still put an older one right. */
+	if (pf_settings_units() == PF_UNITS_F) {
+		cJSON *it, *pr;
+		cJSON_ArrayForEach(it, cJSON_GetObjectItem(hist, "setpoint")) if (cJSON_IsNumber(it) && it->valuedouble > 0) cJSON_SetNumberValue(it, pf_c_to_f(it->valuedouble));
+		cJSON_ArrayForEach(pr, cJSON_GetObjectItem(hist, "probes")) {
+			cJSON_ArrayForEach(it, cJSON_GetObjectItem(pr, "temp")) if (cJSON_IsNumber(it)) cJSON_SetNumberValue(it, pf_c_to_f(it->valuedouble));
+			cJSON_ArrayForEach(it, cJSON_GetObjectItem(pr, "target")) if (cJSON_IsNumber(it) && it->valuedouble > 0) cJSON_SetNumberValue(it, pf_c_to_f(it->valuedouble));
+		}
+	}
+	cJSON_AddStringToObject(file, "history_units", pf_settings_units() == PF_UNITS_C ? "C" : "F");
 	cJSON_AddItemToObject(file, "history", hist);
 	cJSON *evs = cJSON_CreateArray();
 	sqlite3_stmt *st;

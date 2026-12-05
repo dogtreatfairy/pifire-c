@@ -480,8 +480,11 @@ the superset.
 
 Group what belongs together and then put the groups in the order the thing actually happens, not the
 order the pages were written. Settings reads as a cook does: **Startup & Shutdown, then Hold, then
-Smoke, then Lid-Open, then Keep Warm, then Pellets** — light it, hold it or smoke it, what happens
-during, what is left afterwards. The same rule governs a page's own sections: the probe editor is
+Smoke, then Probe Targets, then Pellets** — light it, hold it or smoke it, what happens when the
+food arrives, what is left afterwards. Every other group has an order too, and none is left to the
+order its pages were written in: Hardware is the board, what is bolted to it, then what is plugged
+into it; Safety is the limits, then what happens when the fire or the power goes, then what an
+output may do; System is the grill, how the app looks, what it keeps, how it is kept up to date. The same rule governs a page's own sections: the probe editor is
 Identity, then Connection, then Visibility, because that is the order you would think about a probe
 in. A list the user scans for something wrong is ordered by urgency instead; a history is newest
 first, because there the time is the subject.
@@ -1081,12 +1084,26 @@ minutes) and carries on in the mode it was in; beyond that it goes to Error and 
 a pot that has been out that long has to be looked at before it is lit again. All three settings
 live under Safety → Power Loss, beside the other things that keep the grill from burning.
 
-## Small settings share a page; a tile's glyph follows the theme
+## There is no Misc; a tile's glyph follows the theme
 
-Auger rate, lid-open detection and keep warm are one Misc page under Cooking, each its own titled
-group, rather than three pages of one or two fields; the old routes land there. In the light theme
-every tile's glyph is white, as the theme's tiles are on a phone -- the per-colour black ink is a
-dark-theme choice and was leaking into the light one.
+A page named for having no subject is where settings go to be lost. Auger rate, lid-open detection,
+rest-to targets and keep warm were once a Misc page under Cooking, on the grounds that each was too
+small for a page of its own. Being small is a reason to join the page whose subject it shares, not
+to be filed with other small things: the auger's feed rate is on Pellets & Hopper, beside the prime
+amounts and the usage figure it produces; lid detection only ever acts in Hold, so it is a section
+of Hold Mode; and rest-to and keep warm are the two things that happen when a probe reaches its
+target, which is the Probe Targets page. The old routes land where each went. The same test moved
+"Igniter on while priming" from General to the Ignition group of Startup, and Debug Logging from
+General to the Logs page it changes -- where it takes effect at once.
+
+**A row for hardware the grill does not have is not shown.** "DC fan only" under a row on an AC-fan
+grill is a caption explaining why the row should not be there.
+
+**Stopped reads 0.** The header, the Home gauge and the panel show 0 while the grill is in Stop: it
+is how off is said, on purpose. The pit probe's own reading is on the Probes tab.
+
+In the light theme every tile's glyph is white, as the theme's tiles are on a phone -- the
+per-colour black ink is a dark-theme choice and was leaking into the light one.
 
 ## A short choice is shown whole, never as a strip to scroll
 

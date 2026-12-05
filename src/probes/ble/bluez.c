@@ -418,12 +418,25 @@ static void dev_step(pf_ble_dev *d, double now)
 			sd_bus_error err = SD_BUS_ERROR_NULL;
 			sd_bus_message *rep = NULL;
 			LOGI(TAG, "connecting to %s (%s)", d->name, d->address);
-			int r = sd_bus_call_method(g_bus, BLUEZ, d->path, "org.bluez.Device1", "Connect", &err, &rep, "");
+			/* Connect waits on the radio: for a probe that is out of range, many seconds. The table lock
+			 * is let go for the wait, because registering and unregistering take it from the control
+			 * thread when the probe settings are saved, and a control thread held here for longer than
+			 * its watchdog allows is outputs off and an abort in the middle of a cook. The slot cannot
+			 * be reused meanwhile -- it stays `used` until this thread releases it -- and the signal
+			 * handlers run on this thread, so nothing else touches it. */
+			char path[sizeof d->path];
+			pf_strlcpy(path, d->path, sizeof path);
+			pthread_mutex_unlock(&g_mu);
+			int r = sd_bus_call_method(g_bus, BLUEZ, path, "org.bluez.Device1", "Connect", &err, &rep, "");
+			pthread_mutex_lock(&g_mu);
 			sd_bus_message_unref(rep);
 			if (r < 0) {
 				LOGW(TAG, "connect %s failed: %s", d->address, err.message ? err.message : strerror(-r));
+				/* read before the error is freed: freeing clears the name, so this test could never
+				 * be true and a probe whose BlueZ object had gone was retried against it for ever */
+				bool gone = r == -ENXIO || r == -EBADR || (err.name && strstr(err.name, "UnknownObject"));
 				sd_bus_error_free(&err);
-				if (r == -ENXIO || (err.name && strstr(err.name, "UnknownObject"))) d->path[0] = 0;
+				if (gone) d->path[0] = 0;
 				d->st = ST_BACKOFF;
 				d->backoff_s = d->backoff_s ? (d->backoff_s * 2 > 60 ? 60 : d->backoff_s * 2) : 5;
 				d->next_action = now + d->backoff_s;
@@ -501,7 +514,7 @@ static int on_device_props_changed(sd_bus_message *m, const char *path)
 	pthread_mutex_lock(&g_mu);
 	pf_ble_dev *d = NULL;
 	for (int i = 0; i < MAX_DEVS; i++)
-		if (g_devs[i].used && g_devs[i].spec.passive && g_devs[i].path[0] && !strcmp(g_devs[i].path, path)) { d = &g_devs[i]; break; }
+		if (g_devs[i].used && !g_devs[i].want_release && g_devs[i].spec.passive && g_devs[i].path[0] && !strcmp(g_devs[i].path, path)) { d = &g_devs[i]; break; }
 	if (!d) {
 		/* not ours yet: the path ends in dev_AA_BB_CC_DD_EE_FF, so an address-pinned passive probe that is
 		 * still unmatched can claim it without walking the object tree */
@@ -510,7 +523,7 @@ static int on_device_props_changed(sd_bus_message *m, const char *path)
 		if (tail && !strncmp(tail, "/dev_", 5) && strlen(tail + 5) == 17) { snprintf(addr, sizeof addr, "%s", tail + 5); for (char *q = addr; *q; q++) if (*q == '_') *q = ':'; }
 		for (int i = 0; addr[0] && i < MAX_DEVS; i++) {
 			pf_ble_dev *u = &g_devs[i];
-			if (u->used && u->spec.passive && !u->path[0] && u->spec.address && *u->spec.address && !strcasecmp(u->spec.address, addr)) {
+			if (u->used && !u->want_release && u->spec.passive && !u->path[0] && u->spec.address && *u->spec.address && !strcasecmp(u->spec.address, addr)) {
 				pf_strlcpy(u->path, path, sizeof u->path);
 				pf_strlcpy(u->address, addr, sizeof u->address);
 				u->st = ST_READY; u->mfr_last_len = 0;
@@ -582,7 +595,7 @@ static int on_props_changed(sd_bus_message *m, void *ud, sd_bus_error *ret)
 				pthread_mutex_lock(&g_mu);
 				for (int i = 0; i < MAX_DEVS; i++) {
 					pf_ble_dev *d = &g_devs[i];
-					if (!d->used || d->st != ST_READY) continue;
+					if (!d->used || d->want_release || d->st != ST_READY) continue;
 					for (int c = 0; c < d->nchars; c++)
 						if (!strcmp(d->chars[c].path, path) && d->spec.on_value) d->spec.on_value(d, d->chars[c].uuid, data, len, d->spec.ctx);
 				}
@@ -821,6 +834,13 @@ void pf_ble_unregister(pf_ble_dev *d)
 	if (!d) return;
 	pthread_mutex_lock(&g_mu);
 	d->want_release = true;   /* the manager thread disconnects and frees the slot */
+	/* The driver frees its own state as soon as this returns, and the slot lives on until the
+	 * manager's next pass: nothing in it may call back into, or point at, what is about to be freed. */
+	d->spec.on_value = NULL;
+	d->spec.on_connected = NULL;
+	d->spec.on_disconnected = NULL;
+	d->spec.ctx = NULL;
+	d->spec.address = NULL;
 	pthread_mutex_unlock(&g_mu);
 }
 

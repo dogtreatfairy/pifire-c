@@ -64,8 +64,9 @@ static void on_value(pf_ble_dev *d, const char *uuid, const uint8_t *data, size_
 	if (!strcasecmp(uuid, s->u_fff4)) {
 		pthread_mutex_lock(&s->mu);
 		for (size_t i = 0; i < 6 && i * 2 + 1 < len; i++) {
-			unsigned v = data[i * 2] | (data[i * 2 + 1] << 8);
-			if (v == 0xFFFF || v == 65526) s->valid[i] = false;
+			/* signed tenths of a degree: read unsigned, a probe at -5 C was a valid 6548.6 C */
+			int v = (int16_t)(data[i * 2] | (data[i * 2 + 1] << 8));
+			if (v == -1 || v == -10 || v < -400 || v > 3500) s->valid[i] = false;
 			else { s->temp_c[i] = v / 10.0; s->valid[i] = true; }
 		}
 		pthread_mutex_unlock(&s->mu);

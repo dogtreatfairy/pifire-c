@@ -49,7 +49,7 @@ static void *control_thread(void *arg)
 		if (g_opts.sim) pf_sim_step(now - last);
 		last = now;
 		unsigned g = pf_settings_generation();
-		if (g != gen) { gen = g; pf_control_reload_settings(g_ctrl); }
+		if (g != gen) { gen = g; pf_control_reload_settings(g_ctrl); pf_log_set_debug(pf_set_bool("globals.debug_mode", false)); }
 		pf_control_step(g_ctrl, now);
 		if (g_ctrl->power_off_requested) { g_ctrl->power_off_requested = false; atomic_store(&g_power_off, true); }
 		atomic_store(&g_last_tick, pf_now());

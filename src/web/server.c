@@ -238,8 +238,10 @@ static int ws_data(struct mg_connection *conn, int bits, char *data, size_t len,
 		body[len] = 0;
 		char err[128];
 		if (pf_api_command_json(body, err, sizeof err)) {
-			char msg[256];
-			int n = snprintf(msg, sizeof msg, "{\"type\":\"error\",\"msg\":\"%s\"}", err);
+			/* the error can quote the client's own command back, quotes and all */
+			char msg[400], esc[280];
+			pf_json_escape(err, esc, sizeof esc);
+			int n = snprintf(msg, sizeof msg, "{\"type\":\"error\",\"msg\":\"%s\"}", esc);
 			ws_send(conn, MG_WEBSOCKET_OPCODE_TEXT, msg, (size_t)n);
 		}
 	}
@@ -491,8 +493,47 @@ static int static_handler(struct mg_connection *conn, void *cbdata)
  * cannot take them off; that is how a tunnelled request is told from one on the local network or
  * the tailnet, which both arrive without them. Pages, API and WebSocket alike: this runs before
  * any handler. */
+/* A request from another web site's page.
+ *
+ * The grill has no login on the local network, on purpose: whoever is on the LAN may use it. A web
+ * page is not on the LAN -- but the browser showing it is, and a page anywhere on the internet can
+ * make that browser POST to http://pifire.local. Nothing stopped it. The app's own comment said the
+ * grill refused any command that was not JSON, "which is what keeps other web pages from driving
+ * it", and the grill never looked: three plain form posts from any page the owner happened to open
+ * could point the updater at somebody else's repository and install it as root, or light the grill.
+ *
+ * A browser says where a request came from, and cannot be talked out of it by the page. One that
+ * names a different site than the one being asked is refused for anything that changes something
+ * and for the socket that carries commands. A client that is not a browser sends no Origin and is
+ * unaffected: Home Assistant, curl and the app itself all still work. */
+static bool cross_site(const struct mg_connection *conn)
+{
+	const char *origin = mg_get_header(conn, "Origin");
+	if (!origin || !*origin) {
+		const char *sfs = mg_get_header(conn, "Sec-Fetch-Site");
+		return sfs && !strcasecmp(sfs, "cross-site");
+	}
+	const char *oh = strstr(origin, "://");
+	if (!oh) return true;                       /* "null": a sandboxed frame or a file */
+	oh += 3;
+	const char *host = mg_get_header(conn, "Host"), *fwd = mg_get_header(conn, "X-Forwarded-Host");
+	return !((host && !strcasecmp(oh, host)) || (fwd && !strcasecmp(oh, fwd)));
+}
+
 static int begin_request(struct mg_connection *conn)
 {
+	{
+		const struct mg_request_info *rq = mg_get_request_info(conn);
+		const char *m = rq->request_method ? rq->request_method : "", *up = mg_get_header(conn, "Upgrade");
+		bool changes = strcmp(m, "GET") && strcmp(m, "HEAD") && strcmp(m, "OPTIONS");
+		if ((changes || (up && !strcasecmp(up, "websocket"))) && cross_site(conn)) {
+			static _Atomic double last_said;
+			double t = pf_now();
+			if (t - atomic_load(&last_said) > 60) { atomic_store(&last_said, t); LOGW(TAG, "refused %s %s from another site (%s)", m, rq->local_uri ? rq->local_uri : "", mg_get_header(conn, "Origin") ? mg_get_header(conn, "Origin") : "no origin"); }
+			send_json(conn, 403, "{\"result\":\"ERROR\",\"message\":\"requests from other web sites are refused\"}");
+			return 403;
+		}
+	}
 	if (!mg_get_header(conn, "Cf-Ray") && !mg_get_header(conn, "Cf-Connecting-Ip")) return 0;
 	char why[256];
 	if (!pf_cloudflare_check(mg_get_header(conn, "Cf-Access-Jwt-Assertion"), mg_get_header(conn, "Host"), why, sizeof why)) return 0;

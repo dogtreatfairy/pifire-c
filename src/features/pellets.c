@@ -136,7 +136,12 @@ static void read_hopper(void)
 	int k = 0;
 	for (int i = 0; i < 3; i++) { double x = g_ops->read_cm(g_inst); if (x > 0) r[k++] = x; if (i < 2) pf_sleep_ms(50); }
 	double cm = -1;
-	if (k == 3) cm = (r[0] > r[1]) == (r[0] < r[2]) ? r[0] : (r[1] > r[0]) == (r[1] < r[2]) ? r[1] : r[2];
+	/* the middle one of three, found by ordering them: the comparison this replaced returned the odd
+	 * one out whenever two readings were equal, which a sensor reporting whole millimetres does often */
+	if (k == 3) {
+		double lo = fmin(r[0], fmin(r[1], r[2])), hi = fmax(r[0], fmax(r[1], r[2]));
+		cm = r[0] + r[1] + r[2] - lo - hi;
+	}
 	else if (k == 2) cm = (r[0] + r[1]) / 2;
 	else if (k == 1) cm = r[0];
 	/* "This is what full looks like": the reading just taken becomes the end of the scale, and the
@@ -200,6 +205,11 @@ void pf_pellets_tick(double now, double auger_on_total_s, bool cooking)
 		g_last_check = now;
 		read_hopper();
 	}
+	/* The first total seen is where counting starts, not an amount burned. After a restart in the
+	 * middle of a cook the auger's running total is restored from the snapshot, and the estimate it
+	 * already produced was restored with it: counting from zero added the whole cook a second time. */
+	static bool seen;
+	if (!seen) { seen = true; g_last_auger_total = auger_on_total_s; }
 	if (auger_on_total_s < g_last_auger_total) g_last_auger_total = auger_on_total_s; /* new cook reset */
 	double delta = auger_on_total_s - g_last_auger_total;
 	if (delta > 0) {

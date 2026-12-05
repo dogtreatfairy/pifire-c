@@ -89,6 +89,8 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	if (!s->have_last) reset(self, in);
 	double dt = in->now_s - s->last_t;
 	if (dt <= 0) dt = in->cycle_time_s > 0 ? in->cycle_time_s : 1;
+	/* not called while the lid is open: the gap is not one long step to integrate across */
+	if (in->cycle_time_s > 0 && dt > 3.0 * in->cycle_time_s) dt = in->cycle_time_s;
 
 	double e = in->pit_c - in->setpoint_c;
 	s->p = s->kp * e + s->center;
@@ -100,14 +102,19 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	 * already gone bad. */
 	if (!isfinite(s->inter)) s->inter = 0;
 	if (isfinite(e) && isfinite(dt)) s->inter += e * dt;
-	if (s->center != 0) s->inter = fmax(-s->inter_max, fmin(s->inter_max, s->inter));
+	/* whenever there is a limit, not only with a centre: at centre 0 the integrator had a limit
+	 * worked out for it and was never held to it */
+	if (s->inter_max > 0) s->inter = fmax(-s->inter_max, fmin(s->inter_max, s->inter));
 	s->i = s->ki * s->inter;
 
 	double derv = (in->pit_c - s->last_pit) / dt;
 	s->d = s->kd * derv;
 
 	s->u = fmax(-1.0, fmin(2.0, s->p + s->i + s->d));
-	s->last_pit = in->pit_c;
+	/* fmin and fmax drop a NaN and keep the other argument, so a pit that is not a number came out
+	 * as full feed. It goes out as not-a-number, which the daemon catches and answers. */
+	if (!isfinite(s->p + s->i + s->d)) s->u = NAN;
+	if (isfinite(in->pit_c)) s->last_pit = in->pit_c;
 	s->last_t = in->now_s;
 
 	if (dbg) {

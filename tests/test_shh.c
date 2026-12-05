@@ -193,12 +193,30 @@ static void test_the_whole_chain_at_the_real_operating_point(void)
 	TEST_ASSERT_TRUE_MESSAGE(hottest * 9 / 5 + 32 > 550, "the probe must cover the whole grill range");
 }
 
+/* An unplugged pit probe sits at the rail, and when the rail is a little under the configured
+ * reference that is tens of kilohms rather than an open circuit. The PT-1000 fits turn round out
+ * there and come back through ordinary temperatures; none of it may be reported as a reading. */
+static void test_an_unplugged_rtd_is_not_a_temperature(void)
+{
+	const pf_shh pt1000_oem = { 0.04136906456, -0.00677987613, 2.760294589e-05 };
+	const double Rd = 1000.0, Vs = 3.28;
+	for (double sag_mv = 5; sag_mv <= 300; sag_mv += 5) {
+		double ohms = pf_shh_mv_to_ohms(Vs * 1000.0 - sag_mv, Rd, Vs);
+		TEST_ASSERT_TRUE(ohms > 9000);
+		TEST_ASSERT_TRUE_MESSAGE(isnan(pf_shh_ohms_to_c(ohms, &pt1000_oem)), "an open pit jack must not read as a temperature");
+	}
+	/* and the working range is untouched */
+	TEST_ASSERT_FALSE(isnan(pf_shh_ohms_to_c(1000.0, &pt1000_oem)));
+	TEST_ASSERT_FALSE(isnan(pf_shh_ohms_to_c(2200.0, &pt1000_oem)));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_roundtrip);
 	RUN_TEST(test_divider);
 	RUN_TEST(test_winter_readings_are_accepted);
+	RUN_TEST(test_an_unplugged_rtd_is_not_a_temperature);
 	RUN_TEST(test_the_whole_chain_at_the_real_operating_point);
 	RUN_TEST(test_sanity_clamp);
 	RUN_TEST(test_solve);

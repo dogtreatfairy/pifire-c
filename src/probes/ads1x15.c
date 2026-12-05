@@ -12,9 +12,16 @@
  * and the chip measures against its own reference, so anything the rail does -- sag under a
  * relay, ripple from the Pi -- reads as temperature. A port with nothing plugged in sits at the
  * rail through its pull-up, so once a second one is converted as the rail's own reading and the
- * others are scaled by it, which cancels the rail from the result. The reading is only used
- * when it is within a tenth of the configured reference, since a port that is not really empty
- * reads something else entirely. */
+ * others are scaled by it, which cancels the rail from the result.
+ *
+ * "No enabled probe" is not "nothing plugged in". The first such port used to be taken as the
+ * rail if it read within a tenth of the configured reference -- and a food probe left in a jack
+ * that is switched off in settings, which is how the food ports ship, reads 92% of the rail at
+ * room temperature. That passed, every other port was scaled up by a twelfth, and a 225 F pit
+ * was reported as 374 F. So every unused port is read and the highest is the candidate, because
+ * an open jack is at the rail and nothing on a divider can read above it; and it is believed
+ * only within 3% of the configured reference, which a real rail is and a probe is not unless it
+ * is frozen -- where being wrong is worth three percent at most rather than ten. */
 #include "hal/i2c.h"
 #include "core/settings.h"
 #include "core/util.h"
@@ -45,6 +52,7 @@ typedef struct {
 #define OVERSAMPLE 16
 #define REF_OVERSAMPLE 8
 #define REF_EVERY_S 1.0
+#define REF_WINDOW 0.03
 
 static int cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 
@@ -138,10 +146,12 @@ static int read_(void *self, pf_probe_sample *out, int nports)
 	double now = pf_now();
 	if (now - s->ref_t >= REF_EVERY_S) {
 		s->ref_t = now;
-		int empty = -1;
-		for (int i = 0; i < nports && i < 4; i++) if (out[i].kind == PF_SAMPLE_SKIP) { empty = i; break; }
 		double ref = 0;
-		if (empty >= 0 && read_channel(s, empty, REF_OVERSAMPLE, &ref, NULL) == 0 && s->vs_cfg > 0 && ref >= s->vs_cfg * 900.0 && ref <= s->vs_cfg * 1100.0) {
+		for (int i = 0; i < nports && i < 4; i++) {
+			double r;
+			if (out[i].kind == PF_SAMPLE_SKIP && read_channel(s, i, REF_OVERSAMPLE, &r, NULL) == 0 && r > ref) ref = r;
+		}
+		if (s->vs_cfg > 0 && ref >= s->vs_cfg * 1000.0 * (1.0 - REF_WINDOW) && ref <= s->vs_cfg * 1000.0 * (1.0 + REF_WINDOW)) {
 			double v = ref / 1000.0;
 			s->vs_meas = s->vs_meas > 0 ? s->vs_meas + (v - s->vs_meas) * 0.2 : v;
 		} else s->vs_meas = 0;

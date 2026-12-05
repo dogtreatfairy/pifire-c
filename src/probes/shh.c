@@ -23,6 +23,15 @@ double pf_shh_ohms_to_c(double ohms, const pf_shh *p)
 	double ln = log(ohms);
 	double invT = p->A + p->B * ln + p->C * ln * ln * ln;
 	if (invT == 0) return NAN;
+	/* The fit is a cubic in ln R, and outside the resistances it was fitted over it turns round and
+	 * comes back through perfectly reasonable temperatures. The PT-1000 fits do it from about 9 k to
+	 * 75 k ohms -- which is where an unplugged pit probe lands whenever the rail is a few tens of
+	 * millivolts under the configured reference, too far for the open-circuit test to see: a pit
+	 * probe that had fallen out read as a valid 16 F, and the controller fed the fire to warm it.
+	 * A thermistor fit has its temperature falling as resistance rises and an RTD fit the reverse,
+	 * all the way along; a reading on the part of the curve that runs the other way is not one. */
+	double slope = p->B + 3.0 * p->C * ln * ln;
+	if (p->B != 0 && (slope > 0) != (p->B > 0)) return NAN;
 	double c = 1.0 / invT - 273.15;
 	double f = pf_c_to_f(c);
 	/* The range a probe can sensibly report. The floor used to be 0 F, which threw away real

@@ -103,7 +103,10 @@ bool pf_alarms_raise(const char *key, const char *code, const char *name, int cr
 	alarm_t *a = slot_for(key);
 	if (!a) { pthread_mutex_unlock(&g_mu); return false; }
 
-	if (!a->used) {
+	/* An empty slot, or one taken over from an entry that was finished with. The second kept the
+	 * old entry's key, so the alarm just raised could not be found again under its own: it was
+	 * raised into a fresh slot on the next tick, evicting another, and could never be cleared. */
+	if (!a->used || strcmp(a->key, key)) {
 		memset(a, 0, sizeof *a);
 		a->used = true;
 		pf_strlcpy(a->key, key, sizeof a->key);

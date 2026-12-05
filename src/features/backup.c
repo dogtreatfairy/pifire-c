@@ -342,8 +342,20 @@ int pf_backup_make(const char *out_path, char *err, size_t n)
 		sqlite3 *src = pf_db_handle();
 		sqlite3_backup *b = src ? sqlite3_backup_init(dst, "main", src, "main") : NULL;
 		if (!b) { snprintf(err, n, "database snapshot failed: %s", src ? sqlite3_errmsg(dst) : "no database"); sqlite3_close(dst); rm_rf(stage); return -1; }
-		sqlite3_backup_step(b, -1);
-		sqlite3_backup_finish(b);
+		/* The copy is only a copy if it finished. The results were dropped, so a snapshot that met
+		 * the history writer mid-transaction came back BUSY with nothing in it, went into the
+		 * archive as an empty database, was recorded as a good backup -- and the oldest good one
+		 * was then pruned to make room for it. */
+		int step = SQLITE_BUSY;
+		for (int tries = 0; tries < 20 && (step == SQLITE_BUSY || step == SQLITE_LOCKED); tries++) {
+			step = sqlite3_backup_step(b, -1);
+			if (step == SQLITE_BUSY || step == SQLITE_LOCKED) pf_sleep_ms(100);
+		}
+		int fin = sqlite3_backup_finish(b);
+		if (step != SQLITE_DONE || fin != SQLITE_OK) {
+			snprintf(err, n, "database snapshot failed: %s", sqlite3_errstr(step != SQLITE_DONE ? step : fin));
+			sqlite3_close(dst); rm_rf(stage); return -1;
+		}
 		const char *trim = "DELETE FROM history; DELETE FROM history_probe; DELETE FROM history_ctrl;"
 		                   "DELETE FROM kv WHERE ns='tuner' AND key='inflight'; VACUUM;";
 		char *emsg = NULL;

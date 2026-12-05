@@ -58,6 +58,10 @@ int pf_pwm_config(pf_pwm *p, int hz, double duty_pct)
 	char v[32];
 	int rc;
 	/* duty must never exceed period: shrink duty first when the period shrinks */
+	/* The first time, the period the kernel holds is whatever the last run left, and so is its duty:
+	 * a new, shorter period under a longer old duty is refused, and was refused again on every
+	 * later attempt because the period here never stopped being "unknown". Zero duty fits any. */
+	if (p->period_ns == 0) write_attr(p->dir, "duty_cycle", "0");
 	if (period < p->period_ns) {
 		snprintf(v, sizeof v, "%ld", duty);
 		if ((rc = write_attr(p->dir, "duty_cycle", v))) return rc;

@@ -551,6 +551,10 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	if (in->hold_K > 0 && !in->tuning) s->K = clampd(in->hold_K, K_MIN, K_MAX);
 	double dt = in->now_s - s->last_t;
 	if (dt <= 0) dt = in->cycle_time_s > 0 ? in->cycle_time_s : 1;
+	/* The controller is not called while the lid is open, so the first call afterwards saw the
+	 * whole pause as one step and integrated the post-lid error across all of it at once. A step is
+	 * a cycle; a gap is not a long step. */
+	if (in->cycle_time_s > 0 && dt > 3.0 * in->cycle_time_s) dt = in->cycle_time_s;
 	/* What the loop acts on is the pit plus what is already on its way to it. */
 	model_step(s, in, dt);
 	double e_true = in->pit_c - in->setpoint_c;
@@ -603,13 +607,24 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	 * wind-up that throws the pit over on the second approach. There the prediction stays. */
 	double e_int = s->arrived && e_true > 0 && e_true > e ? e_true : e;
 	if (!sat_push && isfinite(e_int) && isfinite(dt)) s->inter += e_int * dt;
-	/* The integral never opposes a large error: a negative integral while the pit is far below the
-	 * target (or positive while far above) is left-over wind-down, not a steady-state correction.
-	 * This too is about where the pit REALLY is -- a pit sitting on its set point with fuel still on
-	 * its way reads as a large error to the prediction, and throwing the integral away there would
-	 * discard a correction that is doing its job. */
-	if (e_true < -IBAND_C && s->inter < 0) s->inter = 0;
-	if (e_true > IBAND_C && s->inter > 0) s->inter = 0;
+	/* Far from the set point (judged on where the pit REALLY is, not on the prediction) the
+	 * integrator is not left to gather on the way to a set point: the approach belongs
+	 * to P, the feed-forward and the prediction, and what it banks on the climb is the overshoot at
+	 * the other end. So the integral that would be helping is cleared, cycle by cycle, for as long
+	 * as the pit is still on its way.
+	 *
+	 * But "still on its way" has to end. This cleared it for ever, and a pit that had stopped short
+	 * of the band -- a wide proportional band, a feed-forward that is out -- stayed there: nineteen
+	 * degrees low for a whole cook, the integral term reading zero throughout, with nothing in the
+	 * loop able to close the gap. Once the step has closed and the pit has settled where it is,
+	 * that is no longer an approach but an offset, and the integral is the only thing that removes
+	 * one. (The accumulator's sign is the opposite of its term's, since the gain is negative: with
+	 * the pit low, a negative accumulator is the feed being raised.) */
+	if (fabs(e_true) > IBAND_C) {
+		bool helping = (e_true < 0 && s->inter < 0) || (e_true > 0 && s->inter > 0);
+		bool settled_short = s->arrived && !s->step_open;
+		if (helping && !settled_short) s->inter = 0;
+	}
 	s->i = s->ki * s->inter;
 	double lim = 0.5;
 	if (s->i > lim) { s->i = lim; s->inter = s->ki != 0 ? lim / s->ki : 0; }
@@ -686,8 +701,11 @@ static void forget(void *self, unsigned what)
 		s->theta = THETA_DEFAULT; s->K = K_DEFAULT; s->tau = TAU_DEFAULT;
 	}
 	if (what & PF_FORGET_REFINEMENT) {
-		for (int i = 0; i < PF_SCALE_BANDS; i++) { s->band_learned[i] = 0; s->band_anchor[i] = 0; }
+		/* the integral-time lessons with the band's: left behind, "clear learning" kept a learned Ti
+		 * in force and re-applied its proportion to whatever tuning came next */
+		for (int i = 0; i < PF_SCALE_BANDS; i++) { s->band_learned[i] = 0; s->band_anchor[i] = 0; s->ti_learned[i] = 0; s->ti_anchor[i] = 0; }
 		s->band_PB_c = 0;
+		s->band_Ti = 0;
 		window_reset(s, s->last_t);
 	}
 	recompute(s);
@@ -771,7 +789,9 @@ static void apply_tuning(void *self, double Ku, double Pu, double K, double tau,
 			s->band_anchor[band] = 0;
 		}
 	}
-	recompute(s);
+	/* the band in force is worked out again from the lesson just re-anchored: recomputing alone kept
+	 * the old lesson's number, twice the new anchor on one run, until the next reset */
+	use_band(s, s->setpoint_c);
 	save_learned(s);
 	if (s->env && s->env->log) s->env->log(PF_LVL_INFO, "adaptive", "tuning learned from %s: PB %.1f C, Ti %.0f s, Td %.0f s%s", src, PB, Ti, Td, s->auto_tune ? "" : " (auto-tune off: stored only)");
 }

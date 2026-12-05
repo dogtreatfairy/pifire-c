@@ -244,6 +244,10 @@ double pf_notify_estimate_eta_to(const double *temps, int n, double target, doub
 	double slope = weighted_slope(temps, n, &last);
 	if (!(slope > 0)) return -1;
 	double rate = slope / interval_s;   /* C per second */
+	/* A stall is no estimate, not a very long one. Flat readings leave a slope of rounding error --
+	 * 6e-30 of a degree a sample -- and that came out as a time to target of 1e31 seconds, shown
+	 * and sent as it stood. Under a twentieth of a degree a minute there is nothing to extrapolate. */
+	if (rate < 0.05 / 60.0) return -1;
 	/* The centre climbs towards the temperature it is cooking in, and more slowly the closer it
 	 * gets: an exponential approach, not a line. The line through the last minute lands early by
 	 * however much the climb slows between here and the target -- a probe at 140 F in a 225 F pit
@@ -255,7 +259,7 @@ double pf_notify_estimate_eta_to(const double *temps, int n, double target, doub
 	double gap = cook_c - last, to_go = cook_c - target, eta;
 	if (isfinite(cook_c) && gap > 0 && to_go > 2.0 && gap > to_go) eta = gap / rate * log(gap / to_go);
 	else eta = (target - last) / rate;
-	return (eta < 0 || isinf(eta) || isnan(eta)) ? -1 : eta;
+	return (eta < 0 || isinf(eta) || isnan(eta) || eta > 24 * 3600.0) ? -1 : eta;
 }
 
 double pf_notify_estimate_eta(const double *temps, int n, double target, double interval_s)
@@ -387,6 +391,12 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		double t = s->p[si].temp_c;
 		const char *name = s->p[si].name;
 
+		/* The history is one reading every three seconds, and everything fitted to it takes that
+		 * spacing on trust. A probe that dropped out for ten minutes came back with the readings
+		 * either side of the gap stored next to each other, which is a step, and a step read as a
+		 * climb: "Almost There" more than an hour early, and a take-off moved by the same phantom
+		 * rate. A gap starts the history again. */
+		if (p->last_sample_t > 0 && now - p->last_sample_t > 5 * ETA_INTERVAL_S) { p->hist_len = 0; p->hist_head = 0; }
 		if (now - p->last_sample_t >= ETA_INTERVAL_S) { p->last_sample_t = now; push_sample(p, t); }
 
 		/* The target is not cleared once it is met: the notification rules compare temp against
@@ -444,7 +454,12 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		 * within five degrees of the take-off, the take-off may only come forward: later is the
 		 * direction that cannot be undone. */
 		if (p->rest_c > 0 && !p->reached) {
-			double raw = pf_carryover_model_c(pf_notify_probe_rate_long(n, p->label), t, cook_c);
+			/* The five-minute rate needs two and a half minutes of readings before it is anything,
+			 * and until then it is zero -- which made the carry-over zero, seeded the smoothed
+			 * figure with it, and left a steak probed four minutes from done to be called ten
+			 * degrees late. Until the long rate exists the short one stands in. */
+			double rate = p->hist_len >= 50 ? pf_notify_probe_rate_long(n, p->label) : pf_notify_probe_rate(n, p->label);
+			double raw = pf_carryover_model_c(rate, t, cook_c);
 			if (!(p->carry_sm_c >= 0)) p->carry_sm_c = raw;   /* just set, or a struct from zero */
 			else p->carry_sm_c += (raw - p->carry_sm_c) * fmin(1.0, tick_dt / CARRY_SMOOTH_S);
 			double carry = p->carry_sm_c * pf_carryover_k(p->meat);

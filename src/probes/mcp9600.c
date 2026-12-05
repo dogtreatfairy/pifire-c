@@ -26,7 +26,7 @@ static void *create(const char *device_json, const pf_env *env)
 	s->fd = pf_i2c_open(bus);
 	if (s->fd < 0) { env->log(PF_LVL_ERROR, "mcp9600", "cannot open /dev/i2c-%d", bus); free(s); return NULL; }
 	static const char types[] = "KJTNSEBR";
-	const char *p = strchr(types, type[0]);
+	const char *p = type[0] ? strchr(types, type[0]) : NULL;   /* strchr finds the terminator too */
 	uint8_t tc = (uint8_t)((p ? (p - types) : 0) << 4); /* type in bits 6:4, filter 0 */
 	uint8_t w[2] = { REG_TC_CONFIG, tc };
 	pf_i2c_write(s->fd, s->addr, w, 2);

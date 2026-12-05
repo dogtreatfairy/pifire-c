@@ -163,7 +163,7 @@ int main(int argc, char **argv)
 	pf_backup_apply_staged(data_dir, config);
 	if (pf_settings_init(config)) return 1;
 	if (outputs_off_only) return outputs_off(sim);
-	if (pf_set_bool("globals.debug_mode", false) && level > PF_LOG_DEBUG) pf_log_set_level(PF_LOG_DEBUG);
+	pf_log_set_debug(pf_set_bool("globals.debug_mode", false));
 	if (sim) pf_settings_force_sim();
 	if (port_override) pf_set_put_num("web.port", port_override);
 

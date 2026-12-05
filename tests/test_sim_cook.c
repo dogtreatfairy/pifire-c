@@ -379,6 +379,45 @@ static void test_reignite_and_prime_cannot_be_requested_mid_cook(void)
 	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
 }
 
+/* The peak the flame-out rule measures a fall from is the highest the pit has been, the arrival's
+ * overshoot included. A set point raised from a settled hold put the reference back on that peak
+ * until the new set point was reached, and a pit sitting on 225 F under a 248 F peak was a
+ * "flame-out" a minute later: a relight over a burning fire, and the cook's one retry spent. */
+static void test_raising_the_set_point_is_not_a_flame_out(void)
+{
+	real_plant();
+	pf_cmd_mode(PF_MODE_HOLD, 225);
+	until_mode(PF_MODE_HOLD, 900);
+	tick(40 * 60);
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	int left = ctrl.safety.reignite_retries_left;
+	ctrl.safety.peak_c = ctrl.pit_c + 13.0;        /* the arrival went 23 F over, as it did on the grill */
+	pf_cmd_mode(PF_MODE_HOLD, 300);
+	for (int k = 0; k < 20; k++) {
+		tick(60);
+		TEST_ASSERT_EQUAL_MESSAGE(PF_MODE_HOLD, ctrl.mode, "a raised set point is a climb, not a lost fire");
+	}
+	TEST_ASSERT_EQUAL_INT_MESSAGE(left, ctrl.safety.reignite_retries_left, "no relight was spent");
+	TEST_ASSERT_EQUAL_STRING("", ctrl.safety.error_code);
+	/* and a fire that really goes out on the way up is still caught */
+	int t = 0;
+	while (ctrl.mode == PF_MODE_HOLD && t < 30 * 60) { dead_pot(5); t += 5; }
+	TEST_ASSERT_EQUAL(PF_MODE_REIGNITE, ctrl.mode);
+}
+
+/* Start asked for again while the grill is lit is refused: it used to begin the light afresh, with
+ * the igniter's on-time, its lock-out and the relight count all back to zero. */
+static void test_start_requested_again_while_lit_is_refused(void)
+{
+	pf_cmd_mode(PF_MODE_HOLD, 225);
+	tick(250 + 5 * 60);
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	double since = ctrl.mode_start;
+	pf_cmd_mode(PF_MODE_STARTUP, 0); tick(2);
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_EQUAL_DOUBLE(since, ctrl.mode_start);
+}
+
 /* A set point above the overtemperature limit is held below it. */
 static void test_a_set_point_cannot_reach_the_limit(void)
 {
@@ -1193,6 +1232,8 @@ int main(void)
 	RUN_TEST(test_stop_records_nothing);
 	RUN_TEST(test_flameout_protection_lights_the_igniter_and_recovers);
 	RUN_TEST(test_a_flaring_fire_is_not_a_flame_out);
+	RUN_TEST(test_raising_the_set_point_is_not_a_flame_out);
+	RUN_TEST(test_start_requested_again_while_lit_is_refused);
 	RUN_TEST(test_a_big_step_down_lights_the_igniter_at_the_crossing);
 	RUN_TEST(test_flameout_reignites_then_errors);
 	RUN_TEST(test_coldstart_winter);

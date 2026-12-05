@@ -225,6 +225,8 @@ typedef struct {
 	} autotune;
 	/* sensors */
 	pf_sensors sensors; double pit_c; bool pit_valid; double ambient_c; bool ambient_from_probe;
+	double sensors_seen_t, sensors_seen_real; bool sensors_stale_said;   /* when the sensor snapshot last changed, on the real clock */
+	bool shutdown_in_prev;      /* the shutdown input on the previous tick: it acts on the press */
 	/* bookkeeping */
 	double auger_on_since, auger_total_on_s, cook_start_wall, cook_max_pit_c;
 	int hopper_pct;

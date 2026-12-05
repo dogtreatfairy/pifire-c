@@ -1001,8 +1001,11 @@ static void schedule(int *start_min, unsigned *days)
 	cJSON *d = pf_set_dup("update.auto_install_days");
 	cJSON *it;
 	cJSON_ArrayForEach(it, d) if (cJSON_IsNumber(it) && it->valueint >= 0 && it->valueint <= 6) *days |= 1u << it->valueint;
+	/* asked before the copy is freed: this read it afterwards, so whether a missing or mistyped
+	 * setting meant "every day" or "no day" depended on what the allocator had put there since */
+	bool listed = cJSON_IsArray(d);
 	cJSON_Delete(d);
-	if (!cJSON_IsArray(d) && !*days) *days = 0x7f;
+	if (!listed && !*days) *days = 0x7f;
 }
 
 /* The schedule: at the chosen time on the chosen days the grill looks for updates, PiFire and the

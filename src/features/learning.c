@@ -497,7 +497,12 @@ void pf_learning_store_anchor(double setpoint_c, const pf_autotune_result *r, do
 			if (!best || fabs(o->setpoint_c - setpoint_c) < fabs(best->setpoint_c - setpoint_c)) best = o;
 		}
 		if (best && r->load > 0 && fabs(r->load - best->load) > 0.03) {
-			K_static = (setpoint_c - best->setpoint_c) / (r->load - best->load);
+			/* the rise above the air each was measured in, not the set points alone: a hold measured
+			 * on a 77 F day against one on a 41 F day is a different pair of temperature rises from
+			 * the same two set points, and ignoring it put the gain a quarter low */
+			double rise = setpoint_c - best->setpoint_c;
+			if (isfinite(ambient_c) && isfinite(best->ambient_c)) rise -= ambient_c - best->ambient_c;
+			K_static = rise / (r->load - best->load);
 			k_how = "the two settled holds";
 		} else if (r->load > 0 && !isnan(ambient_c) && setpoint_c - ambient_c > 40) {
 			K_static = (setpoint_c - ambient_c) / r->load;

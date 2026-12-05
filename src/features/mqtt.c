@@ -36,6 +36,10 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void load_cfg(cfg_t *c)
 {
+	/* zeroed first: the tick compares two of these byte for byte, and whatever the stack held after
+	 * each string's terminator read as "configuration changed" -- a reconnect and a rediscovery in
+	 * Home Assistant on any settings save at all */
+	memset(c, 0, sizeof *c);
 	c->enabled = pf_set_bool("notify.mqtt.enabled", false);
 	pf_set_str("notify.mqtt.broker", c->broker, sizeof c->broker, "homeassistant.local");
 	pf_set_str("notify.mqtt.username", c->user, sizeof c->user, "");

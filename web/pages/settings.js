@@ -22,17 +22,25 @@ const PAGES = [
   // ---- Grill
   /* Named for the mode it governs. Everything here decides how the grill holds a temperature: the
      controller, its tuning, and the cycle the auger feeds on. None of it touches Smoke. */
-  { key: 'controller', title: 'Hold Mode', sub: 'Controller, tuning, feed cycle', section: 'Cooking', icon: MODE_ICON.Hold, color: '#ff8a1f', custom: controllerPage },
+  { key: 'controller', title: 'Hold Mode', sub: 'Controller, tuning, feed cycle, lid detection', section: 'Cooking', icon: MODE_ICON.Hold, color: '#ff8a1f', custom: controllerPage },
   { key: 'probesetup', title: 'Probes', sub: 'Connect, name and assign profiles', section: 'Hardware', icon: 'thermometer', color: '#ff453a', custom: (v) => import('./probes.js').then((m) => m.renderProbes(v, { setup: true })) },
   { key: 'probeprofiles', title: 'Probe Profiles', sub: 'Steinhart\u2013Hart curves per probe', section: 'Hardware', icon: 'activity', color: '#ff9f0a', custom: (v) => import('./probes.js').then((m) => m.renderProbeProfiles(v)) },
   { key: 'hardware', title: 'Grill Hardware', sub: 'Board, pins, display, hopper sensor', section: 'Hardware', icon: 'cpu', color: '#64d2ff', custom: (v) => import('./more.js').then((m) => m.hardware(v)) },
   { key: 'startup', title: 'Startup & Shutdown', sub: 'Ignition, next mode, cool-down', section: 'Cooking', icon: 'play', color: '#30d158', sections: [
-    { id: 'startup', title: 'Startup', fields: [
+    /* What Start asks and where it goes, then how the fire is lit and proven, then how it is put
+       out: three groups, each saved on its own, in the order they happen. They were one card of
+       nine rows in which the question Start asks sat beside the rise that proves ignition. */
+    { id: 'startup', title: 'Start', fields: [
       B('start_to_mode.ask', 'Ask when starting', 'Start prompts for mode and temperature. Off: uses the defaults below'),
       S('start_to_mode.after_startup_mode', 'Default mode', 'Mode after startup; preselected when Start prompts', [['Smoke', 'Smoke'], ['Hold', 'Hold']]),
       T('start_to_mode.primary_setpoint', 'Default hold temperature', 'Preset for Hold; used directly when Start does not prompt'),
+    ] },
+    { id: 'startup', title: 'Ignition', fields: [
       I('prime_on_startup', 'Prime before startup (g)', 'Pellets fed to the pot before ignition (0 = off)', { min: 0 }),
-      I('pwm_duty_cycle', 'Fan speed during startup (%)', 'DC fan only', { min: 10, max: 100 }),
+      /* Stored with the grill's general settings and set here, with the priming it belongs to. It
+         sat on the General page between the temperature units and debug logging. */
+      { ...B('prime_ignition', 'Igniter on while priming', 'Prime & Start only: the pot is already hot when startup begins'), group: 'globals' },
+      { ...I('pwm_duty_cycle', 'Fan speed during startup (%)', '', { min: 10, max: 100 }), dc: true },
       /* Smart Start: how the grill decides it is lit, for a first light and a Relight alike */
       I('smartstart.prove_s', 'Smart Start time (s)', 'Each rise must come within this, or failed start', { min: 60, max: 300 }),
       { path: 'smartstart.prove_rise', label: 'Ignition rise', help: 'Over the lowest reading: proves ignition', type: 'tempdelta' },
@@ -56,7 +64,7 @@ const PAGES = [
     S('enabled', 'Default smoke mode', 'Initial Smoke mode; switchable from Home', [['false', 'Smoke'], ['true', 'Smoke+']], true),
     T('max_temp', 'Smoke+ works below', 'Above this the fan stays on'),
     I('on_time', 'Fan on (s)', '', { min: 1 }), I('off_time', 'Fan off (s)', '', { min: 1 }),
-    B('fan_ramp', 'Ramp fan speed', 'DC fan only: ramp up instead of switching'), I('duty_cycle', 'Ramp target speed (%)', 'DC fan only', { min: 10, max: 100 }),
+    { ...B('fan_ramp', 'Ramp fan speed', 'Ramp up instead of switching'), dc: true }, { ...I('duty_cycle', 'Ramp target speed (%)', '', { min: 10, max: 100 }), dc: true },
     ] },
   ] },
   { key: 'fan', title: 'DC Fan', sub: 'PWM speed control', section: 'Hardware', icon: 'fan', color: '#64d2ff', dc: true, sections: [{ id: 'pwm', fields: [
@@ -66,42 +74,56 @@ const PAGES = [
     I('max_duty_cycle', 'Maximum fan speed (%)', '', { min: 10, max: 100 }),
     I('update_time', 'Speed update interval (s)', '', { min: 1 }),
   ] }] },
-  { key: 'safety', title: 'Temperature Limits', sub: 'Overheat, set point range, flame-out', section: 'Safety', icon: 'shield-check', color: '#ff453a', sections: [
-  { id: 'safety', fields: [
-    T('maxtemp', 'Overheat', 'Any mode: all outputs off, grill to Error'),
-    T('min_target', 'Minimum set point', 'Lower set points are refused'),
-    T('max_target', 'Maximum set point', 'Higher set points are refused; below Overheat'),
-    I('probe_fault_s', 'Pit probe timeout (s)', 'Seconds without a valid pit reading before Error', { min: 3 }),
-    I('error_cooldown_fan_s', 'Fan run after an error (s)', 'Cools the pot after an error while hot', { min: 0 }),
-    { path: 'relight_drop', label: 'Flame-out drop', help: 'Below the set point, or below the peak while heating; at least 6% of the pit\'s rise above the outdoor air', type: 'tempdelta' },
-    I('relight_confirm_s', 'Flame-out confirm (s)', 'The drop must last this long before a relight: a flaring fire is not a lost one', { min: 0, max: 600 }),
-    B('relight_enabled', 'Relight on flame-out', 'Off: a flame-out stops the grill'),
-    I('reigniteretries', 'Relight attempts', 'Per cook, before Error', { min: 0, max: 3 }),
-    I('relight_prove_s', 'Proving time (s)', 'Igniter on when the pit comes down to a lower set point', { min: 0, max: 300 }),
-  ] }] },
-  { key: 'powerloss', title: 'Power Loss', sub: 'Cook recovery after an outage', section: 'Safety', icon: 'zap', color: '#ff9f0a', sections: [{ id: 'safety', title: '', fields: [
-    B('power_loss.recovery', 'Recover after a power loss', 'Relight through Smart Start and resume if power returns in time'),
-    I('power_loss.max_s', 'Longest outage to recover from (s)', 'Longer outages go to Error instead of relighting', { min: 30, max: 3600 }),
-  ] }] },
-  { key: 'limits', title: 'Output Limits & Manual Control', sub: 'Igniter and auger caps, overrides', section: 'Safety', icon: 'zap', color: '#ff9f0a', sections: [{ id: 'safety', fields: [
-    I('igniter_max_on_s', 'Igniter maximum on time (s)', 'Igniter forced off after this', { min: 60, max: 300 }),
-    I('auger_max_on_s', 'Auger maximum continuous run (s)', 'Absolute cap, regardless of controller or manual control', { min: 5 }),
-    B('allow_manual_changes', 'Allow manual outputs while cooking', 'Override outputs from More → Manual Outputs'),
-    I('manual_override_time', 'Manual override lasts (s)', '', { min: 5 }),
-  ] }] },
-  // ---- Cook
-  { key: 'misc', title: 'Misc', sub: 'Auger rate, lid-open detection, rest-to targets, keep warm', section: 'Cooking', icon: 'sliders-horizontal', color: '#8e8e93', sections: [
-    { id: 'globals', title: 'Auger', fields: [N('augerrate', 'Auger rate (g/s)', 'Pellets per second of auger run; for priming and usage estimates', { step: 0.01, min: 0.01 })] },
-    { id: 'cycle_data', title: 'Lid-Open Detection', fields: [
-    B('LidOpenDetectEnabled', 'Detect an open lid', 'Sudden drop: holds the learned feed until the lid is back on'),
-    I('LidOpenThreshold', 'Drop that counts as open (%)', 'Percentage below the set point', { min: 1, max: 50 }),
-    I('LidOpenPauseTime', 'Pause length (s)', 'At most; control resumes sooner once the pit climbs', { min: 10 }),
-    { path: 'LidOpenResumeRise', label: 'Rise that closes it', help: 'Over the lowest reading while open: control resumes', type: 'tempdelta' },
+  /* Safety is three subjects, and each page is one of them: the temperatures the grill refuses to
+     pass, what it does when the fire or the power goes, and what an output may do by hand or at
+     most. Flame-out was five rows at the foot of Temperature Limits with its own switch in the
+     middle of them, and power loss -- the same question, "the fire went out, light it again?" --
+     was a page of two rows next door. */
+  { key: 'safety', title: 'Temperature Limits', sub: 'Overheat, set point range, probe fault', section: 'Safety', icon: 'shield-check', color: '#ff453a', sections: [
+    { id: 'safety', title: 'Limits', fields: [
+      T('maxtemp', 'Overheat', 'Any mode: all outputs off, grill to Error'),
+      T('min_target', 'Minimum set point', 'Lower set points are refused'),
+      T('max_target', 'Maximum set point', 'Higher set points are refused; below Overheat'),
+    ] },
+    { id: 'safety', title: 'Faults', fields: [
+      I('probe_fault_s', 'Pit probe timeout (s)', 'Seconds without a valid pit reading before Error', { min: 3 }),
+      I('error_cooldown_fan_s', 'Fan run after an error (s)', 'Cools the pot after an error while hot', { min: 0 }),
+    ] },
   ] },
+  { key: 'recovery', title: 'Flame-Out & Power Loss', sub: 'Relight, cook recovery after an outage', section: 'Safety', icon: 'flame', color: '#ff9f0a', sections: [
+    { id: 'safety', title: 'Flame-Out', fields: [
+      /* the switch first: the rows under it are what it does */
+      B('relight_enabled', 'Relight on flame-out', 'Off: a flame-out stops the grill'),
+      I('reigniteretries', 'Relight attempts', 'Per cook, before Error', { min: 0, max: 3 }),
+      { path: 'relight_drop', label: 'Flame-out drop', help: 'Below the set point, or below the peak while heating; at least 6% of the pit\'s rise above the outdoor air', type: 'tempdelta' },
+      I('relight_confirm_s', 'Flame-out confirm (s)', 'The drop must last this long before a relight: a flaring fire is not a lost one', { min: 0, max: 600 }),
+      I('relight_prove_s', 'Igniter proving time (s)', 'Igniter on when the pit comes down to a lower set point', { min: 0, max: 300 }),
+    ] },
+    { id: 'safety', title: 'Power Loss', fields: [
+      B('power_loss.recovery', 'Recover after a power loss', 'Relight through Smart Start and resume if power returns in time'),
+      I('power_loss.max_s', 'Longest outage to recover from (s)', 'Longer outages go to Error instead of relighting', { min: 30, max: 3600 }),
+    ] },
+  ] },
+  { key: 'limits', title: 'Output Limits', sub: 'Igniter and auger caps, manual outputs', section: 'Safety', icon: 'zap', color: '#ffd60a', sections: [
+    { id: 'safety', title: 'Output Caps', fields: [
+      I('igniter_max_on_s', 'Igniter maximum on time (s)', 'Igniter forced off after this', { min: 60, max: 300 }),
+      I('auger_max_on_s', 'Auger maximum continuous run (s)', 'Absolute cap, regardless of controller or manual control', { min: 5 }),
+    ] },
+    { id: 'safety', title: 'Manual Outputs', fields: [
+      B('allow_manual_changes', 'Allow manual outputs while cooking', 'Switch outputs by hand from Diagnostics \u2192 Manual Outputs'),
+      I('manual_override_time', 'Manual override lasts (s)', 'Then the grill takes the output back', { min: 5 }),
+    ] },
+  ] },
+  // ---- Cook
+  /* There was a Misc page here: auger rate, lid-open detection, rest-to targets, keep warm. A page
+     named for having no subject is where settings go to be lost. The auger's feed rate is with the
+     pellets it meters, lid detection is with the Hold mode it pauses, and the two things that
+     happen when a probe reaches its target are this page. */
+  { key: 'targets', title: 'Probe Targets', sub: 'Rest-to offset, keep warm', section: 'Cooking', icon: 'thermometer', color: '#ff453a', sections: [
     { id: 'notify', title: 'Rest-To Targets', fields: [{ path: 'rest_margin', label: 'Rest-to offset', help: 'Added to rest-to targets so the rested temperature lands on target', type: 'tempdelta' }] },
     { id: 'keep_warm', title: 'Keep Warm', fields: [T('temp', 'Keep-warm temperature', 'When a Keep Warm probe reaches target'), B('s_plus', 'Use Smoke+ while keeping warm', '')] },
   ] },
-  { key: 'pellets', title: 'Pellets & Hopper', sub: 'Loaded pellets, brands, hopper sensor', section: 'Cooking', icon: 'package', color: '#ac8e68', custom: pelletsPage },
+  { key: 'pellets', title: 'Pellets & Hopper', sub: 'Hopper level, feed rate, loaded pellets', section: 'Cooking', icon: 'package', color: '#ac8e68', custom: pelletsPage },
   { key: 'history', title: 'Data & History', sub: 'Chart sampling and retention', section: 'System', icon: 'database', color: '#5e5ce6', sections: [{ id: 'history', fields: [
     I('sample_s', 'Sample every (s)', '', { min: 1, max: 60 }), I('retention_hours', 'Keep for (hours)', '', { min: 1 }), B('clear_on_startup', 'Clear chart at cook start', ''),
   ] }] },
@@ -140,6 +162,8 @@ const PAGES = [
     { id: 'notify', title: 'ntfy', sub: 'Free push over a topic', brand: 'ntfy', collapsible: 'ntfy.enabled', fields: [
       { type: 'note', help: 'Subscribe to a private topic in the ntfy app and enter it here.' },
       B('ntfy.enabled', 'ntfy', ''), X('ntfy.server', 'Server', 'https://ntfy.sh or self-hosted'), X('ntfy.topic', 'Topic', 'Use an unguessable name'), { path: 'ntfy.token', label: 'Access token', help: 'Only for protected topics', type: 'password' },
+      S('ntfy.priority', 'Priority', 'For targets, timers and pellets', [[1, 'Min'], [2, 'Low'], [3, 'Default'], [4, 'High'], [5, 'Urgent']]),
+      S('ntfy.alarm_priority', 'Alarm priority', 'For grill errors', [[3, 'Default'], [4, 'High'], [5, 'Urgent']]),
       B('ntfy.targets', 'Targets & timers', ''), B('ntfy.alarms', 'Alarms & errors', ''), B('ntfy.pellets', 'Pellets low', ''), B('ntfy.tuning', 'Tuning runs', 'Started, finished or aborted'), B('ntfy.system', 'Other system notices', ''),
       { type: 'action', label: 'Test notification', endpoint: '/notify/test/ntfy' },
     ] },
@@ -163,19 +187,21 @@ const PAGES = [
   { key: 'general', title: 'General', sub: 'Name, units', section: 'System', icon: 'settings-2', color: '#8e8e93', sections: [{ id: 'globals', fields: [
     X('grill_name', 'Grill name', 'Header and notifications'),
     S('units', 'Temperature units', 'Temperature settings convert automatically', [['F', 'Fahrenheit'], ['C', 'Celsius']]),
-    B('prime_ignition', 'Igniter on while priming', ''),
-    B('debug_mode', 'Debug logging', ''),
   ] }] },
-  { key: 'appearance', title: 'Appearance', sub: 'Theme, optional features', section: 'System', icon: 'palette', color: '#bf5af2', sections: [{ id: 'globals', fields: [
-    S('theme', 'Theme', '', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Follow system']]),
-    B('show_recipes', 'Show recipes', 'Recipe programs on the Cook page'),
-    B('probe_priority', 'Prioritize probe cards', 'Home: alerting probes first, then probes in use, then the rest, each A–Z. Off: probe settings order'),
-  ] }] },
+  { key: 'appearance', title: 'Appearance', sub: 'Theme, recipes, probe order', section: 'System', icon: 'palette', color: '#bf5af2', sections: [
+    { id: 'globals', title: 'Theme', fields: [
+      S('theme', 'Theme', '', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Follow system']]),
+    ] },
+    { id: 'globals', title: 'Layout', fields: [
+      B('show_recipes', 'Show recipes', 'Recipe programs on the Cook page'),
+      B('probe_priority', 'Prioritize probe cards', 'Home: alerting probes first, then probes in use, then the rest, each A–Z. Off: probe settings order'),
+    ] },
+  ] },
   { key: 'backup', title: 'Backup', sub: 'Settings, tuning, recipes, cook files', section: 'System', icon: 'archive', color: '#30d158', custom: (v) => import('./backup.js').then((m) => m.renderBackup(v)) },
   { key: 'updates', title: 'Software Updates', sub: 'PiFire and system packages', section: 'System', icon: 'refresh-cw', color: '#0a84ff', before: (v) => import('./updates.js').then((m) => m.renderUpdates(v)), sections: [
     /* One form for the page. The update source is not here: it is part of what PiFire installs
        from, so it sits in the PiFire list above, beside the branch and the release. */
-    { id: 'update', title: 'Settings', fields: [
+    { id: 'update', title: 'Automatic Updates', fields: [
       B('auto_check', 'Check on schedule', 'PiFire and system; system only while idle'),
       TM('auto_install_time', 'At', 'Local time'),
       DAYS('auto_install_days', 'Days'),
@@ -197,7 +223,12 @@ const PAGES = [
 const SECTIONS = ['Cooking', 'Hardware', 'Safety', 'Notifications', 'Network', 'System', 'Diagnostics'];
 /* The order a cook actually happens in. */
 const ORDER = {
-  Cooking: ['startup', 'controller', 'smoke', 'lid', 'keepwarm', 'pellets'],
+  Cooking: ['startup', 'controller', 'smoke', 'targets', 'pellets'],
+  /* the board, what is bolted to it, then what is plugged into it */
+  Hardware: ['hardware', 'fan', 'probesetup', 'probeprofiles'],
+  Safety: ['safety', 'recovery', 'limits'],
+  /* the grill itself, how the app looks, then what it keeps and how it is kept up to date */
+  System: ['general', 'appearance', 'history', 'backup', 'updates'],
   /* what the grill says, then where it goes */
   Notifications: ['rules', 'services'],
 };
@@ -207,8 +238,13 @@ const LINKS = {
      left no route to pairing a probe from Settings at all. */
 
   Diagnostics: [
+    /* The only road to Manual mode, and to switching an output by hand during a cook when Safety
+       allows it. It was taken off this list as "already on Home", which is true of Monitor's
+       switches and of nothing else: the setting that permits manual outputs while cooking pointed
+       at a page no row led to. */
+    { href: '#/more/manual', icon: 'sliders-horizontal', color: '#ff9f0a', title: 'Manual Outputs', sub: 'Fan, auger and igniter by hand' },
     { href: '#/more/events', icon: 'scroll-text', color: '#ffd60a', title: 'Events', sub: 'Alerts and mode changes' },
-    { href: '#/more/logs', icon: 'file-text', color: '#8e8e93', title: 'Logs', sub: 'Daemon log' },
+    { href: '#/more/logs', icon: 'file-text', color: '#8e8e93', title: 'Logs', sub: 'Daemon log, debug logging' },
     { href: '#/more/system', icon: 'monitor', color: '#8e8e93', title: 'System Health', sub: 'Version, uptime, temperatures, restart, power off' },
     { href: '#/more/about', icon: 'info', color: '#8e8e93', title: 'About', sub: 'Version and licences' },
   ],
@@ -369,7 +405,12 @@ function pageCard(pg) {
      this form -- the hopper measuring itself, say -- can redraw the fields from what was stored. */
   const rerender = () => { wrap.innerHTML = ''; build(); };
   const build = () => {
-  for (const sec of pg.sections) {
+  /* A row for hardware this grill does not have is not shown greyed or captioned "DC fan only": it
+     is not shown. */
+  const dcFan = !!PF.settings.platform?.dc_fan;
+  for (const sec0 of pg.sections) {
+    const sec = { ...sec0, fields: sec0.fields.filter((f) => (!f.dc || dcFan) && (!f.ac || !dcFan)) };
+    if (!sec.fields.length) continue;
     const data = PF.settings[sec.id] || {};
     const form = el('form', { onsubmit: async (e) => {
       e.preventDefault();
@@ -500,7 +541,15 @@ const holdCycleFields = [
   I('HoldCycleTime', 'Control cycle (s)', 'Auger cycle length in Hold. Smoke has its own timings.', { min: 5, max: 120 }),
   N('u_min', 'Minimum auger duty', 'Minimum auger fraction per cycle. Sustains the fire', { step: 0.01, min: 0, max: 1 }),
   N('u_max', 'Maximum auger duty', 'Maximum auger fraction per cycle. Prevents pot overfill', { step: 0.01, min: 0, max: 1 }),
-  B('FanPidEnabled', 'Modulate AC fan at minimum feed', 'Pulses the fan at minimum auger duty. AC fans only'),
+  { ...B('FanPidEnabled', 'Modulate fan at minimum feed', 'Pulses the fan at minimum auger duty'), ac: true },
+];
+/* Lid detection only ever acts in Hold -- it is a drop below the set point, and what it pauses is
+   the controller -- so it is a section of Hold Mode, beside the feed it holds. */
+const lidFields = [
+  B('LidOpenDetectEnabled', 'Detect an open lid', 'Sudden drop: holds the learned feed until the lid is back on'),
+  I('LidOpenThreshold', 'Drop that counts as open (%)', 'Percentage below the set point', { min: 1, max: 50 }),
+  I('LidOpenPauseTime', 'Pause length (s)', 'At most; control resumes sooner once the pit climbs', { min: 10 }),
+  { path: 'LidOpenResumeRise', label: 'Rise that closes it', help: 'Over the lowest reading while open: control resumes', type: 'tempdelta' },
 ];
 
 /* One switch for one question. There were three -- this one, "apply learned tuning" beside it, and
@@ -515,9 +564,9 @@ const weatherFields = [
   B('enabled', 'Use local weather', ''), X('country', 'Country code', 'Two letters, e.g. us, ca, de'), X('postal_code', 'Postal / ZIP code', ''),
   { type: 'weather' },
 ];
-/* Hold Mode: five sections, in the order you would think about them. What holds the temperature,
-   how it is measured, what it learns from ordinary cooks, how the auger feeds, and the weather all
-   of that is judged against. Everything to do with one of them is inside that one section --
+/* Hold Mode: six sections, in the order you would think about them. What holds the temperature,
+   how it is measured, what it learns from ordinary cooks, how the auger feeds, what pauses it when
+   the lid comes up, and the weather all of that is judged against. Everything to do with one of them is inside that one section --
    including the button that clears it, which is why there is no row of clearing buttons anywhere. */
 async function controllerPage(view) {
   const cyc = PF.settings?.cycle_data || {};
@@ -575,6 +624,9 @@ async function controllerPage(view) {
   view.append(fold('Feed', `${cyc.HoldCycleTime ?? '—'} s · ${cyc.u_min ?? '—'}–${cyc.u_max ?? '—'} duty`,
     pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] }), 'timer', '#ff9f0a'));
 
+  view.append(fold('Lid Detection', cyc.LidOpenDetectEnabled ? `on \u00b7 ${cyc.LidOpenThreshold ?? '\u2014'}% drop` : 'off',
+    pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] }), 'door-open', '#30d158'));
+
   view.append(fold('Weather', PF.settings?.weather?.enabled ? (PF.settings.weather.postal_code || 'on') : 'off',
     pageCard({ title: '', sections: [{ id: 'weather', title: '', fields: weatherFields }] }), 'cloud-sun', '#64d2ff'));
 
@@ -598,7 +650,12 @@ const hopperFields = [
 function pelletsPage(view) {
   const hopper = el('div', { class: 'card' });
   const fields = pageCard({ sections: [{ id: 'pelletlevel', title: '', fields: hopperFields }] });
-  view.append(el('h2', {}, 'Hopper'), hopper, fields);
+  /* How much the auger moves is what turns its run time into grams: the prime amounts and the
+     "used since loading" figure below are both this number at work, so it is set beside them. */
+  const auger = pageCard({ sections: [{ id: 'globals', title: 'Auger', fields: [
+    N('augerrate', 'Feed rate (g/s)', 'Pellets per second of auger run. Sets prime amounts and the usage estimate', { step: 0.01, min: 0.01 }),
+  ] }] });
+  view.append(el('h2', {}, 'Hopper'), hopper, fields, auger);
   /* Measuring an end of the scale writes the same setting the boxes below hold, so those boxes are
      redrawn from what was stored. Two places showing one number, disagreeing, is the whole reason
      anyone stops trusting a screen. */
@@ -624,7 +681,7 @@ export function renderSettings(view, rest) {
   const dc = !!PF.settings.platform?.dc_fan;
   const pages = PAGES.filter((p) => !p.dc || dc);
   /* pages that were folded into another keep their routes: a link or a habit still lands somewhere */
-  const ALIAS = { lid: 'misc', keepwarm: 'misc', coldstart: 'startup' };
+  const ALIAS = { lid: 'controller', misc: 'targets', keepwarm: 'targets', coldstart: 'startup', powerloss: 'recovery' };
   const page = ALIAS[rest?.[0]] || rest?.[0];
   if (page) {
     setBack('#/settings', 'Settings');

@@ -148,15 +148,18 @@ int pf_recipes_import(cJSON *doc, int *replaced, char *err, size_t errn)
 		cJSON *copy = cJSON_Duplicate(r, 1);
 		cJSON_DeleteItemFromObject(copy, "id");
 		/* one with the same name is the same recipe, brought back */
-		const char *name = pf_json_str(copy, "name", "");
+		/* copied: the name is logged after the tree it lives in has been freed */
+		char name[96];
+		pf_strlcpy(name, pf_json_str(copy, "name", ""), sizeof name);
 		cJSON *h;
 		cJSON_ArrayForEach(h, have) if (!strcmp(pf_json_str(h, "name", ""), name)) { cJSON_AddNumberToObject(copy, "id", pf_json_num(h, "id", 0)); rep++; break; }
 		char *txt = cJSON_PrintUnformatted(copy);
 		cJSON_Delete(copy);
 		char e[128];
 		int id = txt ? pf_recipe_save(txt, e, sizeof e) : -1;
+		bool printed = txt != NULL;
 		free(txt);
-		if (id < 0) { LOGW(TAG, "import skipped '%s': %s", name, txt ? e : "?"); continue; }
+		if (id < 0) { LOGW(TAG, "import skipped '%s': %s", name, printed ? e : "?"); continue; }
 		n++;
 	}
 	cJSON_Delete(have);
@@ -300,7 +303,15 @@ int pf_recipe_load(int id, pf_recipe *out)
 		 * grill is displaying. */
 		pf_rules_convert_tree(tree, "step", u, PF_UNITS_C);
 		char *txt = cJSON_PrintUnformatted(tree);
-		if (txt) { pf_strlcpy(rs->ends, txt, sizeof rs->ends); free(txt); }
+		/* A condition too long for its buffer was cut off mid-JSON, did not parse when the step
+		 * began, and a step with no condition ends at once: a three-hour smoke skipped in a tick.
+		 * It is replaced by one that is never true, so the step holds and waits to be moved on by
+		 * hand -- the failure that leaves the food on the grill rather than the one that does not. */
+		if (txt && strlen(txt) >= sizeof rs->ends) {
+			LOGE(TAG, "recipe step %d: its end condition is too long (%zu bytes); the step will wait to be advanced by hand", out->nsteps, strlen(txt));
+			pf_strlcpy(rs->ends, "{\"op\":\"all\",\"conditions\":[{\"trait\":\"elapsed\",\"op\":\"<\",\"value\":0}]}", sizeof rs->ends);
+		} else if (txt) pf_strlcpy(rs->ends, txt, sizeof rs->ends);
+		free(txt);
 		cJSON_Delete(tree);
 	}
 	cJSON_Delete(steps);

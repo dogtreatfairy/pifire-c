@@ -545,6 +545,15 @@ static void apply_request(pf_control *c, double now)
 	if (m == PF_MODE_HOLD && c->setpoint_c <= 0) c->setpoint_c = c->cfg.after_startup_setpoint_c;
 
 	if (m == PF_MODE_STARTUP) {
+		/* Start asked for again while the grill is lighting or lit is refused. It used to begin the
+		 * light afresh: a new Smart Start deadline, the igniter's on-time back to zero, its lock-out
+		 * and the relight count cleared. A second tap on Start near the end of a light that was
+		 * failing -- or an automation re-sending the mode -- kept an unlit pot fed and the igniter on
+		 * past every cap that exists to stop exactly that, and over a live fire it lit it again. */
+		if (c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE || c->mode == PF_MODE_SMOKE || c->mode == PF_MODE_HOLD) {
+			LOGW(TAG, "Startup requested during %s: refused", pf_mode_name(c->mode));
+			return;
+		}
 		c->next_mode = c->cfg.after_startup_mode;
 		if (c->cfg.after_startup_mode == PF_MODE_HOLD && c->req_setpoint_c <= 0) c->setpoint_c = c->cfg.after_startup_setpoint_c;
 		if (c->cfg.prime_on_startup_g > 0 && (c->mode == PF_MODE_STOP || c->mode == PF_MODE_MONITOR)) {
@@ -652,9 +661,11 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 				 * asking for air, so give it full speed unless a duty has already been chosen. */
 				if (i == PF_OUT_FAN && cmd->flag && c->cfg.dc_fan && pf_outputs_get_fan_pct() <= 0)
 					pf_outputs_fan_pct(c->cfg.pwm_max_duty > 0 ? c->cfg.pwm_max_duty : 100);
+				/* the auger's continuous-run clock starts when it starts, not each time it is asked for:
+				 * "on" sent again every fifty seconds kept it turning with the sixty-second cap never due */
+				if (i == PF_OUT_AUGER && cmd->flag && !pf_outputs_get(PF_OUT_AUGER)) c->auger_on_since = now;
 				pf_outputs_set((pf_output)i, cmd->flag);
 				c->manual_until[i] = until;
-				if (i == PF_OUT_AUGER && cmd->flag) c->auger_on_since = now;
 			}
 		break;
 	}
@@ -665,9 +676,13 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 		}
 		break;
 	case PF_CMD_PRIME:
-		c->prime_amount_g = cmd->num;
-		c->next_mode = !strcasecmp(cmd->str, "Startup") ? PF_MODE_STARTUP : PF_MODE_STOP;
-		if (c->mode == PF_MODE_STOP || c->mode == PF_MODE_MONITOR) enter_mode(c, PF_MODE_PRIME, now);
+		/* only where priming can happen: sent during a light, it changed where startup was going to
+		 * finish -- a Hold at 225 became Smoke -- without priming anything */
+		if (c->mode == PF_MODE_STOP || c->mode == PF_MODE_MONITOR) {
+			c->prime_amount_g = cmd->num;
+			c->next_mode = !strcasecmp(cmd->str, "Startup") ? PF_MODE_STARTUP : PF_MODE_STOP;
+			enter_mode(c, PF_MODE_PRIME, now);
+		}
 		break;
 	case PF_CMD_SETTINGS_CHANGED:
 		pf_control_reload_settings(c);
@@ -1284,7 +1299,7 @@ static void learn_track_steady(pf_control *c, double now)
  * Cost: the grid below is about 900 candidate models over a few hundred samples, which is a few
  * hundred thousand multiply-adds -- tens of milliseconds, once, at the end of a capture.
  */
-static bool fit_plant_from_history(double now, double window_s, double *K_out, double *tau_out, double *theta_out)
+static bool fit_plant_from_history(double now, double window_s, bool from_hold, double *K_out, double *tau_out, double *theta_out)
 {
 	const pf_history *h = pf_history_ctrl_view();
 	if (!h) return false;
@@ -1313,7 +1328,13 @@ static bool fit_plant_from_history(double now, double window_s, double *K_out, d
 			dly[i] = T[j] <= T[i] - theta ? j : 0;
 		}
 		for (double tau = 180; tau <= 2400; tau += 60) {
-			double x = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+			/* Where the lag starts. From cold it starts empty. A step taken from a settled hold starts
+			 * with the lag already at the feed that was holding -- and starting that from zero too
+			 * left a transient of the whole holding temperature unmodelled, which the fit paid for
+			 * with the gain: a 400 C-per-duty plant came back as 104 from a 50 F step, and that went
+			 * into the stored plant at half weight. */
+			double x0 = from_hold ? U[0] : 0;
+			double x = x0, sx = 0, sy = 0, sxx = 0, sxy = 0;
 			for (int i = 0; i < n; i++) {
 				double dt = i ? T[i] - T[i - 1] : 0;
 				if (dt > 0 && dt < 120) x += (U[dly[i]] - x) * (dt / tau);
@@ -1325,7 +1346,7 @@ static bool fit_plant_from_history(double now, double window_s, double *K_out, d
 			if (!(K > 0)) continue;
 			double b = (sy - K * sx) / n, err = 0;
 			/* second pass for the residual; cheap next to the first */
-			x = 0;
+			x = x0;
 			for (int i = 0; i < n; i++) {
 				double dt = i ? T[i] - T[i - 1] : 0;
 				if (dt > 0 && dt < 120) x += (U[dly[i]] - x) * (dt / tau);
@@ -1454,7 +1475,7 @@ static void learn_rise_track(pf_control *c, double now)
 	if (c->learn.rise_arrived_t && now - c->learn.rise_arrived_t >= 600) {
 		double K = 0, tau = 0, theta = 0;
 		double since = now - c->learn.rise_t0 + 120;
-		if (!fit_plant_from_history(now, since < 300 ? 300 : since, &K, &tau, &theta)) {
+		if (!fit_plant_from_history(now, since < 300 ? 300 : since, c->learn.rise_from_step, &K, &tau, &theta)) {
 			c->learn.rise_active = false;
 			return;
 		}
@@ -2405,7 +2426,11 @@ static bool lid_watch(pf_control *c, double now)
 		double age = now - c->lid_hist_t[i];
 		if (age < LID_SPAN_S) continue;
 		double then = c->lid_hist_c[i], drop = then - c->pit_c;
-		bool was_near = then >= c->setpoint_c - 8.0;   /* holding, not still climbing from cold */
+		/* near where this mode works: the set point in Hold, the smoke minimum in Smoke. Smoke used
+		 * to be compared with whatever set point the last Hold left behind, so after any hold at
+		 * 225 F a lid opened in Smoke was never a lid -- only, in time, a flame-out. */
+		double work = c->mode == PF_MODE_HOLD ? c->setpoint_c : c->cfg.smoke_min_c;
+		bool was_near = then >= work - 8.0;   /* holding, not still climbing from cold */
 		return was_near && drop >= 4.0 && drop / age >= LID_RATE_C_S;
 	}
 	return false;
@@ -2439,7 +2464,7 @@ static void run_mode(pf_control *c, double now)
 		}
 		/* at most five minutes: a fire that went out looks like a lid at first, and the stall and
 		 * flame-out notifications are held back only for as long as a cook at the meat plausibly takes */
-		if (c->lid_event && !dropped && (c->pit_c >= c->setpoint_c - 3.0 || now - c->lid_event_t > 300)) {
+		if (c->lid_event && !dropped && (c->pit_c >= (c->mode == PF_MODE_HOLD ? c->setpoint_c : g->smoke_min_c) - 3.0 || now - c->lid_event_t > 300)) {
 			c->lid_event = false;
 			LOGI(TAG, "lid event over after %.0f s", now - c->lid_event_t);
 		}
@@ -2513,7 +2538,19 @@ static void run_mode(pf_control *c, double now)
 
 	/* manual override expiry: outputs return to mode defaults on the next pass */
 	for (int i = 0; i < PF_OUT_COUNT; i++)
-		if (c->manual_until[i] && c->manual_until[i] <= now && c->mode != PF_MODE_MANUAL) c->manual_until[i] = 0;
+		if (c->manual_until[i] && c->manual_until[i] <= now && c->mode != PF_MODE_MANUAL) {
+			c->manual_until[i] = 0;
+			/* The override is over, so the output goes back to what the mode wants. Only the auger
+			 * was ever put back, by its cycle: an igniter switched on by hand in Hold stayed on until
+			 * its five-minute cap, and a fan switched off during a light or the cool-down stayed off
+			 * for the rest of it, with the pot burning. */
+			bool lighting = c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE;
+			bool running = lighting || c->mode == PF_MODE_SMOKE || c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SHUTDOWN;
+			if (!running) continue;
+			if (i == PF_OUT_IGNITER) pf_outputs_set(PF_OUT_IGNITER, (lighting || c->safety.proving) && !c->safety.igniter_locked_out);
+			else if (i == PF_OUT_FAN) fan_on(c, c->duty_cycle);
+			else if (i == PF_OUT_POWER) pf_outputs_set(PF_OUT_POWER, true);
+		}
 
 	/* timed transitions */
 	switch (c->mode) {
@@ -2667,6 +2704,8 @@ char *pf_control_resume_json(const pf_control *c, double now)
 	cJSON_AddNumberToObject(o, "saved_wall", pf_wall());
 	cJSON_AddStringToObject(o, "mode", pf_mode_name(c->mode));
 	cJSON_AddStringToObject(o, "next_mode", pf_mode_name(c->next_mode));
+	/* what a Relight goes back to: without it a restart during a relight came back into Smoke */
+	cJSON_AddStringToObject(o, "reignite_last", pf_mode_name(c->safety.reignite_last));
 	cJSON_AddNumberToObject(o, "mode_elapsed", now - c->mode_start);
 	cJSON_AddNumberToObject(o, "setpoint_c", c->setpoint_c);
 	cJSON_AddBoolToObject(o, "s_plus", c->s_plus);
@@ -2749,33 +2788,14 @@ char *pf_control_resume_json(const pf_control *c, double now)
 	return txt;
 }
 
-bool pf_control_resume(pf_control *c, const char *json, double now)
+/* What the cook had asked for, put back from a snapshot: the recipe and where it had got to, each
+ * probe's target, rest and limits, which probes are in the food, and the timer. Shared by the two
+ * ways back -- the clean hand-over of an update, and the relight after a power loss or a crash.
+ * The second used to restore the set point and the mode and none of this, so an overnight brisket
+ * with "shut down at 203" came back from a 3 am power blip holding 225 for ever: no target, no
+ * shutdown, and a recipe that never took its next step. */
+static void restore_recipe(pf_control *c, cJSON *o, double now)
 {
-	cJSON *o = cJSON_Parse(json);
-	if (!o) return false;
-	int m = pf_mode_from_name(pf_json_str(o, "mode", ""));
-	double age = pf_wall() - pf_json_num(o, "saved_wall", 0);
-	if (m < 0 || !resumable((pf_mode)m) || age < 0 || age > 300) { cJSON_Delete(o); return false; }
-	if (c->mode != PF_MODE_STOP) { cJSON_Delete(o); return false; }   /* boot check already chose a mode */
-
-	int nm = pf_mode_from_name(pf_json_str(o, "next_mode", ""));
-	c->next_mode = nm >= 0 ? (pf_mode)nm : PF_MODE_STOP;
-	double sp = pf_json_num(o, "setpoint_c", 0);
-	if (sp > 0) c->setpoint_c = sp;
-	c->s_plus = pf_json_bool(o, "s_plus", c->s_plus);
-	c->pwm_control = pf_json_bool(o, "pwm_control", c->pwm_control);
-	double amb = pf_json_num(o, "ambient_c", -1000);
-	if (amb > -999 && amb <= AMBIENT_MAX_C && !c->ambient_from_probe) c->ambient_c = amb;
-
-	enter_mode(c, (pf_mode)m, now);
-
-	/* continuity: timers keep counting from where they were, the cook keeps its start time */
-	double elapsed = pf_json_num(o, "mode_elapsed", 0);
-	if (elapsed > 0) c->mode_start = now - elapsed;
-	double csw = pf_json_num(o, "cook_start_wall", 0);
-	if (csw > 0) c->cook_start_wall = csw;
-	c->auger_total_on_s = pf_json_num(o, "auger_total_on_s", 0);
-	c->cook_max_pit_c = pf_json_num(o, "cook_max_pit_c", 0);
 	cJSON *rc = cJSON_GetObjectItem(o, "recipe");
 	if (rc) {
 		/* Reloaded from the database rather than from the snapshot, so a recipe that was edited
@@ -2810,30 +2830,10 @@ bool pf_control_resume(pf_control *c, const char *json, double now)
 			}
 		} else LOGW(TAG, "recipe %d could not be resumed after the restart", rid);
 	}
-	if (m == PF_MODE_STARTUP || m == PF_MODE_REIGNITE) {
-		/* the light carries on: proven or not, from the same low, with the time it had left. A
-		 * snapshot from before Smart Start had these starts the proof again, which is only slower. */
-		double b = pf_json_num(o, "ss_baseline_c", -1000);
-		if (b > -999) c->safety.ss_baseline_c = fmin(b, c->safety.ss_baseline_c);
-		c->safety.ss_proven = pf_json_bool(o, "ss_proven", false);
-		double left = pf_json_num(o, "ss_left_s", 0);
-		if (left > 0) c->safety.ss_deadline = now + left;
-		double el = pf_json_num(o, "ss_elapsed_s", 0), en = pf_json_num(o, "ss_entry_c", -1000);
-		if (el > 0 && en > -999) { c->safety.ss_start = now - el; c->safety.ss_entry_c = en; }
-		c->safety.ss_held = pf_json_bool(o, "ss_held", false);
-	}
-	if (m == PF_MODE_SMOKE || m == PF_MODE_HOLD) {
-		c->safety.heating = pf_json_bool(o, "heating", false);
-		c->safety.established = pf_json_bool(o, "established", true);
-		c->safety.handover_c = pf_json_num(o, "handover_c", c->pit_c);
-		double pk = pf_json_num(o, "peak_c", -1000);
-		if (pk > -999) c->safety.peak_c = pk;
-	}
-	c->safety.reignite_retries_left = (int)pf_json_num(o, "reignite_retries_left", c->safety.reignite_retries_left);
-	if (m == PF_MODE_HOLD) {
-		double u = pf_json_num(o, "u_applied", c->u_applied);
-		if (u > 0 && u <= 1) c->u_raw = c->u_applied = u;   /* bumpless controller reset on the first cycle */
-	}
+}
+
+static void restore_targets(pf_control *c, cJSON *o, double now)
+{
 	pf_notify_sync(&c->notify, &c->sensors);
 	const char *in_use = pf_json_str(o, "probes_in_use", NULL);
 	if (in_use) pf_probes_set_in_use(in_use);
@@ -2854,6 +2854,65 @@ bool pf_control_resume(pf_control *c, const char *json, double now)
 			if (pf_json_bool(t, "paused", false)) pf_notify_timer_pause(&c->notify, now);
 		}
 	}
+}
+
+bool pf_control_resume(pf_control *c, const char *json, double now)
+{
+	cJSON *o = cJSON_Parse(json);
+	if (!o) return false;
+	int m = pf_mode_from_name(pf_json_str(o, "mode", ""));
+	double age = pf_wall() - pf_json_num(o, "saved_wall", 0);
+	if (m < 0 || !resumable((pf_mode)m) || age < 0 || age > 300) { cJSON_Delete(o); return false; }
+	if (c->mode != PF_MODE_STOP) { cJSON_Delete(o); return false; }   /* boot check already chose a mode */
+
+	int nm = pf_mode_from_name(pf_json_str(o, "next_mode", ""));
+	c->next_mode = nm >= 0 ? (pf_mode)nm : PF_MODE_STOP;
+	double sp = pf_json_num(o, "setpoint_c", 0);
+	if (sp > 0) c->setpoint_c = sp;
+	c->s_plus = pf_json_bool(o, "s_plus", c->s_plus);
+	c->pwm_control = pf_json_bool(o, "pwm_control", c->pwm_control);
+	double amb = pf_json_num(o, "ambient_c", -1000);
+	if (amb > -999 && amb <= AMBIENT_MAX_C && !c->ambient_from_probe) c->ambient_c = amb;
+
+	enter_mode(c, (pf_mode)m, now);
+
+	/* continuity: timers keep counting from where they were, the cook keeps its start time */
+	double elapsed = pf_json_num(o, "mode_elapsed", 0);
+	if (elapsed > 0) c->mode_start = now - elapsed;
+	double csw = pf_json_num(o, "cook_start_wall", 0);
+	if (csw > 0) c->cook_start_wall = csw;
+	c->auger_total_on_s = pf_json_num(o, "auger_total_on_s", 0);
+	c->cook_max_pit_c = pf_json_num(o, "cook_max_pit_c", 0);
+	restore_recipe(c, o, now);
+	if (m == PF_MODE_STARTUP || m == PF_MODE_REIGNITE) {
+		/* the light carries on: proven or not, from the same low, with the time it had left. A
+		 * snapshot from before Smart Start had these starts the proof again, which is only slower. */
+		double b = pf_json_num(o, "ss_baseline_c", -1000);
+		if (b > -999) c->safety.ss_baseline_c = fmin(b, c->safety.ss_baseline_c);
+		c->safety.ss_proven = pf_json_bool(o, "ss_proven", false);
+		double left = pf_json_num(o, "ss_left_s", 0);
+		if (left > 0) c->safety.ss_deadline = now + left;
+		double el = pf_json_num(o, "ss_elapsed_s", 0), en = pf_json_num(o, "ss_entry_c", -1000);
+		if (el > 0 && en > -999) { c->safety.ss_start = now - el; c->safety.ss_entry_c = en; }
+		c->safety.ss_held = pf_json_bool(o, "ss_held", false);
+	}
+	if (m == PF_MODE_SMOKE || m == PF_MODE_HOLD) {
+		c->safety.heating = pf_json_bool(o, "heating", false);
+		c->safety.established = pf_json_bool(o, "established", true);
+		c->safety.handover_c = pf_json_num(o, "handover_c", c->pit_c);
+		double pk = pf_json_num(o, "peak_c", -1000);
+		if (pk > -999) c->safety.peak_c = pk;
+	}
+	c->safety.reignite_retries_left = (int)pf_json_num(o, "reignite_retries_left", c->safety.reignite_retries_left);
+	{
+		int rl = pf_mode_from_name(pf_json_str(o, "reignite_last", ""));
+		if (rl == PF_MODE_HOLD || rl == PF_MODE_SMOKE) c->safety.reignite_last = (pf_mode)rl;
+	}
+	if (m == PF_MODE_HOLD) {
+		double u = pf_json_num(o, "u_applied", c->u_applied);
+		if (u > 0 && u <= 1) c->u_raw = c->u_applied = u;   /* bumpless controller reset on the first cycle */
+	}
+	restore_targets(c, o, now);
 	char msg[128];
 	snprintf(msg, sizeof msg, "Resumed %s after a software restart (%.0f s gap)", pf_mode_name((pf_mode)m), age);
 	LOGW(TAG, "%s", msg);
@@ -2862,11 +2921,22 @@ bool pf_control_resume(pf_control *c, const char *json, double now)
 	return true;
 }
 
+#define PIT_STALE_S 8.0
 static void read_sensors(pf_control *c)
 {
 	pf_probes_snapshot(&c->sensors);
 	int p = c->sensors.primary;
-	if (p >= 0 && c->sensors.p[p].valid) { c->pit_c = c->sensors.p[p].temp_c; c->pit_valid = true; if (c->pit_c > c->cook_max_pit_c) c->cook_max_pit_c = c->pit_c; }
+	/* A reading is only a reading while the sensors are still being read. The snapshot keeps its
+	 * last values for as long as nobody replaces them, so a sensor thread stuck inside a driver --
+	 * an I2C bus that has stopped answering -- left the pit "valid" at whatever it last was: Hold
+	 * fed towards it, over-temperature could not trip, and the probe-fault clock never started.
+	 * Judged on the real clock, which is the one the sensor thread polls on. */
+	if (c->sensors.t != c->sensors_seen_t) { c->sensors_seen_t = c->sensors.t; c->sensors_seen_real = pf_now(); }
+	bool stale = c->mode != PF_MODE_STOP && c->sensors_seen_real > 0 && pf_now() - c->sensors_seen_real > PIT_STALE_S &&
+	             c->last_step - c->mode_start > PIT_STALE_S;
+	if (stale && !c->sensors_stale_said) LOGE(TAG, "no sensor poll for %.0f s: the pit reading is no longer believed", pf_now() - c->sensors_seen_real);
+	c->sensors_stale_said = stale;
+	if (p >= 0 && c->sensors.p[p].valid && !stale) { c->pit_c = c->sensors.p[p].temp_c; c->pit_valid = true; if (c->pit_c > c->cook_max_pit_c) c->cook_max_pit_c = c->pit_c; }
 	else c->pit_valid = false;
 	/* filtered pit slope in C/min (30 s time constant) for the startup exit rule */
 	if (c->pit_valid) {
@@ -3114,13 +3184,18 @@ bool pf_control_recover(pf_control *c, const char *json, double now)
 		enter_mode(c, PF_MODE_STARTUP, now);
 	} else {
 		/* it was cooking: relight through Smart Start, then back to the mode it was in */
-		c->safety.reignite_last = m == PF_MODE_REIGNITE ? (nm == PF_MODE_HOLD ? PF_MODE_HOLD : PF_MODE_SMOKE) : (pf_mode)m;
+		int rl = pf_mode_from_name(pf_json_str(o, "reignite_last", ""));
+		c->safety.reignite_last = m != PF_MODE_REIGNITE ? (pf_mode)m
+			: rl == PF_MODE_HOLD || rl == PF_MODE_SMOKE ? (pf_mode)rl
+			: nm == PF_MODE_HOLD ? PF_MODE_HOLD : PF_MODE_SMOKE;
 		enter_mode(c, PF_MODE_REIGNITE, now);
 	}
 	if (csw > 0) c->cook_start_wall = csw;
 	c->auger_total_on_s = total;
 	c->cook_max_pit_c = maxpit;
 	c->restart_resumed = true;
+	restore_recipe(c, o, now);
+	restore_targets(c, o, now);
 	{
 		char msg[240];
 		if (c->restart_reason[0]) snprintf(msg, sizeof msg, "%s · Down %.0f s · Relighting, then %s", c->restart_reason, age, pf_mode_name(c->safety.reignite_last));
@@ -3170,10 +3245,16 @@ void pf_control_step(pf_control *c, double now)
 	run_mode(c, now);
 
 	/* physical inputs */
-	if (pf_outputs_read_input(PF_IN_SHUTDOWN) && c->mode != PF_MODE_STOP) {
+	/* The press, not the level. Read every tick as a level, a button held for a fifth of a second
+	 * took Hold to Shutdown and then, on the next tick, Shutdown to Stop: the fan off over a burning
+	 * pot, which is the one thing the cool-down exists to prevent. A press during the cool-down is
+	 * left alone for the same reason. */
+	bool shut_in = pf_outputs_read_input(PF_IN_SHUTDOWN);
+	if (shut_in && !c->shutdown_in_prev && c->mode != PF_MODE_STOP && c->mode != PF_MODE_SHUTDOWN) {
 		LOGI(TAG, "shutdown input asserted");
 		enter_mode(c, c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE ? PF_MODE_SHUTDOWN : PF_MODE_STOP, now);
 	}
+	c->shutdown_in_prev = shut_in;
 
 	publish(c, now);
 	checkpoint(c, now);

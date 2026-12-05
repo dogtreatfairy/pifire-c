@@ -84,7 +84,7 @@ The Phone Notifications page leads with **Predictive alerts** (how long before a
 | `/var/lib/pifire/pifire.db` | history, events, cook files, pellets, learning data (SQLite) |
 | `/var/lib/pifire/cookfiles/` | exported cook files |
 | `/usr/lib/pifire/{controllers,probes,display}/` | out-of-tree plugins (`.so`) |
-| `journalctl -u pifired -f` | live log; also *More → Logs* |
+| `journalctl -u pifired -f` | live log; also *Settings → Diagnostics → Logs* |
 
 ## 5. Uninstall
 

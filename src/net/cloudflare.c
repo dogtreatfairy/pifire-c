@@ -494,7 +494,9 @@ int pf_cloudflare_check(const char *jwt, const char *host, char *why, size_t n)
 	}
 	if (!jwt || !*jwt) { snprintf(why, n, "this request did not come through Cloudflare Access: add an Access application with a policy for this hostname"); return -1; }
 	jwt_parts jp;
-	if (jwt_claims(jwt, team, aud, pf_now(), &jp, why, n)) return -1;
+	/* the token's exp and nbf are calendar time; this compared them with seconds since boot, so a
+	 * token carrying nbf was never yet valid and one without never expired */
+	if (jwt_claims(jwt, team, aud, pf_wall(), &jp, why, n)) return -1;
 	EVP_PKEY *k = key_for(team, jp.kid);
 	if (!k) { snprintf(why, n, "no signing key for this Access token (cannot reach %s.cloudflareaccess.com?)", team); return -1; }
 	bool ok = sig_ok(k, jwt, &jp);

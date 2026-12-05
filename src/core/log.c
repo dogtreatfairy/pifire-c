@@ -10,6 +10,7 @@
 #define LINE_LEN   256
 
 static pf_log_level g_level = PF_LOG_INFO;
+static pf_log_level g_base = PF_LOG_INFO; /* what the command line asked for, to go back to */
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_ring[RING_LINES][LINE_LEN];
 static double g_ring_ts[RING_LINES];
@@ -19,7 +20,10 @@ static unsigned g_ring_len;
 
 static const char *level_names[] = { "debug", "info", "warn", "error" };
 
-void pf_log_init(pf_log_level level) { g_level = level; }
+void pf_log_init(pf_log_level level) { g_level = g_base = level; }
+/* The Debug Logging switch. It was read once at start, so turning it on in the app did nothing
+ * until the daemon was next restarted -- and turning it off, nothing either. */
+void pf_log_set_debug(bool on) { g_level = on && g_base > PF_LOG_DEBUG ? PF_LOG_DEBUG : g_base; }
 void pf_log_set_level(pf_log_level level) { g_level = level; }
 pf_log_level pf_log_get_level(void) { return g_level; }
 const char *pf_log_level_name(pf_log_level l) { return level_names[l & 3]; }

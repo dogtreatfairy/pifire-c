@@ -60,8 +60,13 @@ function describeNode(node, domain, top) {
   }
   if (!node?.trait) return '';
   const from = node.entity && node.entity !== 'this' ? node.entity : domain;
-  const lhs = node.entity && node.entity !== 'this'
-    ? `${titleCase(node.entity)} ${traitLabel(from, node.trait)}` : traitLabel(from, node.trait);
+  /* The thing is named only when it is not the thing the rule is already about. A rule about the
+     grill read "Grill \u00b7 Grill Mode is Hold", and one about the system "System \u00b7 System System
+     Updates Pending": the subject said twice, and three times where the trait's own name led with it. */
+  const named = node.entity && node.entity !== 'this' && node.entity !== domain;
+  const trait = traitLabel(from, node.trait);
+  const lhs = named && !trait.toLowerCase().startsWith(`${String(node.entity).toLowerCase()} `)
+    ? `${titleCase(node.entity)} ${trait}` : trait;
   const v = node.value;
   /* the unit, so a summary says 250 F rather than a bare 250 that could be either */
   const d = traitDef(from, node.trait);
@@ -204,9 +209,12 @@ function conditionRow(cond, domain, onChange) {
             alt('Use a number', () => { cond.value = 0; draw(); onChange(); }));
         } else {
           valueField = el('div', { class: 'c-val' },
-            withUnit(el('input', { type: 'text', inputmode: 'decimal', class: 'c-num', value: cond.value ?? '',
-              placeholder: suffix || 'value',
-              onchange: (e) => { cond.value = parseFloat(e.target.value) || 0; onChange(); } })));
+            /* Words are kept as words. An error code or a probe's name went through the number
+               box like everything else and was saved as 0, which the grill compares as the empty
+               string: "Error Code is E03" was true exactly when there was no error. */
+            withUnit(el('input', { type: 'text', inputmode: def?.type === 'string' ? 'text' : 'decimal', class: 'c-num', value: cond.value ?? '',
+              placeholder: suffix || 'value', autocapitalize: 'off', spellcheck: false,
+              onchange: (e) => { cond.value = def?.type === 'string' ? e.target.value.trim() : (parseFloat(e.target.value) || 0); onChange(); } })));
         }
         /* after the value, not before it: the number belongs beside its operator */
         const altBtn = !asTrait && canReading ? alt('Compare with a reading instead', () => {
@@ -231,6 +239,9 @@ function conditionRow(cond, domain, onChange) {
         }
         valueField.style.gridColumn = '1 / -1';
       } else if (def?.type === 'enum') {
+        /* what the list shows is what is stored: a new row showed "Stop" and saved nothing, so the
+           rule compared the mode with an empty string and never fired */
+        if (!(CAT.modes || []).includes(cond.value) && (CAT.modes || []).length) cond.value = CAT.modes[0];
         valueField = el('select', { class: 'c-val', onchange: (e) => { cond.value = e.target.value; onChange(); } },
           (CAT.modes || []).map((m) => el('option', { value: m, selected: m === cond.value }, m)));
       }

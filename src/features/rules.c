@@ -445,6 +445,7 @@ static void fmt_temp_token(char *out, size_t n, double v, const char *unit)
 
 static void fmt_dur_token(char *out, size_t n, double secs)
 {
+	if (!(secs >= 0) || secs > 99 * 3600.0) { snprintf(out, n, "\xE2\x80\x94"); return; }   /* no estimate: a dash, not a cast of infinity */
 	int m = (int)(secs / 60 + 0.5);
 	if (m >= 60) snprintf(out, n, "%dh %dm", m / 60, m % 60);
 	else snprintf(out, n, "%d min", m < 1 ? 1 : m);
@@ -653,9 +654,18 @@ static void fire(const cJSON *rule, const cJSON *status, const inst *in, const v
 
 /* ------------------------------------------------------------------ tick */
 
+static void convert_rules_units(void);
+
 void pf_rules_tick(const cJSON *status, double now)
 {
 	if (!status) return;
+	/* The rules' numbers are in the user's unit, and were only brought across to a new one when the
+	 * daemon next started: switch to Celsius and, until then, "flame-out at 50 below" meant 50 C
+	 * below and "at temperature between 180 and 230" could not be true. Looked at whenever the
+	 * settings have changed; it does nothing unless the unit has. */
+	static unsigned gen_seen;
+	unsigned gen = pf_settings_generation();
+	if (gen != gen_seen) { gen_seen = gen; convert_rules_units(); gen_seen = pf_settings_generation(); }
 	cJSON *rules = pf_set_dup("notify.rules");
 	if (!cJSON_IsArray(rules)) { cJSON_Delete(rules); return; }
 
@@ -1061,7 +1071,10 @@ static void convert_rules_units(void)
 			cJSON *when = (cJSON *)jget(r, "when");
 			if (when) convert_node_units(when, dom, to_c);
 			cJSON *db = (cJSON *)jget(r, "deadband");
-			if (cJSON_IsNumber(db)) cJSON_SetNumberValue(db, to_c ? db->valuedouble / (9.0 / 5.0) : db->valuedouble * (9.0 / 5.0));
+			/* a deadband is in whatever the rule measures: only a rule about temperatures has one in
+			 * degrees. The hopper's five percent was being scaled to 2.78. */
+			bool degrees = !strcmp(dom, "grill") || !strcmp(dom, "probe");
+			if (degrees && cJSON_IsNumber(db)) cJSON_SetNumberValue(db, to_c ? db->valuedouble / (9.0 / 5.0) : db->valuedouble * (9.0 / 5.0));
 		}
 		char *txt = cJSON_PrintUnformatted(rules);
 		if (txt) {

@@ -301,6 +301,15 @@ int pf_safety_tick(pf_control *c, double now)
 			s->stepdown_armed = true;
 			LOGI(TAG, "set point lowered to %.0f C: igniter proves the fire when the pit reaches it", c->setpoint_c);
 		}
+		/* A set point raised starts the climb again, from where the pit is now. The peak is the
+		 * highest the pit has ever been, the arrival's overshoot included, and a raise puts the
+		 * reference back on it until the new set point is reached: a hold at 225 F that had touched
+		 * 248 F and settled at 224 F, raised to 300 F, was at once "24 F under its reference", could
+		 * not climb out of that inside the confirm time, and was relit over a burning fire. */
+		if (hold && s->last_sp_c > 0 && c->setpoint_c > s->last_sp_c + 0.01) {
+			s->peak_c = isfinite(s->fire_c) ? s->fire_c : c->pit_c;
+			s->fall_since = 0;
+		}
 		s->last_sp_c = hold ? c->setpoint_c : 0;
 		if (!hold && c->pit_c >= work) s->reached = true;
 

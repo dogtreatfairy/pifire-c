@@ -1,4 +1,4 @@
-import { PF, el, api, cmd, patchSettings, toast, onStatus, confirmDialog, setBack, dialog, fmtTime, degUnit, listGroup, fold, actionBtn } from '../app.js';
+import { PF, el, api, cmd, patchSettings, toast, onStatus, confirmDialog, setBack, dialog, fmtTime, degUnit, listGroup, fold, actionBtn, toggleRow } from '../app.js';
 import { fieldInput, readField } from './settings.js';
 import { renderNetwork } from './network.js';
 import { renderPellets } from './pellets.js';
@@ -34,7 +34,11 @@ function events(view) {
 
 function logs(view) {
   const box = el('div', { class: 'mono card' });
-  view.append(el('h2', {}, 'Log'), box);
+  /* The switch for what the log holds is on the log. It takes effect at once, both ways. */
+  const debug = el('div', { class: 'card' }, toggleRow('Debug logging', !!PF.settings?.globals?.debug_mode,
+    async (on) => { try { await patchSettings('globals', { debug_mode: on }); toast(on ? 'Debug Logging On' : 'Debug Logging Off'); } catch (e) { toast(e.message, true); } },
+    'Every control decision and probe read. Leave off unless chasing a fault'));
+  view.append(el('h2', {}, 'Log'), debug, box);
   const load = () => api('/logs?limit=300').then((lines) => { box.innerHTML = ''; for (const l of lines) box.append(el('div', { class: `log-line lvl-${l.level}` }, `${fmtTime(l.ts)} ${l.msg}`)); box.scrollTop = box.scrollHeight; });
   load();
   const t = setInterval(load, 5000);
@@ -64,7 +68,7 @@ function system(view) {
 
 function manual(view) {
   const card = el('div', { class: 'card' });
-  view.append(el('h2', {}, 'Manual Outputs'), el('div', { class: 'card help' }, 'Manual mode, or while cooking if enabled in Safety. Auger cap applies.'), card);
+  view.append(el('h2', {}, 'Manual Outputs'), el('div', { class: 'card help' }, 'Manual mode, or while cooking if allowed in Safety \u2192 Output Limits. The auger cap applies.'), card);
   const update = (s) => {
     if (!s) return;
     card.innerHTML = '';

@@ -20,13 +20,20 @@ static unsigned g_gen;
 static const char *const temp_paths[] = {
 	"safety.maxtemp", "safety.min_target", "safety.max_target", "safety.smoke_min", "safety.restart_hot_temp",
 	"startup.start_to_mode.primary_setpoint",
-	"keep_warm.temp", "smoke_plus.max_temp",
+	"keep_warm.temp", "smoke_plus.max_temp", "learning.tune_baseline",
 	NULL
 };
-/* Temperature *deltas* (no offset). */
+/* Temperature *deltas* (no offset). The proportional band is one: it is typed in the user's degrees
+ * and was left as it stood, so 60 F of band became 60 C of band -- the loop at 0.56 of its gain. */
 static const char *const delta_paths[] = {
-	"startup.smartstart.prove_rise", "startup.smartstart.exit_rise", "safety.relight_drop", NULL
+	"startup.smartstart.prove_rise", "startup.smartstart.exit_rise", "safety.relight_drop",
+	"cycle_data.LidOpenResumeRise", "notify.rest_margin",
+	"controller.config.pid.PB", "controller.config.adaptive.PB",
+	NULL
 };
+/* Lists of temperatures, and of deltas, converted element by element. */
+static const char *const temp_list_paths[] = { "startup.smartstart.temp_range_list", "learning.tune_setpoints", NULL };
+static const char *const delta_list_paths[] = { "pwm.temp_range_list", NULL };
 
 /* ---------------- generic JSON path helpers ---------------- */
 
@@ -662,7 +669,9 @@ int pf_settings_init(const char *path)
 			static const char *GONE[] = { "pid_clamping", "pid_clamping_percent_pb", "pid_ac", "pid_sp", "pid_parallel" };
 			cJSON *cfg = pf_json_path(g_root, "controller.config");
 			cJSON *sel = pf_json_path(g_root, "controller.selected");
-			const char *cur = cJSON_IsString(sel) ? sel->valuestring : "";
+			/* a copy: the selection is rewritten inside the loop, which frees the string this pointed at */
+			char cur[48];
+			pf_strlcpy(cur, cJSON_IsString(sel) ? sel->valuestring : "", sizeof cur);
 			bool moved = false;
 			for (size_t i = 0; i < sizeof GONE / sizeof GONE[0]; i++) {
 				cJSON *old = cfg ? cJSON_GetObjectItem(cfg, GONE[i]) : NULL;
@@ -1143,16 +1152,24 @@ int pf_settings_patch(const char *path, const char *json, char *err, size_t errn
 	}
 	cJSON_Delete(patch);
 
-	if (rc == 0 && validate(trial, err, errn) == 0) {
-		/* units change requested? keep the OLD units string in the tree so set_units converts */
-		char old_u[4], new_u[4];
+	/* A change of units is taken out of the trial before it is judged. The numbers in it are still
+	 * in the old unit -- converting them is the next step -- and judged as though they were already
+	 * in the new one, every switch was refused: "safety.maxtemp must be between 66 and 343 C", for
+	 * a 650 that was Fahrenheit. The switch in the app has not worked since that check was added. */
+	char old_u[4] = "", new_u[4] = "";
+	if (rc == 0) {
 		pf_strlcpy(old_u, pf_json_str(g_root, "globals.units", "F"), sizeof old_u);
 		pf_strlcpy(new_u, pf_json_str(trial, "globals.units", "F"), sizeof new_u);
+		if (new_u[0] != 'C' && new_u[0] != 'F') { snprintf(err, errn, "globals.units must be F or C"); rc = -1; }
+		else if (strcmp(old_u, new_u)) {
+			cJSON *n = pf_json_path(trial, "globals.units");
+			if (cJSON_IsString(n)) cJSON_SetValuestring(n, old_u); else rc = -1;
+		}
+	}
+	if (rc == 0 && validate(trial, err, errn) == 0) {
 		cJSON_Delete(g_root);
 		g_root = trial;
 		if (strcmp(old_u, new_u)) {
-			cJSON *n = pf_json_path(g_root, "globals.units");
-			if (n) cJSON_SetValuestring(n, old_u);
 			pthread_mutex_unlock(&g_mu);
 			pf_settings_set_units(new_u[0] == 'C' ? PF_UNITS_C : PF_UNITS_F);
 			return 0;
@@ -1174,11 +1191,24 @@ pf_units pf_settings_units(void)
 	return u[0] == 'C' ? PF_UNITS_C : PF_UNITS_F;
 }
 
+/* whole degrees each way, as the settings are typed */
+static double unit_round(double v) { return floor(v + 0.5); }
 static void convert_paths(cJSON *root, const char *const *paths, double (*fn)(double))
 {
 	for (int i = 0; paths[i]; i++) {
 		cJSON *n = pf_json_path(root, paths[i]);
-		if (cJSON_IsNumber(n)) cJSON_SetNumberValue(n, (double)(long)(fn(n->valuedouble) + 0.5));
+		if (cJSON_IsNumber(n)) cJSON_SetNumberValue(n, unit_round(fn(n->valuedouble)));
+	}
+}
+static void convert_node(cJSON *n, double (*fn)(double))
+{
+	if (cJSON_IsNumber(n)) cJSON_SetNumberValue(n, unit_round(fn(n->valuedouble)));
+}
+static void convert_lists(cJSON *root, const char *const *paths, double (*fn)(double))
+{
+	for (int i = 0; paths[i]; i++) {
+		cJSON *it;
+		cJSON_ArrayForEach(it, pf_json_path(root, paths[i])) convert_node(it, fn);
 	}
 }
 static double f2c(double f) { return pf_f_to_c(f); }
@@ -1195,6 +1225,12 @@ int pf_settings_set_units(pf_units u)
 	if (cu != u) {
 		convert_paths(g_root, temp_paths, u == PF_UNITS_C ? f2c : c2f);
 		convert_paths(g_root, delta_paths, u == PF_UNITS_C ? df2c : dc2f);
+		convert_lists(g_root, temp_list_paths, u == PF_UNITS_C ? f2c : c2f);
+		convert_lists(g_root, delta_list_paths, u == PF_UNITS_C ? df2c : dc2f);
+		/* each probe's step alerts: "Wrap at 165" is a temperature like any other */
+		cJSON *probe, *st;
+		cJSON_ArrayForEach(probe, pf_json_path(g_root, "notify.probe_steps"))
+			cJSON_ArrayForEach(st, probe) convert_node(cJSON_GetObjectItemCaseSensitive(st, "temp"), u == PF_UNITS_C ? f2c : c2f);
 		cJSON *n = pf_json_path(g_root, "globals.units");
 		if (n) cJSON_SetValuestring(n, u == PF_UNITS_C ? "C" : "F");
 		LOGI(TAG, "units changed to %s; temperature settings converted", u == PF_UNITS_C ? "C" : "F");

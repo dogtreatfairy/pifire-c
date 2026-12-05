@@ -381,14 +381,16 @@ void pf_tuner_tick(const cJSON *status, double now)
 		if (isnan(g.settle_from_c) && !isnan(pit)) g.settle_from_c = pit;
 		double allow = T_SETTLE_S;
 		if (!isnan(g.settle_from_c) && sp > 0) {
-			double gap_f = fabs(pf_delta_from_c(g.settle_from_c - sp, PF_UNITS_F));
+			/* both are the status's temperatures, in the user's unit already: converting a Fahrenheit
+			 * difference to Fahrenheit again gave a climb nearly twice the time it was meant to have */
+			double gap_f = fabs(g.settle_from_c - sp) * (tu == PF_UNITS_C ? 9.0 / 5.0 : 1.0);
 			double per_min = g.settle_from_c > sp ? 1.5 : 5.0;   /* degrees F a minute */
 			allow += gap_f / per_min * 60.0;
 		}
 		if (elapsed > allow) {
 			if (!isnan(pit) && sp > 0)
 				snprintf(why, sizeof why, "The grill never settled at %.0f%s: after %.0f minutes it was %.0f%s away and still moving.",
-				         at_sp, tdeg, allow / 60, fabs(pf_delta_from_c(pit - sp, tu)), tdeg);
+				         at_sp, tdeg, allow / 60, fabs(pit - sp), tdeg);
 			else
 				snprintf(why, sizeof why, "The grill never settled at %.0f%s and the pit probe was not reading.", at_sp, tdeg);
 			finish(false, why, now);

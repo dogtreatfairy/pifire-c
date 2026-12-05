@@ -44,7 +44,9 @@ static void *worker(void *arg)
 	ds_t *s = arg;
 	pthread_setname_np(pthread_self(), "pf-ds18b20");
 	while (atomic_load(&s->run)) {
-		if (!s->found[0] && !find_device(s)) { pf_sleep_ms(5000); continue; }
+		/* Slept in slices: destroy() joins this thread from the control thread, and five seconds
+		 * asleep there is longer than the control watchdog allows. */
+		if (!s->found[0] && !find_device(s)) { for (int i = 0; i < 50 && atomic_load(&s->run); i++) pf_sleep_ms(100); continue; }
 		char path[128];
 		snprintf(path, sizeof path, "/sys/bus/w1/devices/%s/temperature", s->found);
 		char *txt = pf_read_file(path, NULL);   /* blocks ~750 ms during conversion */
@@ -55,7 +57,7 @@ static void *worker(void *arg)
 		if (!isnan(t) && t > -55 && t < 125 && t != 85.0) { s->temp_c = t; s->valid = true; s->last_ok = pf_now(); }
 		else if (pf_now() - s->last_ok > 10) { s->valid = false; if (!txt) s->found[0] = 0; }
 		pthread_mutex_unlock(&s->mu);
-		pf_sleep_ms(1000);
+		for (int i = 0; i < 10 && atomic_load(&s->run); i++) pf_sleep_ms(100);
 	}
 	return NULL;
 }
