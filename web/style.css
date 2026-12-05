@@ -1755,13 +1755,21 @@ main.view {
 main.view > :first-child { margin-top: 10px; }
 
 /* ---- Zero-Scroll Main View Mode ---- */
-html[data-page="home"] main.view,
-html[data-page="probes"] main.view,
-html[data-page="history"] main.view,
-html[data-page="cook"] main.view {
+html[data-page="home"] main.view:not(:has(> .screen)),
+html[data-page="probes"] main.view:not(:has(> .screen)),
+html[data-page="history"] main.view:not(:has(> .screen)),
+html[data-page="cook"] main.view:not(:has(> .screen)) {
   display: flex;
   flex-direction: column;
   padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 8px);
+}
+main.view:has(> .screen) {
+  display: block;
+  overflow-y: auto;
+  padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 28px);
+}
+main.view > .screen {
+  flex: none;
 }
 html[data-page="home"] main.view > :first-child,
 html[data-page="probes"] main.view > :first-child,
