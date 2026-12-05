@@ -2453,3 +2453,341 @@ button.cg-tile { cursor: pointer; }
   border-color: var(--accent);
   color: var(--on-accent);
 }
+
+
+/* =====================================================================
+   REFINED HARDWARE INSTRUMENT LAYER
+   Monochrome matte surfaces, surgical ember-orange accents, precision
+   setpoint rail, live pit sparkline, and dedicated Probe chart+target view.
+   ===================================================================== */
+
+/* Restraint on hardware tiles: matte dark charcoal, crisp active state without neon wash */
+.cg-chamber {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 14px 14px 12px;
+  gap: 11px;
+}
+.cg-tile {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 9px 6px 8px;
+  min-height: 60px;
+  position: relative;
+}
+.cg-tile .ic { width: 17px; height: 17px; color: var(--muted); transition: color 140ms ease; }
+.cg-tile-lbl { font-size: 9.5px; letter-spacing: .06em; color: var(--muted); }
+.cg-tile-val { font-size: 12px; font-weight: 600; color: var(--muted); }
+.cg-tile.on, .cg-tile.on.ok, .cg-tile.on.info {
+  background: var(--surface2);
+  border-color: var(--line2);
+  color: var(--text);
+}
+.cg-tile.on .cg-tile-val { color: var(--text); }
+.cg-tile.on .ic { color: var(--accent-ink); }
+.cg-tile.on.ok .ic { color: var(--ok-ink); }
+.cg-tile.on.info .ic { color: var(--text); }
+.cg-tile.on::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.cg-tile.on.ok::after { background: var(--ok); }
+.cg-tile.on.info::after { background: var(--text); }
+.cg-tile.low .ic, .cg-tile.low .cg-tile-val { color: var(--warn-ink); }
+.cg-tile.crit .ic, .cg-tile.crit .cg-tile-val { color: var(--danger-ink); }
+
+/* Center Cook tab subtle emphasis */
+.tabbar a.tab-center svg { width: 23px; height: 23px; }
+.tabbar a.tab-center span { font-weight: 700; }
+
+/* ---- Pit Chamber Interactive Setpoint Bar ---- */
+.cg-sp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cg-sp-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cg-sp-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  padding: 2px;
+}
+.cg-sp-stepper button {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cg-sp-stepper .cg-sp-val {
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cg-sp-stepper .cg-sp-val.idle { color: var(--muted); }
+
+/* Precision Temperature Rail with Future Setpoint Pin */
+.cg-rail-wrap {
+  position: relative;
+  padding-top: 18px;
+  padding-bottom: 14px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.cg-rail-track {
+  position: relative;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  overflow: visible;
+}
+.cg-rail-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--r-pill);
+  background: var(--text);
+  transition: width 260ms var(--ease), background-color 260ms var(--ease);
+}
+.cg-rail-fill.ok { background: var(--ok); }
+.cg-rail-fill.accent { background: var(--accent); }
+.cg-rail-fill.cold { background: var(--info); }
+.cg-rail-fill.hot { background: var(--danger); }
+/* Future setpoint pin & tag */
+.cg-rail-pin {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 17px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+  z-index: 2;
+  transition: left 200ms var(--ease);
+}
+.cg-rail-pin-lbl {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: var(--surface2);
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  border-radius: 5px;
+  padding: 1px 5px;
+  line-height: 1.2;
+}
+.cg-rail-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 6px;
+}
+
+/* ---- Live Pit Progress Sparkline ---- */
+.cg-spark {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cg-spark-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-spark svg {
+  width: 100%;
+  height: 46px;
+  display: block;
+  overflow: visible;
+}
+
+/* Cleaner, subtler probe cards */
+.cg-pcard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 11px 12px 10px;
+}
+.cg-pcard.has-target {
+  border-color: var(--line2);
+}
+
+/* =====================================================================
+   PROBE DETAIL & TARGET SCREEN (Full pushed view on probe tap)
+   ===================================================================== */
+.cg-pview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+.cg-pview-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px 2px;
+}
+.cg-pview-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cg-pview-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.cg-pview-temp {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: .95;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  flex: none;
+}
+.cg-pview-temp small {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 2px;
+}
+.cg-pview-chart {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px 12px 10px;
+}
+.cg-pview-chart-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.cg-pview-chart-hdr strong { color: var(--accent-ink); font-weight: 700; }
+.cg-pview-chart svg { width: 100%; height: 132px; display: block; overflow: visible; }
+
+.cg-pview-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text);
+}
+.cg-pview-prompt span { color: var(--muted); font-size: 12px; }
+
+.cg-meat-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.cg-meat-tabs::-webkit-scrollbar { display: none; }
+.cg-meat-tab {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: var(--r-pill);
+  padding: 7px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cg-meat-tab.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.cg-target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cg-target-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 12px 13px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.cg-target-card.selected {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 9%, var(--surface));
+}
+.cg-target-card .done-pull { font-size: 17px; color: var(--text); }
+.cg-target-card.selected .done-pull { color: var(--accent-ink); }
+
+.cg-pview-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.cg-pview-tools .btn { min-height: 42px; font-size: 13px; }

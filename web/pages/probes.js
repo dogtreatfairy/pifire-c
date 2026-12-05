@@ -302,7 +302,7 @@ export async function renderProbes(view, opts = {}) {
       const subEl = el('div', { class: 'cg-grill-sub' }, 'Grill chamber');
       const valNum = el('span', {}, '—');
       const valUnit = el('small', {}, degUnit());
-      const row = el('button', { class: 'cg-chamber-row', type: 'button', onclick: () => editProbe(p) },
+      const row = el('button', { class: 'cg-chamber-row', type: 'button', onclick: () => openProbe(p.label) },
         el('div', { style: 'min-width:0' },
           el('div', { class: 'cg-chamber-kicker' }, 'GRILL CHAMBER'),
           el('div', { class: 'cg-grill-name' }, p.name),

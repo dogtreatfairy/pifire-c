@@ -24,30 +24,52 @@ import { pickFoodProbes } from './probes.js';
  * `steps` are the things to do on the way, in degrees F, and replace the probe's step alerts. */
 const PRESETS = {
   Beef: [
-    { name: 'Rare', to: 125, carry: 5, steps: [['Flip', 100]] },
-    { name: 'Medium rare', to: 135, carry: 5, steps: [['Flip', 110]] },
-    { name: 'Medium', to: 140, carry: 5, steps: [['Flip', 115]] },
-    { name: 'Medium well', to: 150, carry: 5, steps: [['Flip', 125]] },
-    { name: 'Well done', to: 160, carry: 5, steps: [['Flip', 135]] },
+    { name: 'Rare', desc: 'Cool red center', to: 125, carry: 5, steps: [['Flip', 100]] },
+    { name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 5, steps: [['Flip', 110]] },
+    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 5, steps: [['Flip', 120]] },
+    { name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 5, steps: [['Flip', 130]] },
+    { name: 'Well done', desc: 'Cooked through', to: 165, carry: 5, steps: [['Flip', 140]] },
   ],
-  Brisket: [{ name: 'Probe tender', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] }],
+  Brisket: [
+    { name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, steps: [['Spritz', 150]] },
+    { name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
+  ],
   Pork: [
-    { name: 'Chops and loin', to: 145, carry: 4, steps: [['Flip', 120]] },
-    { name: 'Pulled pork', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 4, steps: [['Flip', 120]] },
+    { name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
-  Ribs: [{ name: 'Bend test', to: 195, carry: 0, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] }],
+  Ribs: [
+    { name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
+    { name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
+  ],
   Chicken: [
-    { name: 'Breast 155', to: 155, carry: 0, coast: 5, steps: [['Flip', 135]] },
-    { name: 'Breast 165', to: 165, carry: 0, coast: 5, steps: [['Flip', 145]] },
-    { name: 'Thighs', to: 175, carry: 0, coast: 5, steps: [['Flip', 155]] },
+    { name: 'Juicy breast', desc: 'Coasts to 160°F', to: 155, carry: 0, coast: 5, steps: [['Flip', 135]] },
+    { name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 0, coast: 5, steps: [['Flip', 145]] },
+    { name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 0, coast: 5, steps: [['Flip', 155]] },
+    { name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, steps: [['Flip', 155]] },
   ],
-  Turkey: [{ name: 'Whole bird', to: 165, carry: 0, coast: 5, steps: [['Baste', 145]] }],
-  Fish: [{ name: 'Flaky', to: 145, carry: 0, steps: [] }],
+  Turkey: [
+    { name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 0, coast: 5, steps: [['Baste', 140]] },
+    { name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 0, coast: 5, steps: [['Baste', 145]] },
+  ],
   Lamb: [
-    { name: 'Medium rare', to: 135, carry: 4, steps: [['Flip', 110]] },
-    { name: 'Medium', to: 140, carry: 4, steps: [['Flip', 115]] },
+    { name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 4, steps: [['Flip', 110]] },
+    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 4, steps: [['Flip', 120]] },
   ],
-  Sausage: [{ name: 'Cooked through', to: 160, carry: 0, steps: [['Flip', 140]] }],
+  Fish: [
+    { name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 0, steps: [] },
+    { name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 0, steps: [] },
+  ],
+  Sausage: [
+    { name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 0, steps: [['Flip', 140]] },
+  ],
+};
+const DONENESS_SWATCH = {
+  Rare: '#9E1F28', 'Medium rare': '#C83A3A', Medium: '#D96459', 'Medium well': '#B56E4C', 'Well done': '#7A4E38',
+  'Wrap point': '#C46822', 'Probe tender': '#FF7A00', 'Pulled pork': '#FF7A00',
+  'Bend test': '#E8681C', 'Fall-off-bone': '#C95414', 'Chops and loin': '#D97C54',
+  'Juicy breast': '#D99432', 'Classic breast': '#C97B24', Thighs: '#B8651B', 'Crispy wings': '#A35212',
+  Breast: '#D98A32', 'Whole bird': '#C97B24', Salmon: '#F47265', Flaky: '#38BDF8', 'Cooked through': '#B55A3C',
 };
 const AFTER = [[0, 'Notify Only'], [1, 'Keep Warm'], [2, 'Shutdown']];
 const toUser = (f) => (PF.units === 'C' ? Math.round((f - 32) * 5 / 9) : f);
@@ -224,132 +246,352 @@ async function saveProbeSteps(label, steps) {
   try { await patchSettings('notify', { probe_steps: all }); } catch (e) { toast(e.message, true); }
 }
 
-/* A probe's detail sheet: its reading, its link, what it is aiming at, and the things done to it
- * -- Change Target, Alarms, Timer, Clear Target -- and under those its steps and its alarms. */
-/* Inline SVG mini temperature + future prediction chart for a probe detail sheet. */
-function miniPredictionChart(q) {
-  const box = el('div', { class: 'cg-mini-chart' });
+/* Full-width SVG probe history + prediction chart for the Probe Detail screen. */
+function probeDetailChart(q, histPts) {
+  const box = el('div', { class: 'cg-pview-chart' });
   const u = degUnit();
-  const eta = q.eta_s > 0 ? q.eta_s : 0;
-  const doneStr = q.temp >= q.target ? 'Target reached' : eta > 0 ? `Est. ${fmtEta(eta)} · ${fmtTime(Date.now() / 1000 + eta)}` : 'Estimating trajectory…';
-  box.append(el('div', { class: 'cg-mini-chart-hdr' }, el('span', {}, 'PROBE PREDICTION'), el('strong', {}, doneStr)));
+  const isPit = q.role === 'Primary';
+  const st = PF.status || {};
+  const holdLike = st.mode === 'Hold' || st.mode === 'Relight' || (st.mode === 'Startup' && st.next_mode === 'Hold');
+  const goal = isPit ? (holdLike && st.setpoint > 0 ? st.setpoint : 0) : (q.target > 0 ? q.target : 0);
+  const has = goal > 0;
+  const eta = !has ? 0 : isPit ? (st.setpoint_eta_s > 0 ? st.setpoint_eta_s : 0) : (q.eta_s > 0 ? q.eta_s : 0);
+  const statusStr = !q.valid ? 'No reading'
+    : !has ? (isPit ? `${st.mode || 'Ready'} · 60m` : 'Live · 60m')
+    : !isPit && q.temp >= goal ? 'Target reached'
+    : isPit && Math.abs(q.temp - goal) <= (PF.units === 'C' ? 4 : 7) ? 'At setpoint'
+    : eta > 0 ? `Est. ${fmtEta(eta)} · ${fmtTime(Date.now() / 1000 + eta)}`
+    : isPit ? `Holding ${fmtTemp(goal)}${u}` : 'Estimating ETA…';
+  box.append(el('div', { class: 'cg-pview-chart-hdr' },
+    el('span', {}, has ? `${isPit ? 'CHAMBER' : 'CHART & PREDICTION'} · ${isPit ? 'SETPOINT' : 'GOAL'} ${fmtTemp(goal)}${u}` : 'TEMPERATURE HISTORY'),
+    el('strong', {}, statusStr)));
+
   const svgWrap = el('div', {});
   box.append(svgWrap);
 
-  const draw = (pts) => {
-    const W = 320, H = 92, padL = 6, padR = 34, padT = 10, padB = 14;
-    const nowTs = Date.now() / 1000;
-    const hist = pts.length ? pts : [{ t: nowTs - 300, v: q.temp }, { t: nowTs, v: q.temp }];
-    const fut = [];
-    if (eta > 0 && q.temp < q.target) {
-      const steps = 8;
-      for (let i = 0; i <= steps; i++) {
-        const f = i / steps;
-        const eased = 1 - Math.pow(1 - f, 1.35);
-        fut.push({ t: nowTs + eta * f, v: q.temp + (q.target - q.temp) * eased });
-      }
+  const W = 340, H = 132, padL = 32, padR = 36, padT = 12, padB = 20;
+  const nowTs = Date.now() / 1000;
+  const hist = histPts.length ? histPts : (q.valid ? [{ t: nowTs - 300, v: q.temp }, { t: nowTs, v: q.temp }] : []);
+  if (!hist.length) {
+    svgWrap.append(el('div', { class: 'muted', style: 'padding:34px 0;text-align:center;font-size:12px' }, 'Waiting for probe reading…'));
+    return box;
+  }
+  const fut = [];
+  if (has && eta > 0 && q.valid && q.temp < goal) {
+    const steps = 10;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const eased = 1 - Math.pow(1 - f, 1.35);
+      fut.push({ t: nowTs + eta * f, v: q.temp + (goal - q.temp) * eased });
     }
-    const allT = [...hist.map((p) => p.t), ...fut.map((p) => p.t)];
-    const allV = [...hist.map((p) => p.v), ...fut.map((p) => p.v), q.target];
-    const minT = Math.min(...allT), maxT = Math.max(...allT, minT + 60);
-    const minV = Math.min(...allV) - 8, maxV = Math.max(...allV) + 8;
-    const X = (ts) => padL + ((ts - minT) / (maxT - minT)) * (W - padL - padR);
-    const Y = (v) => padT + (1 - (v - minV) / Math.max(1, maxV - minV)) * (H - padT - padB);
-    const pathOf = (arr) => arr.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
-    const yGoal = Y(q.target).toFixed(1);
-    const xNow = X(hist[hist.length - 1].t).toFixed(1);
-    const yNow = Y(hist[hist.length - 1].v).toFixed(1);
-    const endPt = fut.length ? fut[fut.length - 1] : null;
-    svgWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Probe prediction chart">
-      <line x1="${padL}" y1="${yGoal}" x2="${W - padR}" y2="${yGoal}" stroke="rgba(255,122,0,0.38)" stroke-dasharray="3 3" stroke-width="1"/>
-      <text x="${W - padR + 4}" y="${Number(yGoal) + 3}" fill="#FF8A1F" font-size="9" font-weight="700">${fmtTemp(q.target)}${u}</text>
-      <path d="${pathOf(hist)}" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      ${fut.length ? `<path d="${pathOf(fut)}" fill="none" stroke="#FF7A00" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round"/>` : ''}
-      <circle cx="${xNow}" cy="${yNow}" r="3.5" fill="#38BDF8" stroke="#0D0B0A" stroke-width="1.5"/>
-      ${endPt ? `<circle cx="${X(endPt.t).toFixed(1)}" cy="${Y(endPt.v).toFixed(1)}" r="4" fill="#FF7A00" stroke="#0D0B0A" stroke-width="1.5"/>` : ''}
-    </svg>`;
-  };
-  draw([]);
-  api('/history?minutes=60').then((h) => {
-    const t = h?.t || [], arr = h?.probes?.[q.label]?.temp || [];
-    const pts = [];
-    for (let i = 0; i < t.length; i++) if (arr[i] != null) pts.push({ t: t[i], v: arr[i] });
-    if (pts.length) draw(pts);
-  }).catch(() => {});
+  }
+  const allT = [...hist.map((p) => p.t), ...fut.map((p) => p.t)];
+  const allV = [...hist.map((p) => p.v), ...fut.map((p) => p.v), ...(has ? [goal] : [])];
+  const minT = Math.min(...allT), maxT = Math.max(...allT, minT + 60);
+  const rawMinV = Math.min(...allV), rawMaxV = Math.max(...allV);
+  const minV = Math.floor((rawMinV - 10) / 10) * 10;
+  const maxV = Math.ceil((rawMaxV + 10) / 10) * 10;
+  const spanV = Math.max(20, maxV - minV);
+  const X = (ts) => padL + ((ts - minT) / (maxT - minT)) * (W - padL - padR);
+  const Y = (v) => padT + (1 - (v - minV) / spanV) * (H - padT - padB);
+  const pathOf = (arr) => arr.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
+
+  const midV = Math.round((minV + maxV) / 2);
+  const yTicks = [minV, midV, maxV];
+  const xTicks = [minT, (minT + maxT) / 2, maxT];
+  const xNow = X(hist[hist.length - 1].t).toFixed(1);
+  const yNow = Y(hist[hist.length - 1].v).toFixed(1);
+  const yGoal = has ? Y(goal).toFixed(1) : null;
+  const endPt = fut.length ? fut[fut.length - 1] : null;
+  const lineCol = isPit ? '#FF7A00' : '#38BDF8';
+  const area = `${pathOf(hist)} L${xNow},${H - padB} L${X(hist[0].t).toFixed(1)},${H - padB} Z`;
+
+  svgWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Probe temperature chart">
+    <defs><linearGradient id="prbGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${lineCol}" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="${lineCol}" stop-opacity="0"/>
+    </linearGradient></defs>
+    ${yTicks.map((v) => `<line x1="${padL}" y1="${Y(v).toFixed(1)}" x2="${W - padR}" y2="${Y(v).toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+      <text x="${padL - 5}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end" fill="#8F8882" font-size="9">${v}°</text>`).join('')}
+    ${xTicks.map((ts) => `<text x="${X(ts).toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="#8F8882" font-size="9">${fmtTime(ts)}</text>`).join('')}
+    ${yGoal != null ? `<line x1="${padL}" y1="${yGoal}" x2="${W - padR}" y2="${yGoal}" stroke="rgba(255,122,0,0.45)" stroke-dasharray="4 3" stroke-width="1.2"/>
+      <text x="${W - padR + 4}" y="${(Number(yGoal) + 3).toFixed(1)}" fill="#FF8A1F" font-size="9.5" font-weight="700">${fmtTemp(goal)}°</text>` : ''}
+    ${fut.length ? `<line x1="${xNow}" y1="${padT}" x2="${xNow}" y2="${H - padB}" stroke="rgba(255,122,0,0.3)" stroke-dasharray="3 3" stroke-width="1"/>` : ''}
+    <path d="${area}" fill="url(#prbGrad)"/>
+    <path d="${pathOf(hist)}" fill="none" stroke="${lineCol}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    ${fut.length ? `<path d="${pathOf(fut)}" fill="none" stroke="#FF7A00" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round"/>` : ''}
+    <circle cx="${xNow}" cy="${yNow}" r="3.8" fill="${lineCol}" stroke="#181513" stroke-width="1.5"/>
+    ${endPt ? `<circle cx="${X(endPt.t).toFixed(1)}" cy="${Y(endPt.v).toFixed(1)}" r="4.2" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>` : ''}
+  </svg>`;
   return box;
 }
 
+/* Dedicated full-screen Probe Detail & Target view: opens on any probe tap.
+   Always shows the probe's live temperature, its chart & prediction curve,
+   and asks / lets you pick a culinary or custom target right underneath. */
 export function probeSheet(label) {
-  const p = () => PF.status?.probes?.find((x) => x.label === label);
-  return dialog((close) => {
-    const wrap = el('div', { class: 'sheet' });
-    const onNext = (fn) => { const off = onStatus(() => { off(); fn(); }); };
-    const render = () => {
-      const q = p(); if (!q) { close(); return; }
+  const getQ = () => PF.status?.probes?.find((x) => x.label === label);
+  const backLabel = document.documentElement.dataset.page === 'probes' ? 'Probes' : 'Cook';
+
+  return pushScreen((close) => {
+    const root = el('div', { class: 'cg-pview' });
+    let histPts = [];
+    const initQ = getQ();
+    let selMeat = (initQ?.meat && PRESETS[initQ.meat]) ? initQ.meat : 'Beef';
+    let after = initQ?.after || 0;
+    let showPicker = !(initQ?.target > 0);
+    let customKind = initQ?.rest > 0 ? 'rest' : 'off';
+
+    const loadHist = () => api('/history?minutes=60').then((h) => {
+      const t = h?.t || [], arr = h?.probes?.[label]?.temp || [];
+      const pts = [];
+      for (let i = 0; i < t.length; i++) if (arr[i] != null) pts.push({ t: t[i], v: arr[i] });
+      histPts = pts;
+      drawChart();
+    }).catch(() => {});
+
+    const headTempNum = el('span', {}, '—');
+    const headTempUnit = el('small', {}, degUnit());
+    const headSub = el('div', { class: 'cg-pview-sub' });
+    const chartSlot = el('div', {});
+    const bodySlot = el('div', { style: 'display:flex;flex-direction:column;gap:12px' });
+
+    const drawHeader = (q) => {
+      const u = degUnit();
       const hit = q.target > 0 && q.valid && q.temp >= q.target;
-      wrap.innerHTML = '';
-      wrap.append(
-        el('div', { class: 'sheet-head' },
-          el('div', {},
-            el('h3', {}, q.wireless ? btIcon() : null, ' ', q.name),
-            el('div', { class: 'help row', style: 'gap:8px' },
-              q.wireless ? sigBars(q.signal || 0, q.rssi ? `${q.rssi} dBm` : 'no link') : null,
-              q.wireless ? battIcon(q.battery) : null,
-              q.valid ? (q.target > 0 ? (hit ? 'at target' : q.eta_s > 0 ? `${fmtEta(q.eta_s)} to target` : 'estimating…') : 'reading') : 'no reading',
-              q.meat || q.done ? el('span', {}, `\u00b7 ${[q.meat, q.done].filter(Boolean).join(' \u00b7 ')}`) : null)),
-          el('div', { class: 'sheet-now' }, q.valid ? fmtTemp(q.temp) : '—', el('small', {}, degUnit()))),
-
-        el('div', { class: 'sheet-body' },
-          q.role !== 'Primary' && q.target > 0 && q.valid ? miniPredictionChart(q) : null,
-          q.role === 'Primary'
-            ? el('div', { class: 'btnrow' },
-                actionBtn('hold', 'Hold Mode', { size: '', class: 'primary', onclick: () => { close(); location.hash = '#/settings/controller'; } }, MODE_ICON.Hold),
-                actionBtn('rules', 'Alarm Rules', { size: '', onclick: () => { close(); location.hash = '#/settings/rules'; } }, 'bell'),
-                actionBtn('timer', 'Timer', { size: '', onclick: async () => { const r = await timerDialog(); if (r) cmd({ cmd: 'timer', op: 'start', ...r }); } }, 'timer'))
-            : el('div', { class: 'btnrow' },
-                actionBtn('target', q.target > 0 ? 'Change Target' : 'Set Target', { size: '', class: 'primary', onclick: async () => { const r = await targetDialog(q); if (r) { cmd({ cmd: 'target', label: q.label, ...r }); onNext(render); } } }, MODE_ICON.Hold),
-                actionBtn('alarms', 'Alarms', { size: '', onclick: async () => { const r = await limitsDialog(q); if (r) { cmd({ cmd: 'limits', label: q.label, ...r }); onNext(render); } } }, 'bell'),
-                actionBtn('timer', 'Timer', { size: '', onclick: async () => { const r = await timerDialog(); if (r) cmd({ cmd: 'timer', op: 'start', ...r }); } }, 'timer')),
-          q.role !== 'Primary' && q.target > 0 ? el('div', { class: 'form-actions' },
-            actionBtn('delete', 'Clear Target', { onclick: () => { cmd({ cmd: 'target', label: q.label, target: 0, after: 0 }); onNext(render); } })) : null,
-
-          q.steps?.length ? el('h2', {}, 'Steps') : null,
-          q.steps?.length ? el('div', { class: 'kv' }, ...q.steps.flatMap((st) => [
-            el('div', {}, st.done ? '\u2713 ' + st.name : st.name),
-            el('div', {}, `${st.temp}${degUnit()}`)])) : null,
-          el('h2', {}, 'Detail'),
-          el('div', { class: 'kv' },
-            el('div', {}, q.role === 'Primary' ? 'Set Point' : 'Target'),
-            el('div', {}, q.role === 'Primary'
-              ? (PF.status?.mode === 'Hold' ? `${fmtTemp(PF.status.setpoint)}${degUnit()}` : PF.status?.mode || '—')
-              : q.target > 0 ? `${fmtTemp(q.target)}${degUnit()}` : '—'),
-            q.ambient_label ? el('div', {}, 'Ambient') : null, q.ambient_label ? el('div', {}, q.ambient == null ? '—' : `${fmtTemp(q.ambient)}${degUnit()}`) : null,
-            q.role === 'Primary' ? null : el('div', {}, 'Alarm above'),
-            q.role === 'Primary' ? null : el('div', {}, q.limit_high > 0 ? `${fmtTemp(q.limit_high)}${degUnit()}` : 'off'),
-            q.role === 'Primary' ? null : el('div', {}, 'Alarm below'),
-            q.role === 'Primary' ? null : el('div', {}, q.limit_low > 0 ? `${fmtTemp(q.limit_low)}${degUnit()}` : 'off')),
-          q.role === 'Primary' ? el('p', { class: 'help' }, 'Pit alarms are conditional notifications and track the set point.') : null),
-
-        el('div', { class: 'form-actions' },
-          actionBtn('cancel', 'Close', { size: '', onclick: () => close() })));
+      headTempNum.textContent = q.valid ? fmtTemp(q.temp) : '—';
+      headTempUnit.textContent = q.valid ? u : '';
+      const st = PF.status || {};
+      const isPit = q.role === 'Primary';
+      const subBits = [
+        q.wireless ? sigBars(q.signal || 0, q.rssi ? `${q.rssi} dBm` : 'no link') : null,
+        q.wireless ? battIcon(q.battery) : null,
+        isPit
+          ? el('span', { style: 'color:var(--accent-ink);font-weight:600' },
+              st.mode === 'Hold' ? `Hold ${fmtTemp(st.setpoint)}${u}` : (st.mode || 'Ready'))
+          : q.target > 0
+            ? el('span', { style: 'color:var(--accent-ink);font-weight:600' },
+                [q.meat, q.done, `${fmtTemp(q.target)}${u}`].filter(Boolean).join(' · ')
+                + (hit ? ' · Reached' : q.eta_s > 0 ? ` · ${fmtEta(q.eta_s)}` : ''))
+            : el('span', {}, q.valid ? 'No target set' : 'Disconnected'),
+      ].filter(Boolean);
+      headSub.replaceChildren(...subBits);
     };
-    render();
-    return wrap;
-  });
+
+    const drawChart = () => {
+      const q = getQ();
+      if (!q) return;
+      chartSlot.replaceChildren(probeDetailChart(q, histPts));
+    };
+
+    const applyPreset = async (q, pull, meat, done, rest, steps, restTo = 0) => {
+      const curSteps = steps.map(([n, t]) => ({ name: n, temp: t }));
+      await saveProbeSteps(q.label, curSteps);
+      await cmd({
+        cmd: 'target', label: q.label,
+        ...(restTo ? { rest: restTo, after, meat, done } : { target: pull, after, meat, done, finish: rest || 0 }),
+      });
+      toast(`${q.name} → ${done || `${pull}${degUnit()}`}`);
+      showPicker = false;
+      setTimeout(() => { drawBody(); drawChart(); }, 250);
+    };
+
+    const drawBody = () => {
+      const q = getQ();
+      if (!q) return;
+      const u = degUnit();
+      bodySlot.innerHTML = '';
+
+      if (q.role === 'Primary') {
+        const st = PF.status || {};
+        const isC = PF.units === 'C';
+        const rng = { min: PF.settings?.safety?.min_target ?? (isC ? 71 : 160), max: PF.settings?.safety?.max_target ?? (isC ? 288 : 550) };
+        const pitPresets = isC ? [80, 107, 120, 135, 150, 175, 205, 230, 260] : [180, 225, 250, 275, 300, 350, 400, 450, 500];
+        const holdLike = st.mode === 'Hold' || st.mode === 'Relight' || (st.mode === 'Startup' && st.next_mode === 'Hold');
+        const curSp = st.setpoint > 0 ? st.setpoint : (PF.settings?.startup?.start_to_mode?.primary_setpoint || (isC ? 110 : 225));
+        const applySp = (v) => {
+          const clamped = Math.min(rng.max, Math.max(rng.min, v));
+          if (holdLike) cmd({ cmd: 'setpoint', setpoint: clamped });
+          else cmd({ cmd: 'mode', mode: 'Hold', setpoint: clamped });
+          toast(`Setpoint ${clamped}${u}`);
+          setTimeout(() => { drawBody(); drawChart(); }, 250);
+        };
+
+        // Grill Mode Controls
+        const modeGrid = el('div', { class: 'cg-pview-tools' },
+          el('button', { class: `btn${st.mode === 'Hold' ? ' primary' : ''}`, type: 'button', onclick: () => applySp(curSp) },
+            lucide(MODE_ICON.Hold, 'ic btn-ic'), el('span', {}, `Hold ${fmtTemp(curSp)}${u}`)),
+          el('button', { class: `btn${st.mode === 'Smoke' ? ' primary' : ''}`, type: 'button', onclick: () => { cmd({ cmd: 'mode', mode: 'Smoke' }); toast('Smoke Mode'); setTimeout(drawBody, 250); } },
+            lucide(MODE_ICON.Smoke, 'ic btn-ic'), el('span', {}, st.mode === 'Smoke' && st.s_plus ? 'Smoke+' : 'Smoke')),
+          el('button', { class: `btn${st.mode === 'Monitor' ? ' primary' : ''}`, type: 'button', onclick: () => { cmd({ cmd: 'mode', mode: st.mode === 'Monitor' ? 'Stop' : 'Monitor' }); setTimeout(drawBody, 250); } },
+            lucide('glasses', 'ic btn-ic'), el('span', {}, st.mode === 'Monitor' ? 'Stop Monitor' : 'Monitor')),
+          el('button', { class: 'btn danger', type: 'button', onclick: async () => {
+            if (await confirmDialog('End Cook?', 'Runs the cool-down fan cycle to shut down the grill.', 'End Cook')) {
+              cmd({ cmd: 'mode', mode: 'Shutdown' }); setTimeout(drawBody, 250);
+            }
+          } }, lucide(MODE_ICON.Shutdown, 'ic btn-ic'), el('span', {}, 'End Cook')));
+
+        // Quick Setpoint Picker Card
+        const spCard = el('div', { class: 'card tight' },
+          el('div', { class: 'row between', style: 'margin-bottom:10px' },
+            el('div', { class: 'cg-chamber-kicker', style: 'margin:0' }, 'SET POINT'),
+            el('div', { class: 'cg-sp-stepper' },
+              el('button', { type: 'button', onclick: () => applySp(curSp - 5) }, '−5'),
+              el('button', { type: 'button', class: 'cg-sp-val', onclick: async () => {
+                const v = await numberDialog('Hold Temperature', curSp, { presets: pitPresets, ...rng });
+                if (v) applySp(v);
+              } }, `${fmtTemp(curSp)}${u}`),
+              el('button', { type: 'button', onclick: () => applySp(curSp + 5) }, '+5'))),
+          el('div', { class: 'presets pad', style: 'margin:0' }, ...pitPresets.map((v) =>
+            el('button', { class: `btn sm${Math.round(curSp) === v && holdLike ? ' primary' : ''}`, type: 'button', onclick: () => applySp(v) }, `${v}°`))));
+
+        bodySlot.append(
+          el('div', { class: 'cg-chamber-kicker', style: 'padding:0 2px' }, 'GRILL MODE'),
+          modeGrid,
+          spCard,
+          el('div', { class: 'cg-pview-tools' },
+            el('button', { class: 'btn', type: 'button', onclick: () => { close(); location.hash = '#/settings/rules'; } }, lucide('bell', 'ic btn-ic'), el('span', {}, 'Alarm Rules')),
+            el('button', { class: 'btn', type: 'button', onclick: async () => {
+              const r = await timerDialog();
+              if (r) { cmd({ cmd: 'timer', op: 'start', ...r }); toast('Timer started'); }
+            } }, lucide('timer', 'ic btn-ic'), el('span', {}, 'Start Timer'))));
+        return;
+      }
+
+      const has = q.target > 0;
+      if (!has) {
+        bodySlot.append(el('div', { class: 'cg-pview-prompt' },
+          el('div', {}, el('strong', {}, 'Set a target for this probe?'), el('div', {}, el('span', {}, 'Pick a cut and doneness below to track progress & ETA.')))));
+      } else {
+        bodySlot.append(el('div', { class: 'cg-pview-prompt' },
+          el('div', {},
+            el('strong', {}, `${[q.meat, q.done].filter(Boolean).join(' · ') || 'Target'} · ${fmtTemp(q.target)}${u}`),
+            el('div', {}, el('span', {}, q.rest > 0 ? `Pull at ${fmtTemp(q.target)}${u}, rests to ${fmtTemp(q.rest)}${u}` : `Alert at ${fmtTemp(q.target)}${u}`))),
+          el('div', { style: 'display:flex;gap:6px;flex:none' },
+            el('button', { class: 'btn sm', type: 'button', onclick: () => { showPicker = !showPicker; drawBody(); } }, showPicker ? 'Hide' : 'Change'),
+            iconBtn('trash-2', 'Clear Target', { class: 'danger', onclick: async () => {
+              await saveProbeSteps(q.label, []);
+              await cmd({ cmd: 'target', label: q.label, target: 0, after: 0 });
+              toast('Target cleared');
+              showPicker = true;
+              setTimeout(() => { drawBody(); drawChart(); }, 250);
+            } }))));
+      }
+
+      // Active steps summary
+      if (q.steps?.length && !showPicker) {
+        const kv = el('div', { class: 'card tight' },
+          el('div', { class: 'cg-chamber-kicker', style: 'margin-bottom:6px' }, 'STEP ALERTS'),
+          el('div', { class: 'kv' }, ...q.steps.flatMap((st) => [
+            el('div', {}, st.done ? '✓ ' + st.name : st.name),
+            el('div', { style: 'font-weight:600' }, `${st.temp}${u}`)])));
+        bodySlot.append(kv);
+      }
+
+      // Target Picker (inline!)
+      if (showPicker) {
+        const tabs = el('div', { class: 'cg-meat-tabs' });
+        const list = el('div', { class: 'cg-target-list' });
+        const categories = [...Object.keys(PRESETS), 'Custom'];
+
+        const paintCategory = (m) => {
+          selMeat = m;
+          tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+          list.innerHTML = '';
+          if (m === 'Custom') {
+            const tv = el('input', { type: 'text', inputmode: 'decimal', placeholder: u, value: q.rest > 0 ? fmtTemp(q.rest) : q.target > 0 ? fmtTemp(q.target) : String(toUser(165)) });
+            const nm = el('input', { type: 'text', placeholder: 'Optional label (e.g. Tri-tip)' });
+            const commitCustom = () => {
+              const v = parseFloat(tv.value);
+              if (Number.isNaN(v) || v <= 0) { tv.focus(); return; }
+              const name = nm.value.trim();
+              applyPreset(q, v, '', name, 0, [], customKind === 'rest' ? v : 0);
+            };
+            list.append(el('form', { class: 'custom-target', onsubmit: (e) => { e.preventDefault(); commitCustom(); } },
+              segmented([['off', 'Off at'], ['rest', 'Rest to']], customKind, (v) => (customKind = v)),
+              el('div', { class: 'num-input' },
+                el('button', { class: 'btn', type: 'button', onclick: () => (tv.value = Math.max(32, (parseFloat(tv.value) || 0) - 5)) }, '−'),
+                tv, el('span', { class: 'muted' }, u),
+                el('button', { class: 'btn', type: 'button', onclick: () => (tv.value = (parseFloat(tv.value) || 0) + 5) }, '+')),
+              el('div', { class: 'field', style: 'border-top:0;padding:4px 0 0' }, nm),
+              el('button', { class: 'btn primary block', type: 'submit' }, 'Set Custom Target')));
+            return;
+          }
+          for (const d of PRESETS[m]) {
+            const done = toUser(d.to), pull = toUser(d.to - d.carry), coast = d.coast ? toUser(d.to + d.coast) : 0;
+            const rest = d.carry > 0 ? done : coast;
+            const steps = d.steps.map(([n, t]) => [n, toUser(t)]);
+            const sw = DONENESS_SWATCH[d.name] || '#FF7A00';
+            const isSel = q.meat === m && q.done === d.name;
+            const sub = [d.desc, steps.length ? steps.map(([n, t]) => `${n} ${t}°`).join(' · ') : null].filter(Boolean).join(' · ');
+            list.append(el('button', {
+              class: `cg-target-card${isSel ? ' selected' : ''}`, type: 'button',
+              onclick: () => applyPreset(q, pull, m, d.name, rest, steps, d.carry > 0 ? done : 0),
+            },
+              el('span', { class: 'done-swatch', style: `background:radial-gradient(circle at 35% 35%, ${sw}, color-mix(in oklab, ${sw} 45%, #120B08))` }),
+              el('div', { class: 'done-main' },
+                el('div', { class: 'done-name' }, d.name),
+                el('div', { class: 'done-note' }, sub)),
+              el('div', { class: 'done-temps' },
+                el('div', { class: 'done-pull' }, `${done}${u}`),
+                d.carry > 0 ? el('div', { class: 'done-final' }, `pull ≈${pull}${u}`) : coast ? el('div', { class: 'done-final' }, `coasts ${coast}${u}`) : null)));
+          }
+        };
+
+        for (const m of categories) {
+          tabs.append(el('button', { class: 'cg-meat-tab', type: 'button', 'data-m': m, onclick: () => paintCategory(m) }, m));
+        }
+        paintCategory(selMeat);
+
+        const afterRow = el('div', { class: 'sheet-foot' },
+          el('label', {}, 'When Target Is Reached'),
+          segmented(AFTER, after, (v) => (after = v)));
+
+        bodySlot.append(tabs, list, afterRow);
+      }
+
+      // Alarms & Timer quick tools
+      bodySlot.append(el('div', { class: 'cg-pview-tools' },
+        el('button', { class: 'btn', type: 'button', onclick: async () => {
+          const r = await limitsDialog(q);
+          if (r) { await cmd({ cmd: 'limits', label: q.label, ...r }); toast('Alarms saved'); setTimeout(drawBody, 250); }
+        } }, lucide('bell', 'ic btn-ic'), el('span', {}, q.limit_high > 0 || q.limit_low > 0 ? 'Edit Alarms' : 'High / Low Alarms')),
+        el('button', { class: 'btn', type: 'button', onclick: async () => {
+          const r = await timerDialog();
+          if (r) { cmd({ cmd: 'timer', op: 'start', ...r }); toast('Timer started'); }
+        } }, lucide('timer', 'ic btn-ic'), el('span', {}, 'Start Timer'))));
+    };
+
+    const head = el('div', { class: 'cg-pview-head' },
+      el('div', { style: 'min-width:0' },
+        el('div', { class: 'cg-pview-name' }, initQ?.wireless ? btIcon() : null, el('span', {}, initQ?.name || label)),
+        headSub),
+      el('div', { class: 'cg-pview-temp' }, headTempNum, headTempUnit));
+
+    root.append(head, chartSlot, bodySlot);
+
+    if (initQ) { drawHeader(initQ); drawChart(); drawBody(); }
+    loadHist();
+
+    const off = onStatus(() => {
+      const q = getQ();
+      if (q) drawHeader(q);
+    });
+    const histTimer = setInterval(loadHist, 15000);
+    // Clean up listeners when screen is removed
+    const mo = new MutationObserver(() => {
+      if (!document.body.contains(root)) { off(); clearInterval(histTimer); mo.disconnect(); }
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+
+    return root;
+  }, { title: getQ()?.name || label, back: backLabel });
 }
 
-/* What a tap on a probe does, on Home and on the Probes page alike: with no target set, straight
- * to the picker, because setting one is what the tap is for; with a target, the sheet, which is
- * where it is changed or cleared. The pit probe always opens its sheet: its target is the set
- * point. */
+/* Tapping ANY probe opens the Probe Detail & Target screen with its chart and target picker. */
 export async function openProbe(label) {
   const q = PF.status?.probes?.find((x) => x.label === label);
   if (!q) return;
-  if (q.role !== 'Primary' && q.enabled !== false && !(q.target > 0)) {
-    const r = await targetDialog(q);
-    if (r) cmd({ cmd: 'target', label: q.label, ...r });
-    return;
-  }
   return probeSheet(label);
 }
 
@@ -672,7 +914,7 @@ function recipeEditor(rec0, isNew) {
     let base = snapshot();
     setTimeout(() => { ready = true; base = snapshot(); }, 0);
     return wrap;
-  }, { title: isNew ? 'New Recipe' : rec0.name, back: 'Cook' });
+  }, { title: isNew ? 'New Recipe' : rec0.name, back: 'Recipe' });
 }
 
 /* The recipe's step group -- back, the step count, forward -- the same on Home's control bar

@@ -3,19 +3,18 @@ import { stepControls, openProbe } from './cook.js';
 import { btIcon, sigBars, fmtEta, battIcon } from './probes.js';
 import { icon as lucide, MODE_ICON } from '../icons.js';
 
-// Home: Cyber Grills-inspired zero-scroll mobile control deck.
-// Grill identity strip, Pit Chamber hero readout + goal, 4 tactile hardware tiles,
-// compact multi-column probe sensor grid (all probes visible without scrolling),
-// and pinned bottom primary action dock.
+// Cook (main tab): Zero-scroll precision grill control deck.
+// Pit Chamber readout + interactive setpoint stepper & future-setpoint rail + live pit sparkline,
+// 4 matte hardware tiles, multi-column food probe grid, and pinned bottom action dock.
 
 const presetsF = [180, 225, 250, 275, 300, 350, 400, 450, 500];
 const presetsC = [80, 107, 120, 135, 150, 175, 205, 230, 260];
 const presets = () => (PF.units === 'C' ? presetsC : presetsF);
 const spRange = () => ({ min: PF.settings?.safety?.min_target ?? (PF.units === 'C' ? 71 : 160), max: PF.settings?.safety?.max_target ?? (PF.units === 'C' ? 288 : 550) });
-const gaugeMax = () => (PF.units === 'C' ? 320 : 600);
 
-const holdAt = async (s, change, force = false) => {
-  const v = await numberDialog('Hold Temperature', s.setpoint || PF.settings?.startup?.start_to_mode?.primary_setpoint || (PF.units === 'C' ? 107 : 225), { presets: presets(), ...spRange() });
+const holdAt = async (s, change, force = false, initial = null) => {
+  const def = initial ?? s.setpoint ?? PF.settings?.startup?.start_to_mode?.primary_setpoint ?? (PF.units === 'C' ? 107 : 225);
+  const v = await numberDialog('Hold Temperature', def, { presets: presets(), ...spRange() });
   if (!v) return;
   if (change) cmd({ cmd: 'setpoint', setpoint: v }); else cmd({ cmd: 'mode', mode: 'Hold', setpoint: v, force });
 };
@@ -163,6 +162,35 @@ function renderProbeGrid(grid, cards, s) {
   grid.hidden = !food.length;
 }
 
+function drawPitSparkline(svgBox, pts, setpoint, curTemp) {
+  const W = 340, H = 46, padX = 4, padY = 5;
+  const data = pts.length >= 2 ? pts : (curTemp != null ? [curTemp, curTemp] : []);
+  if (!data.length) {
+    svgBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><line x1="${padX}" y1="${H / 2}" x2="${W - padX}" y2="${H / 2}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3"/></svg>`;
+    return;
+  }
+  const vals = [...data, ...(setpoint > 0 ? [setpoint] : [])];
+  const minV = Math.min(...vals) - 10, maxV = Math.max(...vals) + 10;
+  const span = Math.max(15, maxV - minV);
+  const X = (i) => padX + (i / Math.max(1, data.length - 1)) * (W - padX * 2);
+  const Y = (v) => padY + (1 - (v - minV) / span) * (H - padY * 2);
+  const line = data.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+  const area = `${line} L${X(data.length - 1).toFixed(1)},${H} L${X(0).toFixed(1)},${H} Z`;
+  const spY = setpoint > 0 ? Y(setpoint).toFixed(1) : null;
+  const lastX = X(data.length - 1).toFixed(1);
+  const lastY = Y(data[data.length - 1]).toFixed(1);
+  svgBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Pit temperature trend">
+    <defs><linearGradient id="pitGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF7A00" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FF7A00" stop-opacity="0"/>
+    </linearGradient></defs>
+    ${spY != null ? `<line x1="${padX}" y1="${spY}" x2="${W - padX}" y2="${spY}" stroke="rgba(255,122,0,0.42)" stroke-dasharray="3 3" stroke-width="1"/>` : ''}
+    <path d="${area}" fill="url(#pitGrad)"/>
+    <path d="${line}" fill="none" stroke="#FF7A00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${lastX}" cy="${lastY}" r="3" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>
+  </svg>`;
+}
+
 function buildDock(s) {
   const u = degUnit();
   const pm = PF.settings?.cycle_data?.PMode ?? 2;
@@ -201,7 +229,7 @@ function buildDock(s) {
       return [
         btn('danger cg-sec-btn', MODE_ICON.Shutdown, '', () => shutdown(s), { aria: 'End Cook' }),
         btn('cg-sec-btn', MODE_ICON.Smoke, 'Smoke', () => cmd({ cmd: 'mode', mode: 'Smoke' })),
-        btn('primary cg-main-cta', MODE_ICON.Hold, `Target ${fmtTemp(s.setpoint)}${u}`, () => holdAt(s, true)),
+        btn('primary cg-main-cta', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}${u}`, () => holdAt(s, true)),
       ];
     case 'Shutdown':
       return [
@@ -221,29 +249,42 @@ function buildDock(s) {
 }
 
 export function renderHome(view) {
-  const grillName = el('div', { class: 'cg-grill-name' }, PF.settings?.globals?.grill_name || 'PiFire Grill');
-  const grillSub = el('div', { class: 'cg-grill-sub' }, 'Ready to cook');
-  const connPill = el('span', { class: 'cg-conn-pill' }, 'Connected');
-  const grillCard = el('div', { class: 'cg-grill-card' },
-    el('span', { class: 'cg-grill-mark' }, lucide('barrel')),
-    el('div', { class: 'cg-grill-info' }, grillName, grillSub),
-    connPill);
-
-  // Pit Chamber Hero
+  // Pit Chamber Hero with Setpoint Stepper, Future-Setpoint Rail, and Live Sparkline
   const pitLabel = el('div', { class: 'cg-chamber-kicker' }, 'GRILL CHAMBER');
   const pitTempNum = el('span', {}, '—');
   const pitTempUnit = el('small', {}, degUnit());
   const pitTempWrap = el('div', { class: 'cg-chamber-temp' }, pitTempNum, pitTempUnit);
-  const goalBtn = el('button', { class: 'cg-goal-btn', type: 'button' }, lucide(MODE_ICON.Hold, 'ic'), el('span', {}, 'Set Temp'));
+
+  const spMinus = el('button', { type: 'button', 'aria-label': 'Decrease setpoint' }, '−');
+  const spValBtn = el('button', { type: 'button', class: 'cg-sp-val' }, 'Set Temp');
+  const spPlus = el('button', { type: 'button', 'aria-label': 'Increase setpoint' }, '+');
+  const spStepper = el('div', { class: 'cg-sp-stepper' }, spMinus, spValBtn, spPlus);
   const pitMeta = el('div', { class: 'cg-chamber-meta' }, '');
-  const heatFill = el('div', { class: 'cg-heat-fill', style: 'width:0%' });
+
+  // Temperature bar with future setpoint pin
+  const railFill = el('div', { class: 'cg-rail-fill', style: 'width:0%' });
+  const pinLbl = el('span', { class: 'cg-rail-pin-lbl' }, '');
+  const railPin = el('div', { class: 'cg-rail-pin', hidden: true }, pinLbl);
+  const railTrack = el('div', { class: 'cg-rail-track' }, railFill, railPin);
+  const railTicks = el('div', { class: 'cg-rail-ticks' });
+  const railWrap = el('div', { class: 'cg-rail-wrap', title: 'Tap to set target temperature' }, railTrack, railTicks);
+
+  // Live Pit Progress Sparkline
+  const sparkMeta = el('span', {}, '30m');
+  const sparkSvg = el('div', {});
+  const pitHeadBtn = el('button', { type: 'button', style: 'all:unset;cursor:pointer;display:block;min-width:0', title: 'View grill chamber chart & controls' }, pitLabel, pitTempWrap);
+  const sparkBox = el('div', { class: 'cg-spark', style: 'cursor:pointer', title: 'View grill chamber chart & controls' },
+    el('div', { class: 'cg-spark-hdr' }, el('span', {}, 'Chamber Trend'), sparkMeta),
+    sparkSvg);
+
   const chamberCard = el('div', { class: 'cg-chamber' },
     el('div', { class: 'cg-chamber-top' },
-      el('div', {}, pitLabel, pitTempWrap),
-      el('div', { class: 'cg-chamber-goal' }, goalBtn, pitMeta)),
-    el('div', { class: 'cg-heat-track' }, heatFill));
+      pitHeadBtn,
+      el('div', { class: 'cg-chamber-goal' }, spStepper, pitMeta)),
+    railWrap,
+    sparkBox);
 
-  // 4 Tactile Hardware / Status Tiles
+  // 4 Matte Hardware / Status Tiles
   const makeTile = (ic, label, key) => {
     const val = el('span', { class: 'cg-tile-val' }, 'Off');
     const tile = el('button', { class: 'cg-tile', type: 'button', 'data-k': key },
@@ -258,93 +299,131 @@ export function renderHome(view) {
   const tHop = makeTile('package', 'Hopper', 'hopper');
   const tilesRow = el('div', { class: 'cg-tiles' }, tFan.tile, tAug.tile, tIgn.tile, tHop.tile);
 
-  // Optional DC fan slider when in Monitor mode
   const fanSliderWrap = el('div', { class: 'card tight', hidden: true });
-
-  // Active Recipe / Auto-Tuning Strip
   const statusStrip = el('div', { class: 'cg-status-strip', hidden: true });
 
-  // Probes Grid
-  const probesHdr = el('div', { class: 'cg-sec-hdr' },
-    el('span', {}, 'Food Probes'),
-    el('a', { href: '#/history' }, 'Predictions →'));
+  // Probes Grid (no misleading Predictions link)
+  const probesHdr = el('div', { class: 'cg-sec-hdr' }, el('span', {}, 'Food Probes'));
   const probeGrid = el('div', { class: 'cg-probe-grid' });
   const cards = new Map();
 
   // Pinned Bottom Action Dock
   const dock = el('div', { class: 'cg-dock' });
 
-  const root = el('div', { class: 'cg-home' },
-    grillCard, chamberCard, tilesRow, fanSliderWrap, statusStrip, probesHdr, probeGrid, dock);
-  view.append(root);
+  view.append(el('div', { class: 'cg-home' },
+    chamberCard, tilesRow, fanSliderWrap, statusStrip, probesHdr, probeGrid, dock));
 
   let pelletBrand = '';
   api('/pellets').then((p) => { pelletBrand = p.current?.brand || ''; }).catch(() => {});
 
+  // Sparkline history polling (every 15s)
+  let sparkPts = [];
+  let lastPrimaryTemp = null;
+  let lastSetpoint = 0;
+  const fetchSpark = () => {
+    api('/history?minutes=30').then((h) => {
+      const primary = PF.status?.probes?.find((p) => p.role === 'Primary')?.label;
+      const arr = (primary && h?.probes?.[primary]?.temp) || Object.values(h?.probes || {})[0]?.temp || [];
+      sparkPts = arr.filter((v) => v != null);
+      drawPitSparkline(sparkSvg, sparkPts, lastSetpoint, lastPrimaryTemp);
+    }).catch(() => {});
+  };
+  fetchSpark();
+  const sparkTimer = setInterval(() => { if (!document.hidden) fetchSpark(); }, 15000);
+
   let lastDockKey = '';
   let lastFanSliderKey = '';
+  let lastTicksUnit = '';
+
   const update = (s) => {
     if (!s) return;
     const primary = s.probes.find((p) => p.role === 'Primary');
     const stopped = s.mode === 'Stop';
     const u = degUnit();
+    const isC = PF.units === 'C';
+    const railMin = isC ? 20 : 50;
+    const railMax = isC ? 300 : 550;
 
-    setText(grillName, PF.settings?.globals?.grill_name || 'PiFire Grill');
-    connPill.classList.toggle('off', !PF.connected);
-    setText(connPill, PF.connected ? 'Connected' : 'Offline');
-
-    // Subtitle: live state + elapsed
-    const bits = [];
-    switch (s.mode) {
-      case 'Hold': bits.push(`Holding ${fmtTemp(s.setpoint)}${u}`); break;
-      case 'Startup': case 'Relight': bits.push(s.next_mode === 'Hold' && s.setpoint > 0 ? `Igniting → ${fmtTemp(s.setpoint)}${u}` : 'Igniting → Smoke'); break;
-      case 'Smoke': bits.push(s.s_plus ? 'Smoke+' : `Smoke · P${PF.settings?.cycle_data?.PMode ?? 2}`); break;
-      case 'Shutdown': bits.push('Cooling down'); break;
-      case 'Prime': bits.push(`Priming ${s.timers.prime_amount} g`); break;
-      case 'Error': bits.push(s.safety.error_code.replace(/_/g, ' ')); break;
-      case 'Manual': bits.push('Manual outputs'); break;
-      case 'Monitor': bits.push('Monitor · tap tiles to test'); break;
-      default: bits.push('Ready to cook'); break;
+    if (lastTicksUnit !== u) {
+      lastTicksUnit = u;
+      const ticks = isC ? [50, 100, 150, 200, 250, 300] : [100, 200, 300, 400, 500];
+      railTicks.replaceChildren(...ticks.map((v) => el('span', {}, `${v}°`)));
     }
-    if (s.cook_elapsed > 0) bits.push(fmtDur(s.cook_elapsed));
-    if (s.mode === 'Hold' && s.lid_open) bits.push('Lid open');
-    setText(grillSub, bits.join(' · '));
 
-    // Pit Chamber Hero
     const t = stopped ? 0 : primary?.valid ? primary.temp : null;
+    lastPrimaryTemp = t;
+    if (primary?.label) {
+      pitHeadBtn.onclick = () => openProbe(primary.label);
+      sparkBox.onclick = () => openProbe(primary.label);
+    }
     setText(pitLabel, (primary?.name || 'GRILL CHAMBER').toUpperCase());
     setText(pitTempNum, t == null ? '—' : fmtTemp(t));
-    setText(pitTempUnit, degUnit());
+    setText(pitTempUnit, u);
     pitTempWrap.classList.toggle('muted', stopped || t == null);
 
     const holdLike = s.mode === 'Hold' || s.mode === 'Relight' || (s.mode === 'Startup' && s.next_mode === 'Hold');
-    goalBtn.classList.toggle('active', holdLike && s.setpoint > 0);
-    setText(goalBtn.lastChild, holdLike && s.setpoint > 0 ? `Goal ${fmtTemp(s.setpoint)}${u}` : 'Set Temp');
-    goalBtn.onclick = () => holdAt(s, holdLike);
+    const sp = holdLike && s.setpoint > 0 ? s.setpoint : 0;
+    lastSetpoint = sp;
 
-    let metaText = '';
-    if (holdLike && s.setpoint_eta_s > 0 && t != null && s.setpoint - t > (PF.units === 'C' ? 3 : 5)) {
-      metaText = `≈ ${s.setpoint_eta_s >= 3600 ? `${(s.setpoint_eta_s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s.setpoint_eta_s / 60))} min`} to ${fmtTemp(s.setpoint)}°`;
+    setText(spValBtn, sp > 0 ? `${fmtTemp(sp)}${u}` : 'Set Temp');
+    spValBtn.classList.toggle('idle', sp <= 0);
+    spValBtn.onclick = () => holdAt(s, holdLike);
+
+    const nudge = (delta) => {
+      const rng = spRange();
+      const base = sp > 0 ? sp : (PF.settings?.startup?.start_to_mode?.primary_setpoint || (isC ? 110 : 225));
+      const next = Math.min(rng.max, Math.max(rng.min, Math.round((base + delta) / 5) * 5));
+      if (holdLike) cmd({ cmd: 'setpoint', setpoint: next });
+      else cmd({ cmd: 'mode', mode: 'Hold', setpoint: next });
+    };
+    spMinus.onclick = () => nudge(-5);
+    spPlus.onclick = () => nudge(5);
+
+    railWrap.onclick = (e) => {
+      const rect = railTrack.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const rng = spRange();
+      const picked = Math.min(rng.max, Math.max(rng.min, Math.round((railMin + frac * (railMax - railMin)) / 5) * 5));
+      holdAt(s, holdLike, false, picked);
+    };
+
+    // Meta line: ETA / elapsed / ignition / target delta
+    const metaBits = [];
+    if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
+      metaBits.push(`≈ ${s.setpoint_eta_s >= 3600 ? `${(s.setpoint_eta_s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s.setpoint_eta_s / 60))}m`} to ${fmtTemp(sp)}°`);
     } else if ((s.mode === 'Startup' || s.mode === 'Relight') && s.smartstart?.active) {
-      metaText = s.smartstart.proven ? 'Ignition proven' : 'Proving ignition';
-    } else if (s.heating?.active) {
-      metaText = s.heating.text;
-    } else if (s.mode === 'Hold' && t != null && s.setpoint > 0) {
-      const diff = Math.round(t - s.setpoint);
-      metaText = Math.abs(diff) <= (PF.units === 'C' ? 3 : 5) ? 'At target' : `${diff > 0 ? '+' : ''}${diff}${u}`;
+      metaBits.push(s.smartstart.proven ? 'Ignition proven' : 'Proving ignition');
+    } else if (s.mode === 'Hold' && t != null && sp > 0) {
+      const diff = Math.round(t - sp);
+      metaBits.push(Math.abs(diff) <= (isC ? 3 : 5) ? 'At target' : `${diff > 0 ? '+' : ''}${diff}${u}`);
+    } else if (s.mode === 'Monitor') {
+      metaBits.push('Tap tiles to test');
+    } else if (s.mode === 'Stop') {
+      metaBits.push('Ready');
     }
-    setText(pitMeta, metaText);
+    if (s.cook_elapsed > 0) metaBits.push(fmtDur(s.cook_elapsed));
+    if (s.mode === 'Hold' && s.lid_open) metaBits.push('Lid open');
+    setText(pitMeta, metaBits.join(' · '));
 
-    // Heat progress bar
-    const denom = holdLike && s.setpoint > 0 ? s.setpoint : gaugeMax();
-    const frac = t == null ? 0 : Math.min(100, Math.max(0, (t / Math.max(1, denom)) * 100));
-    heatFill.style.width = `${frac.toFixed(1)}%`;
-    let band = '';
-    if (s.mode === 'Hold' && t != null && s.setpoint > 0) {
-      const e = t - s.setpoint, tight = PF.units === 'C' ? 4 : 7, wide = PF.units === 'C' ? 8 : 15;
-      band = Math.abs(e) <= tight ? 'ok' : Math.abs(e) <= wide ? '' : e < 0 ? 'cold' : 'hot';
+    // Rail fill & future setpoint pin
+    const toPct = (v) => Math.max(0, Math.min(100, ((v - railMin) / (railMax - railMin)) * 100));
+    railFill.style.width = t == null ? '0%' : `${toPct(t).toFixed(1)}%`;
+    let band = 'accent';
+    if (s.mode === 'Hold' && t != null && sp > 0) {
+      const e = t - sp, tight = isC ? 4 : 7, wide = isC ? 8 : 15;
+      band = Math.abs(e) <= tight ? 'ok' : Math.abs(e) <= wide ? 'accent' : e < 0 ? 'cold' : 'hot';
     }
-    heatFill.className = `cg-heat-fill ${band}`.trim();
+    railFill.className = `cg-rail-fill ${band}`;
+
+    railPin.hidden = !(sp > 0);
+    if (sp > 0) {
+      const spPct = toPct(sp);
+      railPin.style.left = `${spPct.toFixed(1)}%`;
+      setText(pinLbl, `Goal ${fmtTemp(sp)}°`);
+    }
+
+    setText(sparkMeta, sp > 0 ? `Goal ${fmtTemp(sp)}${u} · 30m` : 'Last 30m');
+    drawPitSparkline(sparkSvg, sparkPts, sp, t);
 
     // Hardware Tiles (interactive in Monitor mode)
     const mon = s.mode === 'Monitor';
@@ -376,7 +455,6 @@ export function renderHome(view) {
       tHop.tile.onclick = () => smokeMenu(s);
     }
 
-    // DC fan speed slider when in Monitor mode and fan is on
     const showSlider = mon && PF.settings?.platform?.dc_fan && fanOn;
     fanSliderWrap.hidden = !showSlider;
     if (showSlider) {
@@ -391,7 +469,7 @@ export function renderHome(view) {
       }
     } else lastFanSliderKey = '';
 
-    // Active Recipe or Auto-Tuning Strip
+    // Active Recipe / Auto-Tuning Strip
     const rc = s.recipe;
     const tn = s.tuning;
     if (rc?.active) {
@@ -423,5 +501,6 @@ export function renderHome(view) {
   };
 
   update(PF.status);
-  return onStatus(update);
+  const offStatus = onStatus(update);
+  return () => { offStatus(); clearInterval(sparkTimer); };
 }
