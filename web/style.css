@@ -24,53 +24,40 @@
 :root {
   color-scheme: dark light;
 
-  /* --- the neutral ramp, by job ------------------------------------ */
-  --bg-d: #0d0e10;       --bg-l: #eff1f4;    /* the page itself            */
-  --surface-d: #16181c;  --surface-l: #ffffff; /* a panel or card on it    */
-  --surface2-d: #1f2329; --surface2-l: #e7eaee; /* a control on that       */
-  --line-d: #2c3138;     --line-l: #ccd1d8;  /* a separator, a quiet edge  */
-  --line2-d: #3b424b;    --line2-l: #b6bcc6; /* an edge that must be seen  */
-  --muted-d: #9b9ca3;    --muted-l: #646570; /* text you read second       */
-  --text-d: #f4f4f5;     --text-l: #16171a;  /* text you read first        */
+  /* --- Cyber Grills warm obsidian neutral ramp ---------------------- */
+  --bg-d: #0D0B0A;       --bg-l: #F5F3F0;
+  --surface-d: #181513;  --surface-l: #FFFFFF;
+  --surface2-d: #24201D; --surface2-l: #ECE8E3;
+  --surface3-d: #2E2925; --surface3-l: #E1DCD6;
+  --line-d: #2B2623;     --line-l: #DED9D2;
+  --line2-d: #3D3631;    --line2-l: #C7C0B7;
+  --muted-d: #8F8882;    --muted-l: #6B6560;
+  --text-d: #F7F4F1;     --text-l: #181513;
 
   --bg: light-dark(var(--bg-l), var(--bg-d));
   --surface: light-dark(var(--surface-l), var(--surface-d));
   --surface2: light-dark(var(--surface2-l), var(--surface2-d));
+  --surface3: light-dark(var(--surface3-l), var(--surface3-d));
   --line: light-dark(var(--line-l), var(--line-d));
   --line2: light-dark(var(--line2-l), var(--line2-d));
   --muted: light-dark(var(--muted-l), var(--muted-d));
   --text: light-dark(var(--text-l), var(--text-d));
 
-  /* --- meaning, and the ink that goes on it ------------------------
-   * Each of these is a solid you can fill a chip, a tile or a button with,
-   * and each carries its own foreground. Every one of these pairs clears
-   * 4.5:1, which is what makes them safe to use without checking: white on
-   * the orange measures 2.4:1 and on the yellow 1.4:1, and both were in the
-   * file before these existed. */
-  --accent: #ff8a1f;  --on-accent: #140c00;
-  --ok:     #4cd964;  --on-ok:     #04210d;
-  --warn:   #ffcc00;  --on-warn:   #1a1500;
-  --danger: #ff453a;  --on-danger: #1a0402;
-  --info:   #5ac8fa;  --on-info:   #041018;
-  /* A cook ending on purpose: the chequered flag, End Cook. Not a fault (red) and not the grill
-   * being worked on (blue, which is what Cooling is once the cook has ended). */
-  --end:    #bf5af2;  --on-end:    #14061c;
+  /* --- Cyber Grills semantic palette ------------------------------- */
+  --accent: #FF7A00;  --on-accent: #FFFFFF;
+  --accent-soft: color-mix(in oklab, var(--accent) 14%, transparent);
+  --ok:     #30D158;  --on-ok:     #05200D;
+  --warn:   #FFB800;  --on-warn:   #1A1300;
+  --danger: #D93838;  --on-danger: #FFFFFF;
+  --info:   #38BDF8;  --on-info:   #04131C;
+  --end:    #A855F7;  --on-end:    #FFFFFF;
 
-  /* The same five meanings again, as INK on the page rather than as a fill.
-   *
-   * A colour bright enough to fill a chip with is not a colour you can write in. These five are
-   * chosen for a light background and are the ones the app paints text and icons with; they differ
-   * from the fills only in the light theme, where the fills measured 1.5:1 to 3.4:1 against white
-   * and the orange back-link and the active tab label were the clearest casualties. In the dark
-   * theme the fill already reads, so the two are the same colour. It is Radix's distinction
-   * between the step you fill with and the step you write in, which is the one thing a palette
-   * of five accents cannot do without. */
-  --accent-ink-d: #ff8a1f; --accent-ink-l: #9c5000;
-  --ok-ink-d:     #4cd964; --ok-ink-l:     #15682c;
-  --warn-ink-d:   #ffcc00; --warn-ink-l:   #75590a;
-  --danger-ink-d: #ff453a; --danger-ink-l: #b3261e;
-  --info-ink-d:   #5ac8fa; --info-ink-l:   #0b5f80;
-  --end-ink-d:    #c77dff; --end-ink-l:    #7b2cbf;
+  --accent-ink-d: #FF8A1F; --accent-ink-l: #C25800;
+  --ok-ink-d:     #30D158; --ok-ink-l:     #157A32;
+  --warn-ink-d:   #FFB800; --warn-ink-l:   #8A6200;
+  --danger-ink-d: #FF5555; --danger-ink-l: #B91C1C;
+  --info-ink-d:   #38BDF8; --info-ink-l:   #0369A1;
+  --end-ink-d:    #C084FC; --end-ink-l:    #7E22CE;
   --accent-ink: light-dark(var(--accent-ink-l), var(--accent-ink-d));
   --ok-ink:     light-dark(var(--ok-ink-l), var(--ok-ink-d));
   --warn-ink:   light-dark(var(--warn-ink-l), var(--warn-ink-d));
@@ -107,7 +94,7 @@
    * different sizes between .6rem and 1.9rem, chosen a rule at a time, and
    * only eight declarations in the whole stylesheet named a step. */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
-  --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-pill: 999px;
+  --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-pill: 999px;
   --fs-3xs: .625rem;   /* 10px  a count in a badge                      */
   --fs-2xs: .6875rem;  /* 11px  a tab label, a unit beside a number     */
   --fs-xs: .75rem;     /* 12px  a caption, a small upper-case label     */
@@ -1577,3 +1564,892 @@ main.view:has(> .screen-actions) { padding-bottom: calc(var(--tab-h) + env(safe-
 /* a check under way: the mark turns until the answer is back */
 .tile.spinning .ic { animation: upd-turn 1.1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .tile.spinning .ic { animation-duration: 3s; } }
+
+
+/* =====================================================================
+   CYBER GRILLS REDESIGN LAYER
+   Warm obsidian surfaces, ember-orange primary CTAs, tactile control
+   tiles, compact multi-column probe grids, charted predictions, and
+   zero-scroll main views sized cleanly for mobile (402x874+).
+   ===================================================================== */
+
+:root {
+  --top-h: calc(env(safe-area-inset-top) + 48px);
+  --tab-h: 58px;
+}
+
+/* ---- Shell & Topbar ---- */
+.topbar {
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding: calc(env(safe-area-inset-top) + 8px) 14px 8px;
+}
+.readout {
+  height: 32px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line2);
+  background: var(--surface);
+  overflow: hidden;
+}
+.readout .rd-mode {
+  padding: 0 11px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  background: var(--surface2);
+}
+.readout .rd-val {
+  padding: 0 11px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.readout[data-mode="Hold"] .rd-mode { background: var(--ok); color: var(--on-ok); }
+.readout[data-mode="Smoke"] .rd-mode,
+.readout[data-mode="Startup"] .rd-mode,
+.readout[data-mode="Relight"] .rd-mode,
+.readout[data-mode="Prime"] .rd-mode { background: var(--accent); color: var(--on-accent); }
+.readout[data-mode="Shutdown"] .rd-mode,
+.readout[data-mode="Tuning"] .rd-mode { background: var(--info); color: var(--on-info); }
+.readout[data-mode="Error"] .rd-mode { background: var(--danger); color: var(--on-danger); }
+
+/* ---- Flat Modern Bottom Tabbar (Cyber Grills style) ---- */
+.tabbar {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  height: calc(var(--tab-h) + env(safe-area-inset-bottom));
+  padding: 4px 6px env(safe-area-inset-bottom);
+  overflow: hidden;
+}
+.tabbar a {
+  position: relative;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: none;
+  color: var(--muted);
+  border-radius: var(--r-md);
+  transition: color var(--dur-1) var(--ease);
+}
+.tabbar a svg { width: 21px; height: 21px; stroke-width: 1.9; }
+.tabbar a.active {
+  color: var(--accent-ink);
+  box-shadow: none;
+}
+.tabbar a.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+@media (min-width: 900px) {
+  .tabbar { width: 88px; padding: 12px 6px; gap: 4px; }
+  .tabbar a.active::before {
+    top: 50%; left: 0; transform: translateY(-50%);
+    width: 3px; height: 24px;
+  }
+  .topbar, .banner, .screen-actions { left: 88px; }
+  main.view { padding-left: calc(88px + 16px); }
+}
+
+/* ---- Global Surfaces, Cards, Buttons, Lists ---- */
+.card, .hero {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 14px;
+}
+.ios-list, .dtable {
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: 0 0 0 1px var(--line) inset;
+}
+.ios-list .row, .ios-fold > summary {
+  min-height: 50px;
+  padding: 8px 14px;
+  border-top-color: var(--line);
+}
+.ios-list .tile, .ios-fold .tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--tile, var(--accent)) 16%, var(--surface2));
+  color: var(--tile, var(--accent));
+}
+:root[data-theme="light"] .ios-list .tile,
+:root[data-theme="light"] .ios-fold .tile {
+  background: color-mix(in oklab, var(--tile, var(--accent)) 14%, var(--surface2));
+  color: color-mix(in oklab, var(--tile, var(--accent)) 82%, #000);
+}
+.ios-list .tile .ic, .ios-fold .tile .ic { width: 16px; height: 16px; stroke-width: 2; }
+.ios-list .tile.brand, .ios-fold .tile.brand { background: transparent; }
+
+.btn {
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-weight: 600;
+  min-height: 44px;
+  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), transform 80ms ease;
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.btn.danger {
+  background: color-mix(in oklab, var(--danger) 16%, var(--surface2));
+  border-color: color-mix(in oklab, var(--danger) 42%, var(--line));
+  color: var(--danger-ink);
+}
+.btn.ghost {
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  color: var(--text);
+}
+.switch input:checked + span { background: var(--ok); }
+
+.segmented {
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 3px;
+}
+.segmented button {
+  border-radius: 9px;
+  font-weight: 600;
+  padding: 6px 8px;
+}
+.segmented button.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.dialog {
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-xl);
+  padding: 18px 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+
+.screen-actions {
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  padding: 10px 14px;
+  gap: 10px;
+}
+.screen-actions .home-gap { display: none; }
+main.view {
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 14px);
+}
+main.view > :first-child { margin-top: 10px; }
+
+/* ---- Zero-Scroll Main View Mode ---- */
+html[data-page="home"] main.view,
+html[data-page="probes"] main.view,
+html[data-page="history"] main.view,
+html[data-page="cook"] main.view {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 8px);
+}
+html[data-page="home"] main.view > :first-child,
+html[data-page="probes"] main.view > :first-child,
+html[data-page="history"] main.view > :first-child,
+html[data-page="cook"] main.view > :first-child {
+  margin-top: 8px;
+}
+
+/* =====================================================================
+   HOME DASHBOARD (Cyber Grills Smart Grill Control Deck — Zero Scroll)
+   ===================================================================== */
+.cg-home {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Top Grill Identity + Live Connection Strip */
+.cg-grill-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 10px 13px;
+  flex: none;
+}
+.cg-grill-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-ink);
+  flex: none;
+}
+.cg-grill-mark svg { width: 22px; height: 22px; }
+.cg-grill-info { flex: 1; min-width: 0; }
+.cg-grill-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-grill-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ok-ink);
+  background: color-mix(in oklab, var(--ok) 12%, transparent);
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  flex: none;
+}
+.cg-conn-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.cg-conn-pill.off {
+  color: var(--danger-ink);
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+}
+.cg-conn-pill.off::before { background: var(--danger); }
+
+/* Pit Chamber Hero Card */
+.cg-chamber {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 7%, var(--surface)) 0%, var(--surface) 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: none;
+}
+.cg-chamber-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cg-chamber-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.cg-chamber-temp {
+  font-size: clamp(44px, 12vw, 56px);
+  font-weight: 700;
+  line-height: .95;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  display: inline-flex;
+  align-items: baseline;
+}
+.cg-chamber-temp.muted { color: var(--muted); }
+.cg-chamber-temp small {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 3px;
+  letter-spacing: 0;
+}
+.cg-chamber-goal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+.cg-goal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  padding: 7px 11px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  min-height: 36px;
+}
+.cg-goal-btn.active {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line2));
+  color: var(--accent-ink);
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface2));
+}
+.cg-goal-btn .ic { width: 15px; height: 15px; }
+.cg-chamber-meta {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+.cg-heat-track {
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  overflow: hidden;
+}
+.cg-heat-fill {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transition: width 300ms var(--ease), background-color 300ms var(--ease);
+}
+.cg-heat-fill.ok { background: var(--ok); }
+.cg-heat-fill.cold { background: var(--info); }
+.cg-heat-fill.hot { background: var(--danger); }
+
+/* Tactile 4-Column Hardware / Status Tiles (Cyber Grills U810 grid) */
+.cg-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  flex: none;
+}
+.cg-tile {
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 9px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 62px;
+  color: var(--muted);
+  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+button.cg-tile { cursor: pointer; }
+.cg-tile .ic { width: 18px; height: 18px; flex: none; }
+.cg-tile-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  line-height: 1;
+}
+.cg-tile-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.cg-tile.on {
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface2));
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  color: var(--accent-ink);
+}
+.cg-tile.on.ok {
+  background: color-mix(in oklab, var(--ok) 13%, var(--surface2));
+  border-color: color-mix(in oklab, var(--ok) 40%, var(--line));
+  color: var(--ok-ink);
+}
+.cg-tile.on.info {
+  background: color-mix(in oklab, var(--info) 13%, var(--surface2));
+  border-color: color-mix(in oklab, var(--info) 40%, var(--line));
+  color: var(--info-ink);
+}
+.cg-tile.low {
+  border-color: color-mix(in oklab, var(--warn) 50%, var(--line));
+  color: var(--warn-ink);
+}
+.cg-tile.crit {
+  border-color: color-mix(in oklab, var(--danger) 60%, var(--line));
+  color: var(--danger-ink);
+}
+
+/* Recipe / Tuning Status Strip on Home */
+.cg-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, var(--line));
+  border-radius: var(--r-md);
+  padding: 8px 12px;
+  font-size: 12px;
+  flex: none;
+}
+.cg-status-strip .cg-st-l {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+.cg-status-strip .ic { width: 15px; height: 15px; color: var(--accent-ink); flex: none; }
+
+/* Multi-Column Compact Probe Grid (All probes visible without scrolling!) */
+.cg-sec-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  flex: none;
+}
+.cg-sec-hdr span {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-sec-hdr a {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.cg-probe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  flex: 1 1 auto;
+  align-content: start;
+  min-height: 0;
+}
+.cg-probe-grid.cols-1 { grid-template-columns: 1fr; }
+.cg-probe-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+
+.cg-pcard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 11px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  transition: border-color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease);
+}
+.cg-pcard.has-target {
+  border-color: color-mix(in oklab, var(--accent) 32%, var(--line));
+}
+.cg-pcard.invalid .cg-ptemp { color: var(--muted); }
+.cg-pcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.cg-pname {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cg-pname .ic.bt { width: 12px; height: 12px; color: var(--info-ink); flex: none; }
+.cg-plinks { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.cg-ptemp-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cg-ptemp {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.cg-probe-grid.cols-3 .cg-ptemp { font-size: 26px; }
+.cg-ptemp small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 1px;
+}
+.cg-peta {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cg-pbar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  overflow: hidden;
+}
+.cg-pbar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transition: width 300ms var(--ease);
+}
+.cg-pcard.hit-done .cg-pbar > i { background: var(--ok); }
+.cg-pfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+.cg-pgoal {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-pgoal.muted { color: var(--muted); font-weight: 500; }
+.cg-pstep {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--accent-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-pcard.hit { border-color: var(--hitc); animation: pf-hit 1.5s steps(1, end) infinite; }
+.cg-pcard.hit-done { --hitc: var(--ok); --hitink: var(--on-ok); }
+.cg-pcard.hit-over { --hitc: var(--accent); --hitink: var(--on-accent); }
+.cg-pcard.hit-way { --hitc: var(--danger); --hitink: var(--on-danger); }
+.cg-pcard.alert, .cg-pcard.hit.alert { --hitc: var(--accent); --hitink: var(--on-accent); border-color: var(--hitc); animation: pf-hit 1.5s steps(1, end) infinite; }
+.cg-pcard.hit .cg-ptemp, .cg-pcard.hit .cg-pname, .cg-pcard.hit .cg-pgoal, .cg-pcard.hit .cg-peta, .cg-pcard.hit .cg-pstep,
+.cg-pcard.alert .cg-ptemp, .cg-pcard.alert .cg-pname, .cg-pcard.alert .cg-pgoal, .cg-pcard.alert .cg-peta, .cg-pcard.alert .cg-pstep { color: inherit; }
+
+/* Bottom Pinned Primary Action Dock on Home (Cyber Grills style) */
+.cg-dock {
+  margin-top: auto;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding-top: 4px;
+  flex: none;
+}
+.cg-dock .btn {
+  min-height: 48px;
+  border-radius: var(--r-md);
+  font-size: 15px;
+  font-weight: 700;
+  padding: 0 14px;
+}
+.cg-dock .btn.cg-main-cta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cg-dock .btn.cg-sec-btn {
+  flex: 0 0 auto;
+  min-width: 52px;
+  padding: 0 13px;
+}
+
+/* =====================================================================
+   CHARTS & PREDICTIONS PAGE (Zero-Scroll Live Chart + Future Trajectories)
+   ===================================================================== */
+.cg-hist-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cg-hist-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.cg-hist-toolbar .segmented { flex: 1 1 auto; min-width: 0; }
+.cg-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+}
+.cg-pill-toggle.on {
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface2));
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line));
+  color: var(--accent-ink);
+}
+.cg-pill-toggle .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.cg-chart-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 10px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 220px;
+}
+.cg-chart-wrap {
+  flex: 1 1 auto;
+  min-height: 190px;
+  width: 100%;
+  position: relative;
+}
+.cg-pred-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  flex: none;
+}
+.cg-pred-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cg-pred-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cg-pred-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 5px;
+  flex: none;
+}
+.cg-pred-nums {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cg-pred-temp {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.cg-pred-temp span { font-size: 12px; color: var(--muted); font-weight: 500; }
+.cg-pred-eta {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+}
+.cg-hist-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.cg-hist-foot .btn {
+  flex: 1 1 0;
+  min-height: 40px;
+  font-size: 13px;
+  padding: 0 10px;
+}
+
+/* Inline Mini Prediction Chart in Probe Detail Sheet */
+.cg-mini-chart {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px 10px 8px;
+  margin-bottom: 10px;
+}
+.cg-mini-chart-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.cg-mini-chart-hdr strong { color: var(--accent-ink); font-weight: 700; }
+.cg-mini-chart svg { width: 100%; height: 96px; display: block; overflow: visible; }
+
+/* =====================================================================
+   PROBES TAB (Zero-Scroll Sensor Grid)
+   ===================================================================== */
+.cg-probes-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cg-chamber-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+}
+.cg-chamber-row-val {
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.cg-chamber-row-val small { font-size: 13px; color: var(--muted); margin-left: 2px; }
+
+/* =====================================================================
+   COOK TAB (Cyber Grills Cooking Timer + Recipes)
+   ===================================================================== */
+.cg-cook-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cg-timer-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 16px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: none;
+}
+.cg-timer-kicker {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.cg-timer-clock {
+  text-align: center;
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.cg-timer-clock.idle { color: var(--muted); font-size: 36px; }
+.cg-timer-acts {
+  display: flex;
+  gap: 8px;
+}
+.cg-timer-acts .btn.cg-t-stop { flex: 0 0 88px; }
+.cg-timer-acts .btn.cg-t-main { flex: 1 1 auto; }
+
+/* =====================================================================
+   DONENESS PICKER (Cyber Grills "Choose your preferred doneness")
+   ===================================================================== */
+.done {
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 11px 13px;
+  min-height: 58px;
+  transition: border-color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease);
+}
+.done:hover { border-color: color-mix(in oklab, var(--accent) 55%, var(--line)); }
+.done-swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255,255,255,0.1);
+}
+.done-main { flex: 1; min-width: 0; }
+.chip-btn {
+  background: var(--surface2);
+  border-color: var(--line);
+  border-radius: var(--r-md);
+  padding: 8px 4px;
+}
+.chip-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}

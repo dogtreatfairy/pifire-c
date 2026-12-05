@@ -667,15 +667,8 @@ export function dialog(build) {
  * dismissive then the committing action on the right, which is the order everything else in this
  * app uses. See docs/design-language.md. */
 export function actionBar(left = [], right = []) {
-  /* The Home button rises out of the tab bar and passes over this row, so the row keeps a hole in
-     the middle the size of that circle. A single stretchy spacer was not enough: it only holds the
-     two groups apart, and as soon as a screen had a third verb the right-hand group grew back
-     across the centre and the circle landed on Cancel. The hole is reserved, and the groups share
-     what is left either side of it. */
   return el('div', { class: 'screen-actions' },
-    ...left.filter(Boolean), el('span', { class: 'grow' }),
-    el('span', { class: 'home-gap', 'aria-hidden': 'true' }),
-    el('span', { class: 'grow' }), ...right.filter(Boolean));
+    ...left.filter(Boolean), el('span', { class: 'grow' }), ...right.filter(Boolean));
 }
 
 export function screenActions({ onDelete, deleteTitle = 'Delete', onCancel, onSave, saveLabel = 'Save', extra, dirty = true } = {}) {
@@ -979,7 +972,7 @@ export function listGroup(title, rows, footer) {
 export function applyTheme() {
   const t = PF.settings?.globals?.theme || 'dark';
   document.documentElement.dataset.theme = t === 'auto' ? '' : t;
-  document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#f3f3f5' : '#111214';
+  document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#F5F3F0' : '#0D0B0A';
 }
 
 // ---------- router ----------

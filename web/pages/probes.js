@@ -163,7 +163,7 @@ export async function renderProbes(view, opts = {}) {
           Object.assign(p, draft); close('saved');
         },
       }));
-  }, { title: isNew ? 'New Probe' : p.name, back: 'Probes' }).then(async (r) => { if (r) await save(); });
+  }, { title: isNew ? 'New Probe' : p.name, back: 'Probes' }).then(async (r) => { if (r) await save(); return r; });
 
   // ---- add: free wired port, or pair a Bluetooth probe
   /* The way out when the classifier does not know a probe: say what it is, then scan for that. */
@@ -178,7 +178,8 @@ export async function renderProbes(view, opts = {}) {
     const free = freePorts(null).filter((o) => !o.wireless);
     return el('div', {}, el('h3', {}, 'Add Probe'),
       el('div', { class: 'help' }, free.length ? 'Free Wired Ports' : 'No free wired ports \u2014 add a device under Settings \u2192 Grill Hardware \u2192 Probe Hardware'),
-      el('div', { class: 'opts' }, ...free.map((o) => el('button', { class: 'btn', type: 'button', onclick: () => { close(); const n = map.probe_info.length + 1; const p = { type: 'Food', label: `Probe${n}`, name: `Probe ${n}`, profile: 'TWPS00', device: o.device, port: o.port, enabled: true, show_on_home: true }; map.probe_info.push(p); editProbe(p, true).then(() => { if (!map.probe_info.includes(p)) return; }); } }, `${o.device} · ${o.port}`))),
+      el('div', { class: 'opts' }, ...free.map((o) => el('button', { class: 'btn', type: 'button', onclick: () => { close(); const n = map.probe_info.length + 1; const p = { type: 'Food', label: `Probe${n}`, name: `Probe ${n}`, profile: 'TWPS00', device: o.device, port: o.port, enabled: true, show_on_home: true }; map.probe_info.push(p); /* Backing out of New Probe takes the probe back out. It was left in the working list, unseen, and went to the grill with the next thing saved on this page. */
+        editProbe(p, true).then((r) => { if (r) return; const i = map.probe_info.indexOf(p); if (i >= 0) map.probe_info.splice(i, 1); }); } }, `${o.device} · ${o.port}`))),
       el('div', { class: 'help' }, 'Bluetooth'),
       el('div', { class: 'opts' }, el('button', { class: 'btn', type: 'button', onclick: () => { close(); pairBluetooth(); } }, btIcon(), ' Scan and Pair')),
       el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:10px', onclick: () => close() }, 'Cancel'));
@@ -268,109 +269,134 @@ export async function renderProbes(view, opts = {}) {
   const renderTable = () => {
     updaters = [];
     table.innerHTML = '';
-    /* Grouped the way the probes are used, and named for the type that puts them there: the pit,
-       the food, then everything measuring air rather than meat. Each group is a labelled list of
-       its own -- the same shape Settings uses -- rather than a heading row inside one long table,
-       where the three groups ran together and you could not see where one ended. */
     const GROUPS = [['Primary', 'Grill'], ['Food', 'Food'], ['Aux', 'Aux & Ambient']];
-    /* A disabled probe is not part of the cook, so it is not in the way of one. It is still here
-       when you go looking for it -- that is what the count at the foot is for -- but a page about
-       what the grill is measuring should not be padded out with what it is not. */
-    /* One rule for what is on this page: the tick in Filter. A probe switched off in Settings reads
-       nothing, so it is shown as Off rather than hidden behind a second button -- there is one
-       reason a probe is missing from this page and one place to change it. */
     const hidden = map.probe_info.filter((p) => p.show_on_home === false);
     const shown = setup ? map.probe_info : map.probe_info.filter((p) => p.show_on_home !== false);
-    for (const [role, heading] of GROUPS) {
-      const members = shown.filter((p) => (p.type || 'Food') === role);
-      if (!members.length) continue;
-      const list = el('div', { class: 'ios-list' });
-      table.append(el('h2', {}, heading), list);
-      for (const p of members) renderRow(list, p);
+
+    if (setup) {
+      for (const [role, heading] of GROUPS) {
+        const members = shown.filter((p) => (p.type || 'Food') === role);
+        if (!members.length) continue;
+        const list = el('div', { class: 'ios-list' });
+        table.append(el('h2', {}, heading), list);
+        for (const p of members) {
+          const wireless = isWireless(p.device);
+          list.append(itemRow({
+            icon: wireless ? 'bluetooth' : 'thermometer', color: wireless ? '#38BDF8' : '#FF7A00',
+            title: p.name,
+            meta: wireless ? `${p.device} · ${p.port}` : `${p.device} · ${p.port} · ${profName(p)}`,
+            badge: p.enabled === false ? 'Off' : null,
+            onclick: () => editProbe(p),
+          }));
+        }
+      }
+      if (!map.probe_info.length) table.append(el('p', { class: 'help' }, 'No Probes'));
+      return;
     }
+
+    // ---- Zero-scroll Cyber Grills Probes view ----
+    const primaries = shown.filter((p) => p.type === 'Primary');
+    const others = shown.filter((p) => p.type !== 'Primary');
+
+    for (const p of primaries) {
+      const subEl = el('div', { class: 'cg-grill-sub' }, 'Grill chamber');
+      const valNum = el('span', {}, '—');
+      const valUnit = el('small', {}, degUnit());
+      const row = el('button', { class: 'cg-chamber-row', type: 'button', onclick: () => editProbe(p) },
+        el('div', { style: 'min-width:0' },
+          el('div', { class: 'cg-chamber-kicker' }, 'GRILL CHAMBER'),
+          el('div', { class: 'cg-grill-name' }, p.name),
+          subEl),
+        el('div', { class: 'cg-chamber-row-val' }, valNum, valUnit));
+      table.append(row);
+      updaters.push(() => {
+        const live = PF.status?.probes?.find((x) => x.label === p.label);
+        valNum.textContent = live?.valid ? fmtTemp(live.temp) : '—';
+        valUnit.textContent = live?.valid ? degUnit() : '';
+        subEl.textContent = PF.status?.mode === 'Hold' ? `Goal ${PF.status.setpoint}${degUnit()}` : (PF.status?.mode || 'Ready');
+      });
+    }
+
+    if (others.length) {
+      const hdr = el('div', { class: 'cg-sec-hdr', style: 'margin-top:8px;margin-bottom:6px' },
+        el('span', {}, `Probes (${others.length})`),
+        hidden.length ? el('span', {}, `${hidden.length} hidden`) : null);
+      const grid = el('div', { class: `cg-probe-grid${others.length === 1 ? ' cols-1' : others.length >= 5 ? ' cols-3' : ''}` });
+      table.append(hdr, grid);
+
+      for (const p of others) {
+        const wireless = isWireless(p.device);
+        const btSlot = el('span', { class: 'pc-bt' }, wireless ? btIcon() : null);
+        const linksSlot = el('span', { class: 'cg-plinks' });
+        const tNum = el('span', {}, '—');
+        const tUnit = el('small', {}, '');
+        const etaEl = el('span', { class: 'cg-peta' });
+        const barFill = el('i');
+        const bar = el('div', { class: 'cg-pbar' }, barFill);
+        const goalEl = el('span', { class: 'cg-pgoal' });
+        const stepEl = el('span', { class: 'cg-pstep' });
+
+        const card = el('button', {
+          class: `cg-pcard${p.enabled === false ? ' invalid' : ''}`,
+          type: 'button',
+          style: p.enabled === false ? 'opacity:0.5' : null,
+          onclick: () => (p.enabled === false ? editProbe(p) : openProbe(p.label)),
+        },
+          el('div', { class: 'cg-pcard-head' },
+            el('span', { class: 'cg-pname' }, btSlot, el('span', {}, p.name)),
+            linksSlot),
+          el('div', { class: 'cg-ptemp-row' },
+            el('span', { class: 'cg-ptemp' }, tNum, tUnit),
+            etaEl),
+          bar,
+          el('div', { class: 'cg-pfoot' }, goalEl, stepEl));
+        grid.append(card);
+
+        updaters.push(() => {
+          const live = PF.status?.probes?.find((x) => x.label === p.label);
+          if (p.enabled === false) {
+            tNum.textContent = 'Off'; tUnit.textContent = '';
+            bar.hidden = true; etaEl.hidden = true;
+            goalEl.textContent = 'Disabled'; goalEl.classList.add('muted');
+            stepEl.hidden = true;
+            return;
+          }
+          const valid = !!live?.valid;
+          const has = live?.target > 0;
+          const hit = has && valid && live.temp >= live.target;
+          card.classList.toggle('invalid', !valid);
+          card.classList.toggle('has-target', has);
+          card.classList.toggle('hit-done', hit);
+          tNum.textContent = valid ? fmtTemp(live.temp) : '—';
+          tUnit.textContent = valid ? degUnit() : '';
+
+          if (wireless) {
+            const lk = `${valid ? live?.signal ?? 0 : -1}|${live?.battery ?? ''}`;
+            if (linksSlot.dataset.k !== lk) {
+              linksSlot.dataset.k = lk;
+              linksSlot.replaceChildren(...[sigBars(valid ? Math.max(0, Math.min(4, live?.signal ?? 0)) : 0), battIcon(live?.battery)].filter(Boolean));
+            }
+          }
+          const etaText = !has ? '' : hit ? 'Done' : live.eta_s > 0 ? fmtEta(live.eta_s).replace('< 1 min', '<1m').replace(' min', 'm') : '';
+          etaEl.textContent = etaText; etaEl.hidden = !etaText;
+
+          bar.hidden = !has;
+          if (has) {
+            const base = PF.units === 'C' ? 15 : 55;
+            const pct = valid ? Math.max(4, Math.min(100, ((live.temp - base) / Math.max(1, live.target - base)) * 100)) : 0;
+            barFill.style.width = `${pct.toFixed(1)}%`;
+          }
+          goalEl.textContent = has ? `Goal ${fmtTemp(live.target)}°` : (valid ? 'Set target' : 'No reading');
+          goalEl.classList.toggle('muted', !has);
+          const st = live?.alert || (live?.next_step) || (has && live?.done) || '';
+          stepEl.textContent = st; stepEl.hidden = !st;
+        });
+      }
+    }
+
     if (!map.probe_info.length) table.append(el('p', { class: 'help' }, 'No Probes'));
     else if (!shown.length) table.append(el('p', { class: 'help' }, 'No probes selected in Filter.'));
-    if (!setup && hidden.length) table.append(el('p', { class: 'help' }, `${hidden.length} hidden \u00b7 Filter`));
-
-    /* One row per probe, and everything you do to a probe is on it: the reading, its target and its
-       alarms, and its settings behind the chevron. The targets used to be cards on the Cook page
-       while the settings were a list here, so one probe appeared in two places and neither showed
-       the whole of it. */
-    function renderRow(list, p) {
-      const wireless = isWireless(p.device);
-      if (setup) {
-        list.append(itemRow({
-          icon: wireless ? 'bluetooth' : 'thermometer', color: wireless ? '#0a84ff' : '#ff453a',
-          title: p.name,
-          meta: wireless ? `${p.device} \u00b7 ${p.port}` : `${p.device} \u00b7 ${p.port} \u00b7 ${profName(p)}`,
-          badge: p.enabled === false ? 'Off' : null,
-          onclick: () => editProbe(p),
-        }));
-        return;
-      }
-      /* The cooking row is the recipe row's shape: a mark, the name, one line under it, the
-         reading at the right, and what you do to the probe as bare icons at the end. The line
-         under the name is the target when there is one -- "Beef · Medium rare · 130°F · 12 min
-         left" -- in the accent, so it reads as something set rather than as a description. Clear
-         is a bare mark too, at the left of the icons, because it is the dismissive action; the
-         target mark is last, the committing one. Tapping the row of a working food probe opens
-         the target sheet -- setting a target is what the row is for -- and the pit probe's row, or
-         a disabled one, opens its settings; the pit has no target of its own (that is the set
-         point) and no icons.
-
-         The row follows the status: the reading, the link and the line under the name change in
-         place each second, and the row is rebuilt only when the target itself changes, since that
-         adds or removes the clear mark. Nothing here waits for a page reload. */
-      const primary = p.type === 'Primary';
-      const liveNow = () => PF.status?.probes?.find((x) => x.label === p.label);
-      const lineFor = (live) => {
-        const tgt = live?.target > 0;
-        return !p.enabled ? 'Disabled'
-          : primary
-            ? (PF.status?.mode === 'Hold' ? `Hold ${PF.status.setpoint}${degUnit()}` : live?.valid ? `${PF.status?.mode || 'Reading'}` : 'No reading')
-          : tgt ? [live.meat, live.done, live.rest > 0 ? `off ${live.target}${degUnit()} \u2192 rest ${live.rest}${degUnit()}` : `${live.target}${degUnit()}`].filter(Boolean).join(' \u00b7 ')
-                + (live.eta_s > 0 && live.temp < live.target ? ` \u00b7 ${fmtEta(live.eta_s)} left` : live.valid && live.temp >= live.target ? ' \u00b7 reached' : '')
-          : live?.valid ? nextStep(live) || 'Reading' : 'No reading';
-      };
-      const readingOf = (live) => [live?.valid ? fmtTemp(live.temp) : '\u2014', live?.valid ? el('small', {}, degUnit()) : null].filter(Boolean);
-      const setTarget = async () => { const live = liveNow(); const r = await targetDialog({ ...p, ...live }); if (r) cmd({ cmd: 'target', label: p.label, ...r }); };
-      const build = (live) => {
-        const tgt = live?.target > 0;
-        const row = itemRow({
-          icon: wireless ? 'bluetooth' : 'thermometer', color: wireless ? '#0a84ff' : '#ff453a',
-          title: [
-            p.name,
-            /* a wireless probe always wears its link and its battery, unknown states included */
-            wireless ? sigBars(live?.signal || 0, live?.rssi ? `${live.rssi} dBm` : 'no link') : null,
-            wireless ? battIcon(live?.battery ?? -1) : null],
-          meta: el('span', { class: tgt ? 'set' : '' }, lineFor(live)),
-          value: !p.enabled ? 'off' : el('span', { class: 'reading' }, ...readingOf(live)),
-          chevron: primary || !p.enabled,
-          onclick: () => (primary || !p.enabled ? editProbe(p) : openProbe(p.label)),
-          actions: primary || !p.enabled ? [] : [
-            tgt ? iconBtn('crosshair-off', `Clear ${p.name} target`, { class: 'danger', onclick: (e) => { e.stopPropagation(); cmd({ cmd: 'target', label: p.label, target: 0, after: 0 }); } }) : null,
-            iconBtn(MODE_ICON.Hold, tgt ? `Change ${p.name} target` : `Set ${p.name} target`, { onclick: (e) => { e.stopPropagation(); setTarget(); } }),
-          ].filter(Boolean),
-        });
-        if (!p.enabled) row.classList.add('off');
-        return row;
-      };
-      let node = null, key = '';
-      const refresh = () => {
-        const live = liveNow();
-        const k = JSON.stringify([live?.target > 0, live?.target, live?.meat, live?.done]);
-        if (!node || k !== key) { key = k; const n = build(live); if (node) node.replaceWith(n); else list.append(n); node = n; return; }
-        const r = node.querySelector('.reading'); if (r) r.replaceChildren(...readingOf(live));
-        const ln = node.querySelector('.irow-main .s > span'); if (ln) ln.textContent = lineFor(live);
-        if (wireless) {
-          node.querySelector('.sig')?.replaceWith(sigBars(live?.signal || 0, live?.rssi ? `${live.rssi} dBm` : 'no link'));
-          const old = node.querySelector('.batt'), fresh = battIcon(live?.battery ?? -1);
-          if (old && fresh) old.replaceWith(fresh); else if (old) old.remove(); else if (fresh) node.querySelector('.irow-main .t')?.append(fresh);
-        }
-      };
-      updaters.push(refresh);
-      refresh();
-    }
+    for (const u of updaters) u();
   };
 
   /* Which of the working probes are part of this cook. It is not the same question as whether a
@@ -423,27 +449,22 @@ export async function renderProbes(view, opts = {}) {
   const offStatus = onStatus(() => { for (const u of updaters) u(); });
   /* `append` here is the DOM's, not el()'s, so a null child is written out as the word "null" --
      which is exactly what appeared under the probe list. Filter before appending. */
-  view.append(...[
-    /* No "Probes" heading on the Probes tab: the tab says it and the header says it, and a third
-       copy is a line of the screen spent on something already known. */
-    setup ? el('h2', {}, 'Probes') : null,
-    setup ? el('p', { class: 'help' }, 'Port, name, role and profile.') : null,
-    /* Adding one goes at the TOP of the section. At the foot it sits below every probe and their
-       buttons, which on a phone is a screen and a half of scrolling to reach the one thing you came
-       to this page to do when you have a new probe in your hand. */
-    setup ? addRow('Connect a Probe', addProbe) : null,
-    table,
-    setup ? listGroup('Profiles', [
-      { href: '#/settings/probeprofiles', icon: 'activity', color: '#ff9f0a', title: 'Probe Profiles', sub: 'Probe curves and 3-point tuner' },
-    ]) : null,
-    /* The two things this page does, on the bar: add one on the left, choose what you are looking
-       at on the right, and the Home button riding over the gap between them. Adding a probe is why
-       you came here with one in your hand, so it takes the primary colour; the filter only changes
-       what you are looking at, so it does not. See docs/design-language.md. */
-    setup ? null : actionBar(
-      [actionBtn('add', 'Add Probe', { size: '', class: 'primary', onclick: () => pairBluetooth() })],
-      [actionBtn('filter', 'Filter', { size: '', onclick: filterProbes })]),
-  ].filter(Boolean));
+  if (setup) {
+    view.append(...[
+      el('h2', {}, 'Probes'),
+      el('p', { class: 'help' }, 'Port, name, role and profile.'),
+      addRow('Connect a Probe', addProbe),
+      table,
+      listGroup('Profiles', [
+        { href: '#/settings/probeprofiles', icon: 'activity', color: '#ff9f0a', title: 'Probe Profiles', sub: 'Probe curves and 3-point tuner' },
+      ]),
+    ].filter(Boolean));
+  } else {
+    const dock = el('div', { class: 'cg-dock' },
+      el('button', { class: 'btn cg-sec-btn', type: 'button', onclick: filterProbes }, lucide('sliders-horizontal', 'ic btn-ic'), el('span', {}, 'Filter')),
+      el('button', { class: 'btn primary cg-main-cta', type: 'button', onclick: () => pairBluetooth() }, lucide('plus', 'ic btn-ic'), el('span', {}, 'Add Probe')));
+    view.append(el('div', { class: 'cg-probes-page' }, table, dock));
+  }
   return offStatus;
 }
 

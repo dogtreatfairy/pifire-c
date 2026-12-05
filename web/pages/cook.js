@@ -1,4 +1,4 @@
-import { PF, el, api, cmd, onStatus, fmtTemp, degUnit, fmtDur, dialog, pushScreen, numberDialog, toast, confirmDialog, segmented, actionBtn, itemRow, iconBtn, actionBar, patchSettings, screenActions } from '../app.js';
+import { PF, el, api, cmd, onStatus, fmtTemp, fmtTime, degUnit, fmtDur, dialog, pushScreen, numberDialog, toast, confirmDialog, segmented, actionBtn, itemRow, iconBtn, actionBar, patchSettings, screenActions } from '../app.js';
 import { fmtEta, btIcon, sigBars, battIcon } from './probes.js';
 import { icon as lucide, MODE_ICON } from '../icons.js';
 /* The same condition cards, rows and picker the notification editor is made of. A step ending is
@@ -161,13 +161,19 @@ export async function targetDialog(p) {
       chips.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.meat === m));
       list.innerHTML = '';
       if (m === 'Custom') { showCustom(); return; }
+      const SWATCH = {
+        Rare: '#9E1F28', 'Medium rare': '#C83A3A', Medium: '#D96459', 'Medium well': '#B56E4C', 'Well done': '#7A4E38',
+        'Probe tender': '#FF7A00', 'Pulled pork': '#FF7A00', 'Bend test': '#E8681C',
+        'Chops and loin': '#D97C54', 'Breast 155': '#D98A32', 'Breast 165': '#C97B24', Thighs: '#B8651B',
+        'Whole bird': '#C97B24', Flaky: '#38BDF8', 'Cooked through': '#B55A3C',
+      };
       for (const d of PRESETS[m]) {
-        /* large: the doneness itself; under it, when it comes off if that is earlier, or how far a
-           pull at the number coasts */
         const done = toUser(d.to), pull = toUser(d.to - d.carry), coast = d.coast ? toUser(d.to + d.coast) : 0;
         const rest = d.carry > 0 ? done : coast;
         const steps = d.steps.map(([n, t]) => [n, toUser(t)]);
+        const sw = SWATCH[d.name] || '#FF7A00';
         list.append(el('button', { class: 'done', type: 'button', onclick: () => pick(pull, m, d.name, rest, steps, d.carry > 0 ? done : 0) },
+          el('span', { class: 'done-swatch', style: `background:radial-gradient(circle at 35% 35%, ${sw}, color-mix(in oklab, ${sw} 45%, #120B08))` }),
           el('div', { class: 'done-main' },
             el('div', { class: 'done-name' }, d.name),
             el('div', { class: 'done-note' }, summary(steps, pull))),
@@ -220,13 +226,63 @@ async function saveProbeSteps(label, steps) {
 
 /* A probe's detail sheet: its reading, its link, what it is aiming at, and the things done to it
  * -- Change Target, Alarms, Timer, Clear Target -- and under those its steps and its alarms. */
+/* Inline SVG mini temperature + future prediction chart for a probe detail sheet. */
+function miniPredictionChart(q) {
+  const box = el('div', { class: 'cg-mini-chart' });
+  const u = degUnit();
+  const eta = q.eta_s > 0 ? q.eta_s : 0;
+  const doneStr = q.temp >= q.target ? 'Target reached' : eta > 0 ? `Est. ${fmtEta(eta)} · ${fmtTime(Date.now() / 1000 + eta)}` : 'Estimating trajectory…';
+  box.append(el('div', { class: 'cg-mini-chart-hdr' }, el('span', {}, 'PROBE PREDICTION'), el('strong', {}, doneStr)));
+  const svgWrap = el('div', {});
+  box.append(svgWrap);
+
+  const draw = (pts) => {
+    const W = 320, H = 92, padL = 6, padR = 34, padT = 10, padB = 14;
+    const nowTs = Date.now() / 1000;
+    const hist = pts.length ? pts : [{ t: nowTs - 300, v: q.temp }, { t: nowTs, v: q.temp }];
+    const fut = [];
+    if (eta > 0 && q.temp < q.target) {
+      const steps = 8;
+      for (let i = 0; i <= steps; i++) {
+        const f = i / steps;
+        const eased = 1 - Math.pow(1 - f, 1.35);
+        fut.push({ t: nowTs + eta * f, v: q.temp + (q.target - q.temp) * eased });
+      }
+    }
+    const allT = [...hist.map((p) => p.t), ...fut.map((p) => p.t)];
+    const allV = [...hist.map((p) => p.v), ...fut.map((p) => p.v), q.target];
+    const minT = Math.min(...allT), maxT = Math.max(...allT, minT + 60);
+    const minV = Math.min(...allV) - 8, maxV = Math.max(...allV) + 8;
+    const X = (ts) => padL + ((ts - minT) / (maxT - minT)) * (W - padL - padR);
+    const Y = (v) => padT + (1 - (v - minV) / Math.max(1, maxV - minV)) * (H - padT - padB);
+    const pathOf = (arr) => arr.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
+    const yGoal = Y(q.target).toFixed(1);
+    const xNow = X(hist[hist.length - 1].t).toFixed(1);
+    const yNow = Y(hist[hist.length - 1].v).toFixed(1);
+    const endPt = fut.length ? fut[fut.length - 1] : null;
+    svgWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Probe prediction chart">
+      <line x1="${padL}" y1="${yGoal}" x2="${W - padR}" y2="${yGoal}" stroke="rgba(255,122,0,0.38)" stroke-dasharray="3 3" stroke-width="1"/>
+      <text x="${W - padR + 4}" y="${Number(yGoal) + 3}" fill="#FF8A1F" font-size="9" font-weight="700">${fmtTemp(q.target)}${u}</text>
+      <path d="${pathOf(hist)}" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      ${fut.length ? `<path d="${pathOf(fut)}" fill="none" stroke="#FF7A00" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round"/>` : ''}
+      <circle cx="${xNow}" cy="${yNow}" r="3.5" fill="#38BDF8" stroke="#0D0B0A" stroke-width="1.5"/>
+      ${endPt ? `<circle cx="${X(endPt.t).toFixed(1)}" cy="${Y(endPt.v).toFixed(1)}" r="4" fill="#FF7A00" stroke="#0D0B0A" stroke-width="1.5"/>` : ''}
+    </svg>`;
+  };
+  draw([]);
+  api('/history?minutes=60').then((h) => {
+    const t = h?.t || [], arr = h?.probes?.[q.label]?.temp || [];
+    const pts = [];
+    for (let i = 0; i < t.length; i++) if (arr[i] != null) pts.push({ t: t[i], v: arr[i] });
+    if (pts.length) draw(pts);
+  }).catch(() => {});
+  return box;
+}
+
 export function probeSheet(label) {
   const p = () => PF.status?.probes?.find((x) => x.label === label);
   return dialog((close) => {
     const wrap = el('div', { class: 'sheet' });
-    /* Redraw on the first status after a change, not on a timer: the status arrives once a
-       second, and a redraw 600 ms after the command raced it -- when it lost, the sheet still
-       said "Set Target" with nothing set, and the cook read that as the target not saving. */
     const onNext = (fn) => { const off = onStatus(() => { off(); fn(); }); };
     const render = () => {
       const q = p(); if (!q) { close(); return; }
@@ -244,9 +300,7 @@ export function probeSheet(label) {
           el('div', { class: 'sheet-now' }, q.valid ? fmtTemp(q.temp) : '—', el('small', {}, degUnit()))),
 
         el('div', { class: 'sheet-body' },
-          /* The pit probe is not a food probe: what it is aiming at is the set point, set by Hold,
-             and what shouts about it is a conditional notification comparing it with that set
-             point. Offering a second target here would be a second answer to one question. */
+          q.role !== 'Primary' && q.target > 0 && q.valid ? miniPredictionChart(q) : null,
           q.role === 'Primary'
             ? el('div', { class: 'btnrow' },
                 actionBtn('hold', 'Hold Mode', { size: '', class: 'primary', onclick: () => { close(); location.hash = '#/settings/controller'; } }, MODE_ICON.Hold),
@@ -641,12 +695,16 @@ export function stepControls(rc) {
 }
 
 export function renderCook(view) {
-  const timerCard = el('div', { class: 'card' });
+  const timerCard = el('div', { class: 'cg-timer-card' });
   const runCard = el('div', { class: 'card run-card' });
-  const recipeList = el('div', { class: 'ios-list' });
+  const recipeList = el('div', { class: 'ios-list', style: 'margin-bottom:0' });
   const showRecipes = PF.settings?.globals?.show_recipes !== false;
-  const recipeSection = el('div', { hidden: !showRecipes }, el('h2', {}, 'Recipes'), recipeList);
-  view.append(runCard, el('h2', {}, 'Timer'), timerCard, recipeSection);
+  const recipeSection = el('div', { hidden: !showRecipes, style: 'flex:1 1 auto;min-height:0;overflow-y:auto' },
+    el('div', { class: 'cg-sec-hdr', style: 'margin-bottom:6px' }, el('span', {}, 'Recipes')),
+    recipeList);
+  const cookDock = showRecipes ? el('div', { class: 'cg-dock' }) : null;
+  const page = el('div', { class: 'cg-cook-page' }, runCard, timerCard, recipeSection, cookDock);
+  view.append(page);
 
   const saveRecipe = async (r) => {
     try { await api('/recipes', { body: r }); } catch (e) { toast(e.message, true); }
@@ -746,12 +804,12 @@ export function renderCook(view) {
     };
     f.click();
   };
-  /* The two things this page does with recipes, on the bar the probes page uses: bring one in on
-     the left, add one on the right in the primary colour, the Home button riding over the gap. */
-  if (showRecipes) view.append(actionBar(
-    [actionBtn('upload', 'Import', { size: '', onclick: importRecipes })],
-    [actionBtn('add', 'Add Recipe', { size: '', class: 'primary', onclick: () => edit({ name: '', description: '', steps: [{ mode: 'Startup' }, blankStep(), { mode: 'Shutdown' }] }, true) })]));
-  if (showRecipes) loadRecipes();
+  if (showRecipes && cookDock) {
+    cookDock.append(
+      el('button', { class: 'btn cg-sec-btn', type: 'button', onclick: importRecipes }, lucide('upload', 'ic btn-ic'), el('span', {}, 'Import')),
+      el('button', { class: 'btn primary cg-main-cta', type: 'button', onclick: () => edit({ name: '', description: '', steps: [{ mode: 'Startup' }, blankStep(), { mode: 'Shutdown' }] }, true) }, lucide('plus', 'ic btn-ic'), el('span', {}, 'Add Recipe')));
+    loadRecipes();
+  }
 
   /* What happened is behind the bell, which keeps it across devices and clears it on all of them
      at once. A second, shorter copy on this page could only ever disagree with it. */
@@ -824,14 +882,19 @@ export function renderCook(view) {
     const t = s.timer;
     timerCard.innerHTML = '';
     if (t.running) {
-      timerCard.append(el('div', { class: 'row between' },
-        el('div', {}, el('div', { class: 'readout-xl' }, fmtDur(t.remaining)), el('div', { class: 'help' }, `${t.paused ? 'Paused' : 'Running'} · ${AFTER.find((a) => a[0] === t.after)?.[1]}`)),
-        el('div', { class: 'btnrow' },
-          el('button', { class: 'btn sm', onclick: () => cmd({ cmd: 'timer', op: t.paused ? 'resume' : 'pause' }) }, t.paused ? 'Resume' : 'Pause'),
-          el('button', { class: 'btn sm ghost', onclick: () => cmd({ cmd: 'timer', op: 'cancel' }) }, 'Cancel'))));
-      timerCard.append(el('div', { class: 'progress' }, el('div', { style: `width:${Math.max(0, Math.min(100, 100 - (t.remaining / t.duration) * 100))}%` })));
+      const pct = Math.max(0, Math.min(100, 100 - (t.remaining / Math.max(1, t.duration)) * 100));
+      timerCard.append(
+        el('div', { class: 'cg-timer-kicker' }, `${t.paused ? 'PAUSED' : 'COOKING TIMER'} · ${(AFTER.find((a) => a[0] === t.after)?.[1] || 'NOTIFY').toUpperCase()}`),
+        el('div', { class: 'cg-timer-clock' }, fmtDur(t.remaining)),
+        el('div', { class: 'cg-heat-track' }, el('div', { class: 'cg-heat-fill', style: `width:${pct.toFixed(1)}%` })),
+        el('div', { class: 'cg-timer-acts' },
+          el('button', { class: 'btn danger cg-t-stop', type: 'button', onclick: () => cmd({ cmd: 'timer', op: 'cancel' }) }, lucide('square', 'ic btn-ic'), ' Stop'),
+          el('button', { class: 'btn primary cg-t-main', type: 'button', onclick: () => cmd({ cmd: 'timer', op: t.paused ? 'resume' : 'pause' }) }, lucide(t.paused ? 'play' : 'pause', 'ic btn-ic'), t.paused ? ' Resume' : ' Pause')));
     } else {
-      timerCard.append(el('button', { class: 'btn block', onclick: async () => { const r = await timerDialog(); if (r) cmd({ cmd: 'timer', op: 'start', ...r }); } }, 'Set Timer'));
+      timerCard.append(
+        el('div', { class: 'cg-timer-kicker' }, 'COOKING TIMER'),
+        el('div', { class: 'cg-timer-clock idle' }, '00:00'),
+        el('button', { class: 'btn primary block', type: 'button', onclick: async () => { const r = await timerDialog(); if (r) cmd({ cmd: 'timer', op: 'start', ...r }); } }, lucide('timer', 'ic btn-ic'), ' Start Timer'));
     }
   };
   update(PF.status);
