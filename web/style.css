@@ -3313,3 +3313,200 @@ form > .field:first-child, form > .toggle:first-child {
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
+
+/* =====================================================================
+   MODERNIZED TIMELINE (Auto Tuning & Recipes) + SUBHEADS
+   ===================================================================== */
+.subhead {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 16px 4px 7px;
+}
+.subhead:first-child { margin-top: 2px; }
+
+.cg-tune-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cg-tl-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 13px 14px;
+}
+.cg-tl-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.cg-tl-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-tl-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  padding: 2px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.cg-tl-badge.live {
+  color: var(--accent-ink);
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface2));
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line));
+}
+.cg-tl-empty {
+  background: var(--surface);
+  border: 1px dashed var(--line2);
+  border-radius: var(--r-lg);
+  padding: 16px 14px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.run-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 4px;
+}
+.run-rail::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 18px;
+  bottom: 18px;
+  width: 2px;
+  background: var(--line2);
+}
+.rr-step {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 8px 6px 0;
+  border-radius: var(--r-md);
+  position: relative;
+  min-height: 44px;
+}
+.rr-step.rr-now {
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface2));
+  padding-right: 10px;
+}
+.rr-glyph {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface2);
+  color: var(--muted);
+  border: 2px solid var(--surface);
+  z-index: 1;
+}
+.rr-step.rr-plan .rr-glyph { color: var(--text); border-color: var(--surface); }
+.rr-step.rr-now .rr-glyph {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 24%, transparent);
+}
+.rr-step.rr-done .rr-glyph { background: var(--ok); color: var(--on-ok); }
+.rr-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rr-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+.rr-sub {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.25;
+}
+.rr-step.rr-todo .rr-title { color: var(--muted); }
+.rr-step.rr-done .rr-title { text-decoration: line-through; opacity: .65; }
+.rr-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  border-radius: var(--r-pill);
+  padding: 3px 9px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cg-tl-card .form-actions {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 8px;
+}
+.list .item {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.list .item:first-child { border-top: 0; padding-top: 2px; }
+.list .item .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* Hopper Readouts, Progress Bars & Terminal Log Viewer */
+.readout-lg {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--text);
+}
+.readout-md {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+.progress {
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  overflow: hidden;
+  margin: 10px 0 4px;
+}
+.progress > div {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--ok);
+  transition: width 300ms ease;
+}
+.mono.card {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}

@@ -19,7 +19,7 @@ const PRESETS_C = [80, 95, 105, 120, 135, 150, 175, 205, 230];
    `slots.learning` everything about what it works out for itself, and `slots.note` the one line
    saying which tuning is in force. Without slots they all go into the view in that order. */
 export function renderLearning(view, slots = {}) {
-  const tuneCard = el('div', { class: 'card' });
+  const tuneWrap = el('div', { class: 'cg-tune-wrap' });
   const ffCard = el('div', { class: 'card' });
   const recent = el('div', { class: 'list' });
   const note = el('div', { class: 'card', id: 'learned-note' }, el('div', { class: 'muted' }, 'Loading…'));
@@ -28,10 +28,8 @@ export function renderLearning(view, slots = {}) {
   if (slots.note) slots.note.append(note);
   else view.append(el('h2', {}, 'Tuning in Use'), note);
   if (!slots.tuning) tuningInto.append(el('h2', {}, 'Autotune'));
-  tuningInto.append(tuneCard);
+  tuningInto.append(tuneWrap);
   if (!slots.learning) learningInto.append(el('h2', {}, 'Feed-Forward Model'));
-  /* No plant estimate here: the three numbers measured from the grill belong with the rest of the
-     measuring, under Auto Tuning, and printing them twice would only invite them to disagree. */
   learningInto.append(ffCard,
     el('h3', { class: 'subhead' }, 'Recent Observations'), el('div', { class: 'card' }, recent));
 
@@ -56,7 +54,7 @@ export function renderLearning(view, slots = {}) {
      has no honest estimate and is counted in crossings instead. */
   const liveText = () => {
     const [phase, detail] = tuneLive(tune);
-    return phase ? ` \u00b7 ${phase}${detail ? ` \u00b7 ${detail}` : ''}` : '';
+    return phase ? `${phase}${detail ? ` · ${detail}` : ''}` : '';
   };
   const SRC = { tuned: 'Autotune', learned: 'Learning', typed: 'Typed' };
   let tuneKey = '';
@@ -70,7 +68,7 @@ export function renderLearning(view, slots = {}) {
   /* the words that move without the page being rebuilt */
   function updateLive() {
     if (tune?.running) {
-      const st = tuneCard.querySelector('.rr-state.rr-live');
+      const st = tuneWrap.querySelector('.rr-state.rr-live');
       if (st) st.textContent = liveText();
     }
     const s = PF.status;
@@ -183,22 +181,22 @@ export function renderLearning(view, slots = {}) {
   function renderTune() {
     if (!tune) return;
     const s = PF.status;
-    tuneCard.innerHTML = '';
-    /* The profile is a cook the grill runs on itself, and it looks like one: the same rail a
-       recipe has -- lighting, a hold at each set point (settle, measure, verify), shutting down --
-       with Edit and Run under it. While it runs the rail is live, the finished holds ticked and the
-       one in hand saying what it is doing. */
+    tuneWrap.innerHTML = '';
+
     const running = !!tune.running;
     const pts = running ? (tune.setpoints || []) : (tune.profile || []);
-    /* Two rows per set point: the hold that measures it, then the hold that verifies what was
-       measured. The verify row carries a skip mark, as a recipe step does, set ahead of time or
-       while it is running. */
-    const rows = [{ ic: MODE_ICON.Startup, text: 'Startup', short: 'Startup', kind: 'start' }];
+    const anchors = tune.anchors || [];
+    const busy = s && s.mode !== 'Stop' && s.mode !== 'Monitor';
+    const units = PF.units === 'C' ? PRESETS_C : PRESETS_F;
+
+    /* ---- Section 1: Modernized Tuning Timeline Card ---- */
+    const rows = [{ ic: MODE_ICON.Startup, title: 'Startup', sub: 'Ignite & stabilize', kind: 'start' }];
     pts.forEach((v, i) => {
-      rows.push({ ic: MODE_ICON.Hold, text: `Hold ${v}${degUnit()} \u00b7 measure`, short: `Hold ${v}${degUnit()}`, kind: 'measure', i });
-      rows.push({ ic: 'circle-check', text: `Verify ${v}${degUnit()}`, short: `Verify ${v}${degUnit()}`, kind: 'verify', i });
+      rows.push({ ic: MODE_ICON.Hold, title: `Hold ${v}${degUnit()}`, sub: 'Settle, oscillate & fit', kind: 'measure', i });
+      rows.push({ ic: 'circle-check', title: `Verify ${v}${degUnit()}`, sub: 'Confirm hold accuracy', kind: 'verify', i });
     });
-    rows.push({ ic: MODE_ICON.Shutdown, text: 'Shutdown', short: 'Shutdown', kind: 'end' });
+    rows.push({ ic: MODE_ICON.Shutdown, title: 'Shutdown', sub: 'Cool down fire pot', kind: 'end' });
+
     let cur = -1;
     if (running) {
       const step = Math.max(0, (tune.step || 1) - 1);
@@ -212,11 +210,16 @@ export function renderLearning(view, slots = {}) {
     rows.forEach((r, i) => {
       const state = !running ? 'rr-plan' : i < cur ? 'rr-done' : i === cur ? 'rr-now' : 'rr-todo';
       const skipped = r.kind === 'verify' && skips[r.i];
-      const title = el('span', { class: 'rr-title' }, state === 'rr-now' ? r.short : r.text);
-      if (state === 'rr-now') title.append(el('span', { class: 'rr-state rr-live' }, liveText()));
-      const acts = el('span', { class: 'rr-acts' });
+      const textWrap = el('div', { class: 'rr-body' },
+        el('div', { class: 'rr-title' }, r.title),
+        el('div', { class: 'rr-sub' }, skipped ? 'Skipped' : r.sub));
+      const right = el('div', { class: 'rr-acts' });
+      if (state === 'rr-now') {
+        const lt = liveText();
+        if (lt) right.append(el('span', { class: 'rr-pill rr-state rr-live' }, lt));
+      }
       if (running && r.kind === 'verify' && state !== 'rr-done') {
-        acts.append(iconBtn('chevrons-right', skipped ? 'Run Verification' : 'Skip Verification', {
+        right.append(iconBtn('chevrons-right', skipped ? 'Run Verification' : 'Skip Verification', {
           class: skipped ? 'on' : '',
           onclick: async () => {
             if (!skipped && state === 'rr-now' && !await confirmDialog(`Skip Verification at ${pts[r.i]}${degUnit()}?`, 'Measured tune is kept.', 'Skip')) return;
@@ -224,29 +227,29 @@ export function renderLearning(view, slots = {}) {
           } }));
       }
       rail.append(el('div', { class: `rr-step ${state}${skipped ? ' rr-skip' : ''}` },
-        el('span', { class: 'rr-glyph' }, lucide(state === 'rr-done' ? 'check' : skipped ? 'chevrons-right' : r.ic)), title, acts));
+        el('span', { class: 'rr-glyph' }, lucide(state === 'rr-done' ? 'check' : skipped ? 'chevrons-right' : r.ic)),
+        textWrap, right));
     });
-    tuneCard.append(rail);
+
+    const tlCard = el('div', { class: 'cg-tl-card' },
+      el('div', { class: 'cg-tl-hdr' },
+        el('span', { class: 'cg-tl-kicker' }, 'TUNING TIMELINE'),
+        el('span', { class: `cg-tl-badge${running ? ' live' : ''}` },
+          running ? 'Running' : `${pts.length} temp${pts.length === 1 ? '' : 's'} · ~${pts.length}h`)),
+      rail);
 
     if (running) {
-      tuneCard.append(el('div', { class: 'form-actions' }, el('button', {
-        class: 'btn sm ghost',
+      tlCard.append(el('div', { class: 'form-actions' }, el('button', {
+        class: 'btn danger block', type: 'button',
         onclick: async () => { if (await confirmDialog('Stop Tuning?', 'Grill shuts down. Completed measurements are kept.', 'Stop', true)) { await api('/tune/stop', { body: {} }); loadTune(); } },
-      }, 'Stop')));
+      }, 'Stop Tuning')));
     } else {
       if (tune.phase === 'done' || tune.phase === 'failed') {
-        tuneCard.append(el('p', { class: 'help' }, tune.phase === 'done'
-          ? `Last run: ${tune.measured} measured.`
-          : `Last run stopped. ${tune.message}`));
+        tlCard.append(el('div', { class: `notice${tune.phase === 'failed' ? ' warn' : ''}`, style: 'margin:10px 0 0' },
+          tune.phase === 'done' ? `Last run complete: ${tune.measured} temperature${tune.measured === 1 ? '' : 's'} measured.` : `Last run stopped: ${tune.message}`));
       }
-      // the daemon refuses to start on a grill that is already cooking, so say so rather than fail
-      const busy = s && s.mode !== 'Stop' && s.mode !== 'Monitor';
-      const units = PF.units === 'C' ? PRESETS_C : PRESETS_F;
-      const have = (tune.anchors || []).length > 0;
-      const list = pts.map((v) => `${v}${degUnit()}`).join(' \u00b7 ');
-
-      /* Run asks once, with the one option that cannot be undone as a switch inside the question
-         rather than a third red button on the page. */
+      const have = anchors.length > 0;
+      const listStr = pts.map((v) => `${v}${degUnit()}`).join(' · ');
       const runProfile = () => dialog((close) => {
         let scratch = false;
         const sw = el('label', { class: 'toggle' },
@@ -254,7 +257,7 @@ export function renderLearning(view, slots = {}) {
           el('span', { class: 'switch' }, el('input', { type: 'checkbox', onchange: (e) => { scratch = e.target.checked; } }), el('span')));
         return el('div', {},
           el('h3', {}, have ? 'Run Tuning Profile?' : 'Start Tune?'),
-          el('p', { class: 'muted' }, `${list}. Auto start; settle, measure and verify at each temperature; auto shutdown. ~1 h per temperature. Grill must be empty.`),
+          el('p', { class: 'muted' }, `${listStr}. Auto start; settle, measure and verify at each temperature; auto shutdown. ~1 h per temperature. Grill must be empty.`),
           have ? sw : null,
           el('div', { class: 'btnrow' },
             el('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Cancel'),
@@ -264,51 +267,47 @@ export function renderLearning(view, slots = {}) {
               loadTune();
             } }, 'Run')));
       });
-      tuneCard.append(el('div', { class: 'form-actions' },
-        el('button', { class: 'btn ghost', type: 'button', onclick: editProfile }, lucide('pencil', 'ic btn-ic'), el('span', {}, 'Edit')),
-        el('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: runProfile }, lucide('play', 'ic btn-ic'), el('span', {}, busy ? 'Stop the grill first' : 'Run Profile'))));
-
+      tlCard.append(el('div', { class: 'form-actions' },
+        el('button', { class: 'btn ghost', type: 'button', onclick: editProfile }, lucide('pencil', 'ic btn-ic'), el('span', {}, 'Edit Profile')),
+        el('button', { class: 'btn primary', type: 'button', style: 'flex:1', disabled: busy, onclick: runProfile },
+          lucide('play', 'ic btn-ic'), el('span', {}, busy ? 'Stop Grill First' : 'Run Profile'))));
     }
+    tuneWrap.append(tlCard);
 
-    /* Below the profile, the same three shapes every settings page is made of: a section of
-       data rows for the library, a list of settings rows for the two things you set or look at
-       once, and one quiet action at the foot. It was a rail, two oversized buttons, a table with
-       paragraphs under it and a key-value block, each in its own idiom. */
-    const anchors = tune.anchors || [];
-    const busy = s && s.mode !== 'Stop' && s.mode !== 'Monitor';
-    const units = PF.units === 'C' ? PRESETS_C : PRESETS_F;
-    tuneCard.append(el('h3', { class: 'subhead' }, 'Library'));
+    /* ---- Section 2: Measured Library (clean iOS list rows) ---- */
+    tuneWrap.append(el('h3', { class: 'subhead' }, 'Measured Library'));
     if (anchors.length) {
-      /* Which temperatures are measured and how well, not the numbers themselves; a row opens
-         them, with the weather they were measured in and a Copy. The run count is what makes
-         refinement visible. */
-      tuneCard.append(dataTable(
-        [{ key: 'sp', label: 'Set Point' }, { key: 'runs', label: 'Runs' }, { key: 'amb', label: 'Measured At' }],
-        anchors.map((a) => ({
-          sp: `${a.setpoint}${degUnit()}`,
-          runs: String(a.runs || 1),
-          amb: a.ambient != null ? `${a.ambient}${degUnit()}${a.wind_kmh ? ` \u00b7 ${a.wind_kmh} km/h` : ''}` : '\u2014',
-          _onclick: () => anchorSheet(a),
-        }))));
+      const libList = el('div', { class: 'ios-list' });
+      for (const a of anchors) {
+        const meta = [`${a.runs || 1} run${(a.runs || 1) === 1 ? '' : 's'}`, a.ambient != null ? `${a.ambient}${degUnit()} ambient` : null, a.wind_kmh ? `${a.wind_kmh} km/h` : null].filter(Boolean).join(' · ');
+        libList.append(itemRow({
+          icon: MODE_ICON.Hold, color: '#30d158',
+          title: `${a.setpoint}${degUnit()}`,
+          meta,
+          value: `PB ${a.PB}${degUnit()}`,
+          onclick: () => anchorSheet(a),
+        }));
+      }
       const lo = anchors[0].setpoint, hi = anchors[anchors.length - 1].setpoint;
-      tuneCard.append(el('p', { class: 'help' }, anchors.length > 1
-        ? `Covers ${lo}\u2013${hi}${degUnit()}; interpolated between, flat outside. Overrides typed values.`
-        : `Single measurement, applied at all temperatures. Overrides typed values.`));
-      tuneCard.append(transferRow({
-        what: 'the tuning library', filename: 'pifire-tuning',
-        fetchDoc: () => api('/tune/export'),
-        confirmText: 'Replaces all measurements.',
-        importDoc: async (doc) => { const r = await api('/tune/import', { body: doc }); toast(`Imported ${r.restored} set point${r.restored === 1 ? '' : 's'}`); renderTune(); },
-      }));
+      tuneWrap.append(libList,
+        el('p', { class: 'help', style: 'padding:6px 4px 0' }, anchors.length > 1
+          ? `Covers ${lo}–${hi}${degUnit()}; interpolated between, flat outside.`
+          : 'Single measurement applied across all temperatures.'),
+        transferRow({
+          what: 'the tuning library', filename: 'pifire-tuning',
+          fetchDoc: () => api('/tune/export'),
+          confirmText: 'Replaces all measurements.',
+          importDoc: async (doc) => { const r = await api('/tune/import', { body: doc }); toast(`Imported ${r.restored} set point${r.restored === 1 ? '' : 's'}`); renderTune(); },
+        }));
     } else {
-      tuneCard.append(el('p', { class: 'help' }, 'No measurements. Using startup fit or typed values.'));
+      tuneWrap.append(el('div', { class: 'cg-tl-empty' }, 'No measured temperatures yet. Run a profile or tune one temperature below.'));
     }
 
-    const list = el('div', { class: 'ios-list', style: 'margin-top:var(--sp-3)' });
-    /* One temperature on its own, added to the library: a settings row whose answer is the
-       temperature, and whose tap asks for it and then to run. */
+    /* ---- Section 3: Quick Tools ---- */
+    tuneWrap.append(el('h3', { class: 'subhead' }, 'Tools'));
+    const list = el('div', { class: 'ios-list' });
     list.append(itemRow({
-      icon: MODE_ICON.Hold, color: '#30d158', title: 'Tune One Temperature', meta: busy ? 'Stop the grill first' : 'Adds to the library',
+      icon: MODE_ICON.Hold, color: '#ff7a00', title: 'Tune One Temperature', meta: busy ? 'Stop the grill first' : 'Add or refine a single set point',
       value: `${pick}${degUnit()}`,
       onclick: async () => {
         if (busy) { toast('Stop the grill first', true); return; }
@@ -318,12 +317,10 @@ export function renderLearning(view, slots = {}) {
         start({ setpoints: [pick], full_profile: false }, { title: `Tune at ${pick}${degUnit()}?`, text: 'Auto start and shutdown. Grill must be empty.' });
       },
     }));
-    /* The grill model is measured whether or not a tune was ever run -- every startup rise fits
-       one -- so it is a row of its own, its three numbers behind it. */
     if (tune.plant) {
       list.append(itemRow({
-        icon: 'activity', color: '#0a84ff', title: 'Grill Model', meta: 'Gain, time constant, dead time',
-        value: `\u03b8 ${tune.plant.theta} s`,
+        icon: 'activity', color: '#0a84ff', title: 'Grill Model', meta: `Gain ${tune.plant.K}${degUnit()} · τ ${tune.plant.tau} s`,
+        value: `θ ${tune.plant.theta} s`,
         onclick: () => dialog((close) => el('div', { class: 'sheet' },
           el('div', { class: 'sheet-head' }, el('h3', {}, 'Grill Model')),
           el('div', { class: 'sheet-body' },
@@ -335,17 +332,19 @@ export function renderLearning(view, slots = {}) {
           el('div', { class: 'form-actions' }, actionBtn('cancel', 'Close', { size: '', onclick: () => close() })))),
       }));
     }
-    tuneCard.append(list);
+    tuneWrap.append(list);
 
-    /* The way back to the values you typed: one quiet action at the foot of the section whose
-       contents it removes. */
     if (anchors.length || tune.plant) {
-      tuneCard.append(el('div', { class: 'form-actions' }, el('button', { class: 'btn sm ghost', onclick: async () => {
-        if (!await confirmDialog('Clear Measured Tuning?',
-          'Deletes the library, last autotune and grill model. Reverts to typed values. No undo.', 'Clear', true)) return;
-        try { await api('/tune/clear', { body: {} }); toast('Revert to Typed Values'); setTimeout(() => load().catch(() => {}), 400); }
-        catch (e) { toast(e.message, true); }
-      } }, 'Clear Measured Tuning')));
+      tuneWrap.append(el('div', { style: 'margin-top:12px;text-align:center' }, el('button', {
+        type: 'button',
+        style: 'background:none;border:0;color:var(--danger-ink);font:inherit;font-size:12.5px;font-weight:600;padding:8px 12px;cursor:pointer',
+        onclick: async () => {
+          if (!await confirmDialog('Clear Measured Tuning?',
+            'Deletes the library, last autotune and grill model. Reverts to typed values. No undo.', 'Clear', true)) return;
+          try { await api('/tune/clear', { body: {} }); toast('Revert to Typed Values'); setTimeout(() => load().catch(() => {}), 400); }
+          catch (e) { toast(e.message, true); }
+        },
+      }, 'Clear Measured Tuning')));
     }
   }
 

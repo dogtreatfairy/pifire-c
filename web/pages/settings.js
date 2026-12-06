@@ -610,24 +610,25 @@ async function controllerPage(view) {
   };
   const ctlFold = fold('Controller', summarise(), el('div', {}, noteInto, ctl), 'sliders-horizontal', '#ff8a1f');
   const offStatus = onStatus(() => { const l = ctlFold.querySelector('summary .s'); if (l) l.textContent = summarise(); });
-  view.append(ctlFold);
+  view.append(el('h2', {}, 'Control & Tuning'), ctlFold);
 
   view.append(fold('Auto Tuning', anchors
     ? `${anchors} temperature${anchors === 1 ? '' : 's'} measured${deep > 1 ? ` · ${deep} runs deep` : ''}`
-    : 'no measurements',
+    : 'Not measured yet',
     tuningInto, 'activity', '#0a84ff'));
 
-  view.append(fold('Learning', PF.settings?.learning?.enabled === false ? 'off' : 'on',
+  view.append(fold('Learning', PF.settings?.learning?.enabled === false ? 'Off' : 'On',
     el('div', {}, pageCard({ title: '', sections: [{ id: 'learning', title: '', fields: learningFields }] }), learningInto),
     'brain', '#bf5af2'));
 
+  view.append(el('h2', {}, 'Feed & Environment'));
   view.append(fold('Feed', `${cyc.HoldCycleTime ?? '—'} s · ${cyc.u_min ?? '—'}–${cyc.u_max ?? '—'} duty`,
     pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] }), 'timer', '#ff9f0a'));
 
-  view.append(fold('Lid Detection', cyc.LidOpenDetectEnabled ? `on \u00b7 ${cyc.LidOpenThreshold ?? '\u2014'}% drop` : 'off',
+  view.append(fold('Lid Detection', cyc.LidOpenDetectEnabled ? `On · ${cyc.LidOpenThreshold ?? '—'}% drop` : 'Off',
     pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] }), 'door-open', '#30d158'));
 
-  view.append(fold('Weather', PF.settings?.weather?.enabled ? (PF.settings.weather.postal_code || 'on') : 'off',
+  view.append(fold('Weather', PF.settings?.weather?.enabled ? (PF.settings.weather.postal_code || 'On') : 'Off',
     pageCard({ title: '', sections: [{ id: 'weather', title: '', fields: weatherFields }] }), 'cloud-sun', '#64d2ff'));
 
   const stop = renderLearning(view, { note: noteInto, tuning: tuningInto, learning: learningInto });

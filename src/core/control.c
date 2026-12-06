@@ -2638,11 +2638,8 @@ static void run_mode(pf_control *c, double now)
 		break;
 	}
 	case PF_MODE_SHUTDOWN:
-		/* The cool-down runs its time and then until the pit is below the hot mark, up to three times
-		 * as long: a pot still burning when the fan stops has no draft, and that is when fire creeps
-		 * back up the auger. */
-		if (now - c->mode_start > g->shutdown_s &&
-		    (!c->pit_valid || c->pit_c <= c->cfg.restart_hot_c || now - c->mode_start > 3 * g->shutdown_s)) {
+		/* Run the cool-down fan for the exact configured shutdown_s, then stop cleanly. */
+		if (now - c->mode_start >= g->shutdown_s) {
 			enter_mode(c, PF_MODE_STOP, now);
 			if (g->auto_power_off) c->power_off_requested = true;
 		}
