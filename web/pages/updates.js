@@ -31,8 +31,9 @@ export function renderUpdates(view) {
   const known = new Set();        // every name ever listed, so a new one arrives ticked
   const slot = el('div');
   const install = actionBtn('download', 'Install', { size: '', class: 'primary', onclick: () => go() });
-  /* one Check for both: PiFire's releases and the system's packages */
-  const checkBtn = actionBtn('refresh-cw', 'Check', { size: '', onclick: () => check() });
+  /* Manual Check: checks PiFire, and optionally system packages if enabled */
+  const wantSysManual = () => PF.settings?.update?.manual_check_system !== false;
+  const checkBtn = actionBtn('refresh-cw', 'Check', { size: '', onclick: () => check(wantSysManual() ? 'both' : 'pifire') });
   const bar = actionBar([iconBtn('terminal', 'Console', { onclick: () => { location.hash = CONSOLE; } }), checkBtn], [install]);
   view.append(slot);
   /* The pinned bar belongs to the page, not to this block: this block sits above the settings on
@@ -42,7 +43,7 @@ export function renderUpdates(view) {
   const check = async (what = 'both') => {
     busyCheck = what;
     paint();
-    try { await api('/update/check', { body: what === 'pifire' ? { pifire: true } : { pifire: true, system: true } }); poll(); }
+    try { await api('/update/check', { body: what === 'pifire' ? { pifire: true, system: false } : { pifire: true, system: true } }); poll(); }
     catch (e) { toast(e.message, true); busyCheck = ''; paint(); }
   };
 
@@ -101,6 +102,22 @@ export function renderUpdates(view) {
         value: piChecking ? 'Checking for updates…' : failed ? 'Check failed' : !u.checked_at ? 'Not checked' : piNews ? `${bare(newest.version)} available` : ignored ? 'Up to date · newest ignored' : 'Up to date' }),
       row({ lead: sysChecking ? checkingTile() : tile(pk.length ? 'circle-arrow-up' : 'circle-check', pk.length ? '#ff8a1f' : '#30d158'), title: 'System',
         value: sysChecking ? 'Checking for updates…' : !u.system?.checked_at ? 'Not checked' : pk.length ? `${pk.length} update${pk.length === 1 ? '' : 's'}` : 'Up to date' }),
+      el('label', { class: 'row static' },
+        tile('package', '#636366'),
+        el('span', { class: 'body' },
+          el('span', { class: 't' }, 'Check system on manual check'),
+          el('span', { class: 's' }, 'Automatic system updates still run on schedule')),
+        el('span', { class: 'switch' },
+          el('input', {
+            type: 'checkbox',
+            checked: wantSysManual(),
+            disabled: busy,
+            onchange: async (e) => {
+              try { await patchSettings('update', { manual_check_system: e.target.checked }); paint(); }
+              catch (err) { toast(err.message, true); }
+            },
+          }),
+          el('span'))),
       u.system?.reboot_required ? row({ lead: tile('power', '#ff453a'), title: 'Reboot to Finish', chevron: true, onclick: idle() ? reboot : null, cls: 'danger' }) : null,
       failed ? row({ lead: tile('triangle-alert', '#ff453a'), title: 'Error', value: u.message }) : null,
     ];
