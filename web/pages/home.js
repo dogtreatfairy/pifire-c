@@ -72,12 +72,28 @@ function pmodePicker(s) {
 
 function smokeMenu(s) { return pmodePicker(s); }
 
-const shutdown = (s) => dialog((close) => el('div', {}, el('h3', {}, 'Stop Cooking?'),
-  el('p', { class: 'muted' }, `End Cook runs the fan for ${fmtDur(s.timers.shutdown_duration)} to cool the pot. Emergency Stop cuts all outputs immediately.`),
-  el('div', { class: 'btnrow' },
-    el('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Keep Cooking'),
-    el('button', { class: 'btn primary', type: 'button', onclick: () => { close(); cmd({ cmd: 'mode', mode: 'Shutdown' }); } }, lucide(MODE_ICON.Shutdown, 'ic btn-ic'), ' End Cook')),
-  el('button', { class: 'btn danger block', type: 'button', style: 'margin-top:10px', onclick: () => { close(); cmd({ cmd: 'stop' }); } }, lucide(MODE_ICON.Stop, 'ic btn-ic'), ' Emergency Stop')));
+const shutdown = (s) => dialog((close) => el('div', {},
+  el('h3', {}, 'End Cook?'),
+  el('p', { class: 'muted' }, `Runs the fan for ${fmtDur(s.timers.shutdown_duration)} to safely cool down the fire pot.`),
+  el('button', {
+    class: 'btn primary block', type: 'button', style: 'min-height:48px;font-size:15px',
+    onclick: () => { close(); cmd({ cmd: 'mode', mode: 'Shutdown' }); },
+  }, lucide(MODE_ICON.Shutdown, 'ic btn-ic'), el('span', {}, 'End Cook & Cool Down')),
+  el('button', {
+    class: 'btn ghost block', type: 'button', style: 'margin-top:8px',
+    onclick: () => close(),
+  }, 'Keep Cooking'),
+  el('div', { style: 'margin-top:14px;padding-top:10px;border-top:1px solid var(--line);text-align:center' },
+    el('button', {
+      type: 'button',
+      style: 'background:none;border:0;color:var(--danger-ink);font:inherit;font-size:12.5px;font-weight:600;padding:6px 10px;cursor:pointer;opacity:.85',
+      onclick: async () => {
+        close();
+        if (await confirmDialog('Emergency Stop?', 'Cuts fan, auger, and igniter immediately without running the cool-down cycle.', 'Emergency Stop', true)) {
+          cmd({ cmd: 'stop' });
+        }
+      },
+    }, 'Emergency Stop (cut power immediately)'))));
 
 const stopGrill = (s) => (s.mode === 'Error' ? cmd({ cmd: 'stop' }) : confirmDialog('Stop Grill?', 'All outputs off immediately.', 'Stop', true).then((ok) => ok && cmd({ cmd: 'stop' })));
 
@@ -244,11 +260,13 @@ export function buildDock(s) {
         btn('cg-sec-btn', MODE_ICON.Smoke, 'Smoke', () => cmd({ cmd: 'mode', mode: 'Smoke' })),
         btn('primary cg-main-cta', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}${u}`, () => holdAt(s, true)),
       ];
-    case 'Shutdown':
+    case 'Shutdown': {
+      const rem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
       return [
         btn('danger cg-sec-btn', MODE_ICON.Stop, 'Stop Now', () => stopGrill(s)),
-        btn('cg-main-cta', MODE_ICON.Shutdown, 'Cooling Down…', null, { disabled: true }),
+        btn('cg-main-cta', MODE_ICON.Shutdown, rem > 0 ? `Cooling Down · ${fmtDur(rem)}` : 'Cooling Down…', null, { disabled: true }),
       ];
+    }
     case 'Manual':
       return [
         btn('danger cg-sec-btn', MODE_ICON.Stop, 'Stop', () => stopGrill(s)),
@@ -411,22 +429,28 @@ export function renderHome(view) {
       holdAt(s, holdLike, false, picked);
     };
 
-    // Meta line: ETA / elapsed / ignition / target delta
+    // Meta line: mode countdown (Startup / Shutdown), setpoint ETA countdown, or cook elapsed
     const metaBits = [];
-    if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
-      metaBits.push(`≈ ${s.setpoint_eta_s >= 3600 ? `${(s.setpoint_eta_s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s.setpoint_eta_s / 60))}m`} to ${fmtTemp(sp)}°`);
-    } else if ((s.mode === 'Startup' || s.mode === 'Relight') && s.smartstart?.active) {
-      metaBits.push('Starting up');
+    const modeRem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
+    if (s.mode === 'Shutdown') {
+      metaBits.push(modeRem > 0 ? `Shutting down · ${fmtDur(modeRem)}` : 'Shutting down');
+    } else if (s.mode === 'Startup' || s.mode === 'Relight') {
+      const lbl = s.mode === 'Relight' ? 'Relighting' : 'Starting up';
+      metaBits.push(modeRem > 0 ? `${lbl} · ${fmtDur(modeRem)}` : lbl);
+      if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
+        metaBits.push(`Est. ${fmtDur(Math.round(s.setpoint_eta_s))} to ${fmtTemp(sp)}°`);
+      }
+    } else if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
+      metaBits.push(`Est. ${fmtDur(Math.round(s.setpoint_eta_s))} to ${fmtTemp(sp)}°`);
     } else if (s.mode === 'Hold' && t != null && sp > 0) {
-      const diff = Math.round(t - sp);
-      metaBits.push(Math.abs(diff) <= (isC ? 3 : 5) ? 'At target' : `${diff > 0 ? '+' : ''}${diff}${u}`);
+      if (Math.abs(t - sp) <= (isC ? 3 : 5)) metaBits.push('At setpoint');
     } else if (s.mode === 'Monitor') {
-      metaBits.push('Tap tiles to test');
+      metaBits.push('Monitor mode');
     } else if (s.mode === 'Stop') {
       metaBits.push('Ready');
     }
-    if (s.cook_elapsed > 0) metaBits.push(fmtDur(s.cook_elapsed));
-    if (s.mode === 'Hold' && s.lid_open) metaBits.push('Lid open');
+    if (s.cook_elapsed > 0 && s.mode !== 'Shutdown') metaBits.push(fmtDur(s.cook_elapsed));
+    if (s.lid_open) metaBits.push('Lid open');
     setText(pitMeta, metaBits.join(' · '));
 
     // Rail fill & future setpoint pin
@@ -575,7 +599,7 @@ export function renderHome(view) {
     probesHdr.hidden = probeGrid.hidden;
 
     // Pinned Bottom Action Dock
-    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}`;
+    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${s.mode === 'Shutdown' ? modeRem : 0}`;
     if (dk !== lastDockKey) {
       lastDockKey = dk;
       dock.replaceChildren(...buildDock(s));

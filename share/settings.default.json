@@ -1,5 +1,5 @@
 {
-  "schema_version": 30,
+  "schema_version": 31,
   "globals": {
     "grill_name": "",
     "units": "F",
@@ -433,7 +433,7 @@
           ]
         },
         "title": "{probe}: Remove from Heat",
-        "body": "{food} \u00b7 {temp}{rest}",
+        "body": "{food} · {temp}{rest}",
         "level": "high",
         "sinks": [
           "app",
@@ -449,7 +449,7 @@
       {
         "id": "probe-eta",
         "name": "Almost There",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "probe",
           "role": "Food",
@@ -491,7 +491,7 @@
           ]
         },
         "title": "{probe}: Almost There",
-        "body": "{temp} \u00b7 {eta} to {target}",
+        "body": "{temp} · {eta} to {target}",
         "level": "normal",
         "sinks": [
           "app",
@@ -507,7 +507,7 @@
       {
         "id": "probe-offline",
         "name": "Probe Offline",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "probe",
           "role": "any",
@@ -546,7 +546,7 @@
       {
         "id": "probe-battery",
         "name": "Probe Battery Low",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "probe",
           "role": "any",
@@ -590,7 +590,7 @@
       {
         "id": "grill-heating",
         "name": "Heating",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "grill",
           "match": "any"
@@ -685,7 +685,7 @@
       {
         "id": "grill-hot",
         "name": "Above Set Point",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "grill",
           "match": "any"
@@ -714,7 +714,7 @@
           ]
         },
         "title": "{grill}: Above Set Point",
-        "body": "Pit {grill_temp} \u00b7 Set {setpoint} \u00b7 20 min",
+        "body": "Pit {grill_temp} · Set {setpoint} · 20 min",
         "level": "high",
         "sinks": [
           "app",
@@ -731,7 +731,7 @@
       {
         "id": "grill-cold",
         "name": "Below Set Point",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "grill",
           "match": "any"
@@ -760,7 +760,7 @@
           ]
         },
         "title": "{grill}: Below Set Point",
-        "body": "Pit {grill_temp} \u00b7 Set {setpoint} \u00b7 20 min. Check fire and hopper.",
+        "body": "Pit {grill_temp} · Set {setpoint} · 20 min. Check fire and hopper.",
         "level": "high",
         "sinks": [
           "app",
@@ -777,7 +777,7 @@
       {
         "id": "hopper-low",
         "name": "Hopper Low",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "hopper",
           "match": "any"
@@ -909,7 +909,7 @@
           ]
         },
         "title": "{grill}: Flame Out",
-        "body": "Pit {grill_temp} \u00b7 Set {setpoint}",
+        "body": "Pit {grill_temp} · Set {setpoint}",
         "level": "critical",
         "sinks": [
           "app",
@@ -959,7 +959,7 @@
       {
         "id": "probe-step-soon",
         "name": "Step Next",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "probe",
           "role": "Food",
@@ -1005,7 +1005,7 @@
       {
         "id": "update-available",
         "name": "PiFire Update",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "system",
           "match": "any"
@@ -1021,7 +1021,7 @@
           ]
         },
         "title": "PiFire {update_version} Available",
-        "body": "Settings \u203a Software Updates",
+        "body": "Settings › Software Updates",
         "level": "info",
         "sinks": [
           "app",
@@ -1037,7 +1037,7 @@
       {
         "id": "system-updates",
         "name": "System Updates",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "system",
           "match": "any"
@@ -1054,7 +1054,7 @@
           ]
         },
         "title": "{system_updates} System Updates",
-        "body": "Settings \u203a Software Updates",
+        "body": "Settings › Software Updates",
         "level": "info",
         "sinks": [
           "app",
@@ -1102,7 +1102,7 @@
       {
         "id": "backup-failed",
         "name": "Backup Failed",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "system",
           "match": "any"
@@ -1118,7 +1118,7 @@
           ]
         },
         "title": "Backup Failed",
-        "body": "Settings \u203a Backup",
+        "body": "Settings › Backup",
         "level": "high",
         "sinks": [
           "app",
@@ -1134,7 +1134,7 @@
       {
         "id": "grill-restarted",
         "name": "Grill Restarted",
-        "enabled": true,
+        "enabled": false,
         "select": {
           "domain": "system",
           "match": "any"

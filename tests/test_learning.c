@@ -734,6 +734,35 @@ static void test_a_hold_on_one_day_teaches_every_other_day(void)
 	TEST_ASSERT_FLOAT_WITHIN(0.012, 0.00223 * (pf_f_to_c(225) - pf_f_to_c(60)), warm);
 }
 
+/* If the grill took 20 minutes to reach 225 F on a 50 F day, the next startup in similar
+ * conditions should predict right around 20 minutes -- even before any plant fit exists. */
+static void test_climb_history_learns_cold_startup_eta(void)
+{
+	double t50 = pf_f_to_c(50), t225 = pf_f_to_c(225);
+	pf_learning_record_climb(t50, t225, t50, 20.0 * 60.0, true);
+	double eta = pf_learning_climb_eta_ex(t50, 0, t50, t225, t50, 0.1, 0.9, true);
+	TEST_ASSERT_DOUBLE_WITHIN(30.0, 1200.0, eta);
+	/* 5 minutes into the next startup, remaining should be ~15 minutes */
+	double eta5 = pf_learning_climb_eta_ex(t50, 300.0, t50 + 0.5, t225, t50, 0.1, 0.9, true);
+	TEST_ASSERT_DOUBLE_WITHIN(30.0, 900.0, eta5);
+	/* survives a reload from SQLite */
+	pf_learning_init();
+	double eta_reloaded = pf_learning_climb_eta_ex(t50, 0, t50, t225, t50, 0.1, 0.9, true);
+	TEST_ASSERT_DOUBLE_WITHIN(30.0, 1200.0, eta_reloaded);
+}
+
+/* Pulling meat early (e.g. at 120 F when told 125 F) and resting to target teaches carryover
+ * to pull earlier next time. */
+static void test_early_pull_carryover_learns(void)
+{
+	double k0 = pf_carryover_k("Beef");
+	TEST_ASSERT_DOUBLE_WITHIN(0.01, 1.0, k0);
+	/* Model predicted 5 F (2.8 C) carryover, but pulling at 120 F rested +10 F (5.6 C) to 130 F */
+	pf_carryover_learn("Beef", pf_delta_to_c(5.0, PF_UNITS_F), pf_delta_to_c(10.0, PF_UNITS_F));
+	double k1 = pf_carryover_k("Beef");
+	TEST_ASSERT_TRUE_MESSAGE(k1 > 1.5, "carryover multiplier should increase after higher actual rest rise");
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_ERROR);
@@ -759,5 +788,7 @@ int main(void)
 	RUN_TEST(test_a_full_library_gives_up_its_most_redundant_entry);
 	RUN_TEST(test_the_start_feed_comes_from_holds_at_that_set_point);
 	RUN_TEST(test_a_hold_on_one_day_teaches_every_other_day);
+	RUN_TEST(test_climb_history_learns_cold_startup_eta);
+	RUN_TEST(test_early_pull_carryover_learns);
 	return UNITY_END();
 }

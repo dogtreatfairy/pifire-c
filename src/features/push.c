@@ -35,12 +35,12 @@ static char g_last_err[160];
 const char *pf_push_category(const char *code)
 {
 	if (!strcmp(code, "Test_Notify")) return "test";
-	if (!strcmp(code, "Probe_Temp_Achieved") || !strcmp(code, "Probe_ETA") || !strcmp(code, "Timer_Expired") || !strncmp(code, "Recipe_", 7)) return "targets";
-	if (!strcmp(code, "Probe_Temp_Limit_Alarm") || (code[0] == 'E' && code[1] >= '0' && code[1] <= '9')) return "alarms";
+	if (!strcmp(code, "Probe_Temp_Achieved") || !strcmp(code, "Probe_Step") || !strcmp(code, "Timer_Expired") ||
+	    !strcmp(code, "Recipe_Step_Done") || !strcmp(code, "Recipe_Step_Message") || !strcmp(code, "Recipe_Complete")) return "targets";
+	if (!strcmp(code, "Probe_Temp_Limit_Alarm") || (code[0] == 'E' && code[1] >= '0' && code[1] <= '9') ||
+	    !strcmp(code, "W10_NOT_HEATING")) return "alarms";
 	if (!strcmp(code, "Pellet_Level_Low")) return "pellets";
-	/* A tuning run takes hours with nobody standing there, so being told it started, finished or
-	 * gave up is the whole point of having a phone. It used to fall under "system", which is off
-	 * by default, so none of it ever arrived. */
+	/* Only push when a guided tune finishes or stops if tuning notifications are opted in. */
 	if (!strncmp(code, "Tune_", 5) || !strncmp(code, "Autotune_", 9)) return "tuning";
 	return "system";
 }
@@ -58,7 +58,8 @@ bool pf_push_wanted(const char *sink, const char *code)
 	const char *cat = pf_push_category(code);
 	if (!cat || !strcmp(cat, "test")) return true;
 	snprintf(key, sizeof key, "notify.%s.%.12s", sink, cat);
-	return pf_set_bool(key, strcmp(cat, "system") != 0);   /* everything but "system" defaults on */
+	bool dflt = !strcmp(cat, "targets") || !strcmp(cat, "alarms");
+	return pf_set_bool(key, dflt);   /* only targets & alarms push by default */
 }
 
 static void enqueue(const char *sink, const char *code, const char *title, const char *body, int crit, bool force)

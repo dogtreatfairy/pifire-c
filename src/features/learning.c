@@ -48,10 +48,12 @@ static pf_autotune_result g_at;
 
 static void anchors_save(void);
 static bool heal_anchor_plant(pf_tune_anchor *a);
+static void climbs_invalidate(void);
 
 static void load_kv(void)
 {
 	char buf[512];
+	climbs_invalidate();
 	/* What is in memory afterwards is what is in THIS database, and nothing else. Loading on top of
 	 * whatever happened to be here already meant a fresh database left the previous one's plant and
 	 * anchors in place, because a missing row simply left the variable alone -- so a grill whose
@@ -691,18 +693,144 @@ double pf_learning_time_to(double from_c, double to_c, double ambient_c, double 
  * nothing has happened yet -- the dead time, the fire catching -- the countdown is the elapsed
  * time taken off the modelled dead time, and no further: it does not keep promising an arrival the
  * pit is not moving toward. */
-double pf_learning_climb_eta(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max)
+#define PF_CLIMB_HIST_MAX 32
+typedef struct {
+	double t0_c, to_c, amb_c, dur_s, ts;
+	bool from_startup;
+} pf_climb_rec;
+
+static pf_climb_rec g_climbs[PF_CLIMB_HIST_MAX];
+static int g_nclimbs;
+static bool g_climbs_loaded;
+
+static void climbs_invalidate(void)
+{
+	g_nclimbs = 0;
+	g_climbs_loaded = false;
+}
+
+static void climbs_load_locked(void)
+{
+	if (g_climbs_loaded) return;
+	g_climbs_loaded = true;
+	g_nclimbs = 0;
+	if (!pf_db_handle()) return;
+	char buf[4096];
+	if (pf_db_kv_get("learning", "climbs", buf, sizeof buf) != 0) return;
+	cJSON *arr = cJSON_Parse(buf), *it;
+	if (!cJSON_IsArray(arr)) { cJSON_Delete(arr); return; }
+	cJSON_ArrayForEach(it, arr) {
+		if (g_nclimbs >= PF_CLIMB_HIST_MAX) break;
+		pf_climb_rec r = {
+			.t0_c = pf_json_num(it, "t0", NAN),
+			.to_c = pf_json_num(it, "to", NAN),
+			.amb_c = pf_json_num(it, "amb", NAN),
+			.dur_s = pf_json_num(it, "dur", 0),
+			.ts = pf_json_num(it, "ts", 0),
+			.from_startup = pf_json_bool(it, "su", false),
+		};
+		if (isfinite(r.t0_c) && isfinite(r.to_c) && isfinite(r.amb_c) && r.dur_s >= 60.0 && r.to_c > r.t0_c + 5.0)
+			g_climbs[g_nclimbs++] = r;
+	}
+	cJSON_Delete(arr);
+}
+
+static void climbs_save_locked(void)
+{
+	if (!pf_db_handle()) return;
+	cJSON *arr = cJSON_CreateArray();
+	for (int i = 0; i < g_nclimbs; i++) {
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddNumberToObject(o, "t0", round(g_climbs[i].t0_c * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "to", round(g_climbs[i].to_c * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "amb", round(g_climbs[i].amb_c * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "dur", round(g_climbs[i].dur_s));
+		cJSON_AddNumberToObject(o, "ts", round(g_climbs[i].ts));
+		if (g_climbs[i].from_startup) cJSON_AddBoolToObject(o, "su", true);
+		cJSON_AddItemToArray(arr, o);
+	}
+	char *txt = cJSON_PrintUnformatted(arr);
+	cJSON_Delete(arr);
+	if (txt) { pf_db_kv_put("learning", "climbs", txt); free(txt); }
+}
+
+void pf_learning_record_climb(double t0_c, double to_c, double ambient_c, double elapsed_s, bool from_startup)
+{
+	if (!isfinite(t0_c) || !isfinite(to_c) || !isfinite(elapsed_s)) return;
+	if (to_c - t0_c < 10.0 || elapsed_s < 60.0 || elapsed_s > 7200.0) return;
+	double amb = isfinite(ambient_c) ? ambient_c : 20.0;
+	pthread_mutex_lock(&g_mu);
+	climbs_load_locked();
+	if (g_nclimbs >= PF_CLIMB_HIST_MAX) {
+		memmove(&g_climbs[0], &g_climbs[1], sizeof g_climbs[0] * (PF_CLIMB_HIST_MAX - 1));
+		g_nclimbs = PF_CLIMB_HIST_MAX - 1;
+	}
+	g_climbs[g_nclimbs++] = (pf_climb_rec){
+		.t0_c = t0_c, .to_c = to_c, .amb_c = amb, .dur_s = elapsed_s,
+		.ts = pf_wall(), .from_startup = from_startup,
+	};
+	climbs_save_locked();
+	pthread_mutex_unlock(&g_mu);
+	LOGI(TAG, "recorded %sclimb %.0f -> %.0f C at ambient %.0f C: %.0f s (%.1f min)",
+	     from_startup ? "startup " : "", t0_c, to_c, amb, elapsed_s, elapsed_s / 60.0);
+}
+
+static double learned_climb_total(double t0_c, double to_c, double ambient_c, bool from_startup, double *conf_out)
+{
+	if (conf_out) *conf_out = 0;
+	if (!isfinite(t0_c) || !isfinite(to_c) || to_c <= t0_c + 5.0) return -1;
+	double amb = isfinite(ambient_c) ? ambient_c : 20.0;
+	pthread_mutex_lock(&g_mu);
+	climbs_load_locked();
+	double wsum = 0, vsum = 0, span = to_c - t0_c;
+	for (int i = 0; i < g_nclimbs; i++) {
+		const pf_climb_rec *r = &g_climbs[i];
+		double rspan = r->to_c - r->t0_c;
+		if (rspan < 10.0) continue;
+		double scale = pf_clamp(span / rspan, 0.5, 2.0);
+		double da = (amb - r->amb_c) / 10.0;      /* 10 C (~18 F) ambient similarity scale */
+		double dt = (to_c - r->to_c) / 25.0;      /* 25 C (~45 F) target similarity scale */
+		double ds = (t0_c - r->t0_c) / 25.0;      /* 25 C (~45 F) start similarity scale */
+		double w = exp(-0.5 * (da * da + dt * dt + ds * ds));
+		if (r->from_startup != from_startup) w *= 0.25;
+		/* slight recency boost for newer climbs */
+		w *= 0.7 + 0.3 * ((double)(i + 1) / (double)g_nclimbs);
+		if (w < 0.05) continue;
+		wsum += w;
+		vsum += w * (r->dur_s * scale);
+	}
+	pthread_mutex_unlock(&g_mu);
+	if (wsum < 0.15) return -1;
+	if (conf_out) *conf_out = pf_clamp(wsum / 2.0, 0.0, 1.0);
+	return vsum / wsum;
+}
+
+double pf_learning_climb_eta_ex(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max, bool from_startup)
 {
 	if (!(to_c > now_c + 1.0)) return 0;
+	if (!isfinite(t0_c) || t0_c > now_c) t0_c = now_c;
+	if (!(elapsed >= 0)) elapsed = 0;
+
+	double conf = 0;
+	double learned_total = learned_climb_total(t0_c, to_c, ambient_c, from_startup, &conf);
+	double learned_rem = learned_total > 0 ? fmax(0.0, learned_total - elapsed) : -1;
+
 	double K = 0, tau = 0, theta = 0, PB = 0, Td = 0;
-	if (!pf_learning_plant(to_c, &K, &tau, &theta) || !(tau > 0) || !(K > 0)) return -1;
+	bool has_plant = pf_learning_plant(to_c, &K, &tau, &theta) && tau > 0 && K > 0 && (ambient_c + K * (u_max > 0 ? u_max : 0.9) > to_c + 1);
+	if (!has_plant) {
+		if (learned_rem < 0) return -1;
+		if (now_c > t0_c + 8.0 && elapsed > 120.0) {
+			double avg = (now_c - t0_c) / elapsed;
+			double by_rate = avg > 1e-4 ? (to_c - now_c) / avg : learned_rem;
+			double w = pf_clamp((now_c - t0_c) / (to_c - t0_c), 0, 1);
+			return (1.0 - w) * learned_rem + w * by_rate;
+		}
+		return learned_rem;
+	}
 	if (!pf_learning_gains(to_c, &PB, NULL, &Td) || !(PB > 0)) { PB = 0; Td = 0; }
 	if (!(u_max > 0)) u_max = 0.9;
 	if (!(u_min >= 0) || u_min >= u_max) u_min = 0.1;
-	if (!isfinite(t0_c) || t0_c > now_c) t0_c = now_c;
-	if (!(elapsed >= 0)) elapsed = 0;
 	theta = fmin(fmax(0, theta), 900);
-	if (!(ambient_c + K * u_max > to_c + 1)) return -1;   /* a grill that cannot get there has no time to give */
 
 	/* the climb the tuning describes, one second at a time, under the controller's own law */
 	enum { MAX_S = 6 * 3600, RING = 1024 };
@@ -733,22 +861,22 @@ double pf_learning_climb_eta(double t0_c, double elapsed, double now_c, double t
 		if (T >= to_c - 1.0) { t_arrive = t; break; }
 	}
 	(void)model_rate;
-	if (t_arrive < 0) return -1;
+	if (t_arrive < 0) return learned_rem;
 	if (now_c <= t0_c + 1.0 || t_star < 0) {
-		/* the pit has not moved yet: count the dead time down as far as it has gone, then hold */
+		/* the pit has not moved yet: blend learned history with modelled arrival */
 		double waited = fmin(elapsed, (double)th);
-		double t = (double)t_arrive - waited;
-		return t > 0 ? t : 0;
+		double m = fmax(0.0, (double)t_arrive - waited);
+		if (learned_rem >= 0 && conf > 0) {
+			double b = 0.75 * conf;
+			return b * learned_rem + (1.0 - b) * m;
+		}
+		return m;
 	}
 	double t = (double)(t_arrive - t_star);
-	/* The grill on the day against the grill on paper. The curve's own pace is corrected by how
-	 * long the real climb has taken to get here against how long the curve said; and as the climb
-	 * goes on, the estimate hands over from the curve to the climb's own average rate since the
-	 * pit started moving -- remaining degrees over that rate. The plant in the library is a static
-	 * gain and one time constant, and this grill's step captures and relay tests disagree about
-	 * the time constant threefold, so the curve is only trustworthy to a few tens of percent; the
-	 * climb itself is the better witness once it has said enough, and its average over the whole
-	 * climb is smooth where the rate over the last minute is not. */
+	if (learned_rem >= 0 && conf > 0) {
+		double b = 0.65 * conf;
+		t = b * learned_rem + (1.0 - b) * t;
+	}
 	if (now_c > t0_c + 5.0 && t_star > th && elapsed > th) {
 		t *= pf_clamp(elapsed / (double)t_star, 0.5, 3.0);
 		double moving = fmax(30.0, elapsed - theta);
@@ -758,6 +886,11 @@ double pf_learning_climb_eta(double t0_c, double elapsed, double now_c, double t
 		t = (1 - w) * t + w * by_rate;
 	}
 	return t > 0 ? t : 0;
+}
+
+double pf_learning_climb_eta(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max)
+{
+	return pf_learning_climb_eta_ex(t0_c, elapsed, now_c, to_c, ambient_c, u_min, u_max, false);
 }
 
 bool pf_learning_gains(double setpoint_c, double *PB_c, double *Ti, double *Td)
@@ -822,8 +955,10 @@ void pf_learning_forget(void)
 	 * per-temperature corrections it has settled on. The tuning library is a measurement -- someone
 	 * lit the grill and it oscillated the loop deliberately to get it -- so it stays. */
 	pf_db_exec("DELETE FROM observations");
+	if (pf_db_handle()) pf_db_kv_put("learning", "climbs", "[]");
 	pthread_mutex_lock(&g_mu);
 	g_fit_dirty = true;
+	climbs_invalidate();
 	pthread_mutex_unlock(&g_mu);
 	LOGI(TAG, "learning cleared; the measured tuning kept");
 }

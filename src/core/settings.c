@@ -968,6 +968,31 @@ int pf_settings_init(const char *path)
 			LOGI(TAG, "settings migrated to schema 30 (Smoke+ lower bound is the minimum set point)");
 			added = 1;
 		}
+		if (ver < 31) {
+			/* Trim noisy non-critical default notification rules so only critical safety,
+			 * reached-temp, flameout, and probe decision-point alerts push by default. */
+			static const char *const QUIET[] = {
+				"grill-heating", "probe-eta", "probe-step-soon", "probe-offline", "probe-battery",
+				"grill-hot", "grill-cold", "hopper-low", "update-available", "system-updates",
+				"backup-failed", "grill-restarted", NULL
+			};
+			cJSON *rules = pf_json_path(g_root, "notify.rules"), *r;
+			cJSON_ArrayForEach(r, rules) {
+				const char *id = pf_json_str(r, "id", "");
+				for (int i = 0; QUIET[i]; i++) {
+					if (!strcmp(id, QUIET[i])) {
+						cJSON *en = cJSON_GetObjectItem(r, "enabled");
+						if (en) cJSON_ReplaceItemInObject(r, "enabled", cJSON_CreateFalse());
+						else cJSON_AddBoolToObject(r, "enabled", false);
+						break;
+					}
+				}
+			}
+			cJSON *sv = cJSON_GetObjectItem(g_root, "schema_version");
+			if (sv) cJSON_SetNumberValue(sv, 31); else cJSON_AddNumberToObject(g_root, "schema_version", 31);
+			LOGI(TAG, "settings migrated to schema 31 (quiet non-critical default notification rules)");
+			added = 1;
+		}
 		/* after the migrations so a new release's built-in rules reach an existing settings file */
 		if (adopt_builtin_rules(g_root, defaults)) added = 1;
 		cJSON_Delete(defaults);

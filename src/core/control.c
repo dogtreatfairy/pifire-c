@@ -416,6 +416,23 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 	c->aim_since = now;
 	c->aim_pit_c = c->pit_valid ? c->pit_c : NAN;
 	c->eta_s = -1;
+	if (m == PF_MODE_STARTUP && c->next_mode == PF_MODE_HOLD) {
+		c->climb_start_t = now;
+		c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
+		c->climb_from_startup = true;
+		c->climb_dirty = false;
+	} else if (m == PF_MODE_HOLD) {
+		if (!(prev == PF_MODE_STARTUP && c->climb_from_startup && c->climb_start_t > 0)) {
+			c->climb_start_t = now;
+			c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
+			c->climb_from_startup = false;
+			c->climb_dirty = false;
+		}
+	} else {
+		c->climb_start_t = 0;
+		c->climb_from_startup = false;
+		c->climb_dirty = false;
+	}
 	{
 		bool cooking = m == PF_MODE_STARTUP || m == PF_MODE_REIGNITE || m == PF_MODE_SMOKE ||
 		               m == PF_MODE_HOLD || m == PF_MODE_SHUTDOWN || m == PF_MODE_PRIME;
@@ -663,6 +680,10 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 			c->target_reached = false;
 			c->aim_since = now;
 			c->aim_pit_c = c->pit_valid ? c->pit_c : NAN;
+			c->climb_start_t = now;
+			c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
+			c->climb_from_startup = false;
+			c->climb_dirty = false;
 			c->eta_s = -1;
 			learn_reset_window(c, now);
 			if (c->mode == PF_MODE_HOLD) c->ctrl_reset_needed = true;
@@ -2424,8 +2445,13 @@ static void setpoint_countdown(pf_control *c, double now)
 	double dt = c->eta_last_t > 0 ? fmax(0, now - c->eta_last_t) : 0.1;
 	c->eta_last_t = now;
 	double raw = -1;
-	if (c->mode == PF_MODE_HOLD && c->pit_valid && c->setpoint_c > c->pit_c && !c->target_reached)
-		raw = pf_learning_climb_eta(c->aim_pit_c, now - c->aim_since, c->pit_c, c->setpoint_c, c->ambient_c, c->ccfg.u_min, c->ccfg.u_max);
+	bool climbing = (c->mode == PF_MODE_HOLD || (c->mode == PF_MODE_STARTUP && c->next_mode == PF_MODE_HOLD)) &&
+	                c->pit_valid && c->setpoint_c > c->pit_c && !c->target_reached;
+	if (climbing) {
+		double t0 = (c->climb_start_t > 0 && isfinite(c->climb_t0_c)) ? c->climb_t0_c : c->aim_pit_c;
+		double el = c->climb_start_t > 0 ? (now - c->climb_start_t) : (now - c->aim_since);
+		raw = pf_learning_climb_eta_ex(t0, el, c->pit_c, c->setpoint_c, c->ambient_c, c->ccfg.u_min, c->ccfg.u_max, c->climb_from_startup);
+	}
 	if (raw < 0) { c->eta_s = -1; return; }
 	if (c->eta_s < 0) { c->eta_s = raw; return; }
 	double a = fmin(1.0, dt / 20.0);
@@ -2477,8 +2503,15 @@ static void run_mode(pf_control *c, double now)
 	               c->mode == PF_MODE_HOLD || c->mode == PF_MODE_PRIME;
 
 	/* lid-open detection / expiry */
+	if (c->mode == PF_MODE_STARTUP && c->next_mode == PF_MODE_HOLD) setpoint_countdown(c, now);
 	if (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE) {
-		if (c->mode == PF_MODE_HOLD && !c->safety.stepdown_armed && c->pit_c >= c->setpoint_c) c->target_reached = true;
+		if (c->mode == PF_MODE_HOLD && !c->safety.stepdown_armed && c->pit_c >= c->setpoint_c) {
+			if (!c->target_reached && !c->climb_dirty && c->climb_start_t > 0 && isfinite(c->climb_t0_c)) {
+				pf_learning_record_climb(c->climb_t0_c, c->setpoint_c, c->ambient_c, now - c->climb_start_t, c->climb_from_startup);
+				c->climb_start_t = 0;
+			}
+			c->target_reached = true;
+		}
 		setpoint_countdown(c, now);
 		double work_c = c->mode == PF_MODE_HOLD ? c->setpoint_c : g->smoke_min_c;
 		bool mode_reached = c->mode == PF_MODE_HOLD ? c->target_reached : c->safety.reached;
@@ -2491,6 +2524,7 @@ static void run_mode(pf_control *c, double now)
 			 * recovers from the cook checking the meat is not a grill that cannot hold. */
 			c->lid_event = true;
 			c->lid_event_t = now;
+			c->climb_dirty = true;
 			c->aim_since = now;
 			c->aim_pit_c = c->pit_c;
 			c->eta_s = -1;

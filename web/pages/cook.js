@@ -418,14 +418,17 @@ export function probeSheet(label) {
           setTimeout(() => { drawBody(); drawChart(); }, 250);
         };
 
-        // Contextual status notice only for transitional/fault states
+        // Contextual status notice with live countdowns for Startup, Relight, Shutdown, or Error
+        const modeRem = Math.max(0, Math.round(st.timers?.mode_remaining || 0));
         if (mode === 'Startup' || mode === 'Relight') {
+          const etaTxt = holdLike && st.setpoint_eta_s > 0 ? ` · Est. ${fmtDur(Math.round(st.setpoint_eta_s))} to ${fmtTemp(curSp)}${u}` : '';
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
-            el('div', {}, el('strong', {}, mode === 'Relight' ? 'Relighting…' : 'Starting up…'),
-              el('div', {}, el('span', {}, st.smartstart?.proven ? 'Fire lit · warming up' : 'Starting up')))));
+            el('div', {}, el('strong', {}, `${mode === 'Relight' ? 'Relighting' : 'Starting up'}${modeRem > 0 ? ` · ${fmtDur(modeRem)}` : '…'}`),
+              el('div', {}, el('span', {}, `${st.smartstart?.proven ? 'Fire lit · warming up' : 'Starting up'}${etaTxt}`)))));
         } else if (mode === 'Shutdown') {
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
-            el('div', {}, el('strong', {}, 'Shutting down…'), el('div', {}, el('span', {}, 'Fan running to cool the fire pot')))));
+            el('div', {}, el('strong', {}, `Shutting down${modeRem > 0 ? ` · ${fmtDur(modeRem)}` : '…'}`),
+              el('div', {}, el('span', {}, 'Fan running to cool the fire pot')))));
         } else if (mode === 'Error' && st.safety?.error_msg) {
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
             el('div', {}, el('strong', {}, st.safety.error_code || 'Error'), el('div', {}, el('span', {}, st.safety.error_msg)))));
@@ -572,8 +575,11 @@ export function probeSheet(label) {
     let lastStateKey = '';
     const stateKey = (q) => {
       const st = PF.status || {};
+      const m = st.mode || '';
+      const rem = (m === 'Startup' || m === 'Relight' || m === 'Shutdown') ? Math.round(st.timers?.mode_remaining || 0) : 0;
+      const eta = (m === 'Startup' || m === 'Hold') ? Math.round((st.setpoint_eta_s || 0) / 15) : 0;
       return q?.role === 'Primary'
-        ? `${st.mode}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}`
+        ? `${m}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}|${rem}|${eta}`
         : `${q?.alert || ''}|${q?.target || 0}`;
     };
     if (initQ) { lastStateKey = stateKey(initQ); drawHeader(initQ); drawChart(); drawBody(); }

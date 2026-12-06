@@ -453,20 +453,27 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		 * for the steak four degrees under its rest and had it overcooked. And once the meat is
 		 * within five degrees of the take-off, the take-off may only come forward: later is the
 		 * direction that cannot be undone. */
-		if (p->rest_c > 0 && !p->reached) {
-			/* The five-minute rate needs two and a half minutes of readings before it is anything,
-			 * and until then it is zero -- which made the carry-over zero, seeded the smoothed
-			 * figure with it, and left a steak probed four minutes from done to be called ten
-			 * degrees late. Until the long rate exists the short one stands in. */
+		/* Track the smoothed carryover prediction for EVERY targeted probe (not only rest-to targets)
+		 * so pulling early at 120 F when told 125 F still has a valid prediction to learn from. */
+		if (p->target_c > 0 && !p->reached && !p->rest_watch) {
 			double rate = p->hist_len >= 50 ? pf_notify_probe_rate_long(n, p->label) : pf_notify_probe_rate(n, p->label);
 			double raw = pf_carryover_model_c(rate, t, cook_c);
-			if (!(p->carry_sm_c >= 0)) p->carry_sm_c = raw;   /* just set, or a struct from zero */
+			if (!(p->carry_sm_c >= 0)) p->carry_sm_c = raw;
 			else p->carry_sm_c += (raw - p->carry_sm_c) * fmin(1.0, tick_dt / CARRY_SMOOTH_S);
-			double carry = p->carry_sm_c * pf_carryover_k(p->meat);
-			if (carry > CARRY_LEARNED_MAX_C) carry = CARRY_LEARNED_MAX_C;
-			double off = p->rest_c + PF_REST_MARGIN_C - carry;
-			if (p->target_c > 0 && t >= p->target_c - CARRY_FREEZE_C && off > p->target_c) off = p->target_c;
-			p->target_c = off;
+			if (p->rest_c > 0) {
+				double carry = p->carry_sm_c * pf_carryover_k(p->meat);
+				if (carry > CARRY_LEARNED_MAX_C) carry = CARRY_LEARNED_MAX_C;
+				double off = p->rest_c + PF_REST_MARGIN_C - carry;
+				if (p->target_c > 0 && t >= p->target_c - CARRY_FREEZE_C && off > p->target_c) off = p->target_c;
+				p->target_c = off;
+			}
+			/* Wired probes (no ambient sensor): if cooking stops while the meat is close to target
+			 * (e.g. user pulled early at 120 F and shut down), start rest_watch so carryover learns. */
+			if (!amb_ok && !cooking && p->carry_sm_c > 0.3 && t >= p->target_c - 15.0) {
+				p->rest_watch = true; p->pull_c = t; p->pull_rate = rate_now;
+				p->pull_predicted_c = p->carry_sm_c;
+				p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
+			}
 		}
 		/* the rest after a rest-to alert: a real rest peaks and falls away; a probe still climbing
 		 * after half an hour stayed on the grill, and teaches nothing about resting */

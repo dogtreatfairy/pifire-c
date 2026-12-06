@@ -94,6 +94,8 @@ double pf_learning_time_to(double from_c, double to_c, double ambient_c, double 
  * re-paced by how this climb has gone so far against the model.
  * -1 when the library cannot say; 0 once it is there. */
 double pf_learning_climb_eta(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max);
+double pf_learning_climb_eta_ex(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max, bool from_startup);
+void   pf_learning_record_climb(double t0_c, double to_c, double ambient_c, double elapsed_s, bool from_startup);
 int  pf_learning_anchor_list(pf_tune_anchor *out, int max);
 /* The load measured at this set point (within 5 C), or 0 when it has never been measured. */
 double pf_learning_anchor_load(double setpoint_c);

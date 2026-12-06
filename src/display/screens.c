@@ -621,11 +621,15 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 		pf_gfx_text(g, B, sz, x, ly, line, on ? sel_ink(g) : g->th.accent);
 		ly += pf_gfx_line_height(B, sz) + 2;
 		if (valid && !strcmp(mode, "Hold")) {
-			double e = pit - sp, tight = units[0] == 'C' ? 4 : 7, wide = units[0] == 'C' ? 8 : 15;
-			uint16_t c = fabs(e) <= tight ? g->th.ok : fabs(e) <= wide ? g->th.accent : e < 0 ? g->th.info : g->th.danger;
-			snprintf(line, sizeof line, "%+.0f" DEG, e);
-			pf_gfx_text(g, B, p2, x, ly, line, c);
-			ly += l2;
+			double eta = pf_json_num((cJSON *)s, "setpoint_eta_s", -1);
+			double tight = units[0] == 'C' ? 4 : 7;
+			if (eta > 0 && sp - pit > tight) {
+				char et[16];
+				fmt_clock(et, sizeof et, eta);
+				snprintf(line, sizeof line, "ETA %s", et);
+				pf_gfx_text(g, B, p3, x, ly, line, g->th.muted);
+				ly += l3 + 2;
+			}
 		}
 	} else if (!strcmp(mode, "Smoke")) {
 		/* Smoke has no set point to change; its P-mode is the number that decides how it smokes,
