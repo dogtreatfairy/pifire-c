@@ -1232,6 +1232,12 @@ onStatus((s) => {
   if (ico && ico.dataset.icon !== want) { ico.dataset.icon = want || ''; ico.replaceChildren(want ? lucide(want) : ''); }
   rdVal.textContent = value;
   rdVal.hidden = !value;
+  const rdRun = document.getElementById('rd-run');
+  if (rdRun) {
+    const showRun = s.cook_elapsed > 0 && s.mode !== 'Stop' && s.mode !== 'Monitor';
+    rdRun.textContent = showRun ? fmtDur(s.cook_elapsed) : '';
+    rdRun.hidden = !showRun;
+  }
   readout.dataset.mode = tuning ? 'Tuning' : rc?.active && rc.waiting ? 'Waiting' : s.mode;
 
   if (PF.lost && PF.updating) { b.hidden = false; b.className = 'banner warn'; b.textContent = 'Restarting After Update…'; return; }

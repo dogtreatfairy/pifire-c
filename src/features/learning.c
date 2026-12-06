@@ -818,14 +818,22 @@ double pf_learning_climb_eta_ex(double t0_c, double elapsed, double now_c, doubl
 	double K = 0, tau = 0, theta = 0, PB = 0, Td = 0;
 	bool has_plant = pf_learning_plant(to_c, &K, &tau, &theta) && tau > 0 && K > 0 && (ambient_c + K * (u_max > 0 ? u_max : 0.9) > to_c + 1);
 	if (!has_plant) {
-		if (learned_rem < 0) return -1;
-		if (now_c > t0_c + 8.0 && elapsed > 120.0) {
-			double avg = (now_c - t0_c) / elapsed;
-			double by_rate = avg > 1e-4 ? (to_c - now_c) / avg : learned_rem;
-			double w = pf_clamp((now_c - t0_c) / (to_c - t0_c), 0, 1);
-			return (1.0 - w) * learned_rem + w * by_rate;
+		double total_s = learned_total;
+		if (!(total_s > 0)) {
+			/* Fallback prior for a fresh grill with no prior climbs or plant fit yet:
+			 * ~4 min ignition + ~0.14 C/s (~15 F/min) average heat-up so the user still
+			 * gets an immediate countdown that gets replaced by real learned climbs. */
+			total_s = (from_startup ? 240.0 : 0.0) + (to_c - t0_c) / 0.14;
 		}
-		return learned_rem;
+		double rem = fmax(0.0, total_s - elapsed);
+		if (now_c > t0_c + 8.0 && elapsed > 120.0) {
+			double moving = fmax(30.0, elapsed - (from_startup ? 180.0 : 0.0));
+			double avg = (now_c - t0_c) / moving;
+			double by_rate = avg > 1e-4 ? (to_c - now_c) / avg : rem;
+			double w = pf_clamp((now_c - t0_c) / (to_c - t0_c), 0, 1);
+			return (1.0 - w) * rem + w * by_rate;
+		}
+		return rem;
 	}
 	if (!pf_learning_gains(to_c, &PB, NULL, &Td) || !(PB > 0)) { PB = 0; Td = 0; }
 	if (!(u_max > 0)) u_max = 0.9;
@@ -863,9 +871,11 @@ double pf_learning_climb_eta_ex(double t0_c, double elapsed, double now_c, doubl
 	(void)model_rate;
 	if (t_arrive < 0) return learned_rem;
 	if (now_c <= t0_c + 1.0 || t_star < 0) {
-		/* the pit has not moved yet: blend learned history with modelled arrival */
-		double waited = fmin(elapsed, (double)th);
-		double m = fmax(0.0, (double)t_arrive - waited);
+		/* the pit has not moved yet: include startup allowance when starting from cold,
+		 * and blend learned history with modelled arrival so it counts down smoothly */
+		double su_pad = from_startup ? 240.0 : 0.0;
+		double waited = fmin(elapsed, (double)th + su_pad);
+		double m = fmax(0.0, (double)t_arrive + su_pad - waited);
 		if (learned_rem >= 0 && conf > 0) {
 			double b = 0.75 * conf;
 			return b * learned_rem + (1.0 - b) * m;

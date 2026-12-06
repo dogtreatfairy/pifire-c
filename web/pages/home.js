@@ -1,4 +1,4 @@
-import { PF, el, api, cmd, onStatus, fmtTemp, degUnit, fmtDur, tuneLive, numberDialog, dialog, confirmDialog, patchSettings, toast } from '../app.js';
+import { PF, el, api, cmd, onStatus, fmtTemp, fmtTime, degUnit, fmtDur, tuneLive, numberDialog, dialog, confirmDialog, patchSettings, toast } from '../app.js';
 import { stepControls, openProbe, timerDialog } from './cook.js';
 import { btIcon, sigBars, fmtEta, battIcon } from './probes.js';
 import { icon as lucide, MODE_ICON } from '../icons.js';
@@ -308,12 +308,19 @@ export function renderHome(view) {
     el('div', { class: 'cg-spark-hdr' }, el('span', {}, 'Chamber Trend'), sparkMeta),
     sparkSvg);
 
+  // Option 3: Phase Progress Footer under the trend graph (Startup / Shutdown / Heating to Setpoint)
+  const phaseFoot = el('div', { class: 'cg-phase-foot', hidden: true });
+  let lastPhaseKey = '';
+  let climbStartTemp = null;
+  let climbTargetSp = 0;
+
   const chamberCard = el('div', { class: 'cg-chamber' },
     el('div', { class: 'cg-chamber-top' },
       pitHeadBtn,
       el('div', { class: 'cg-chamber-goal' }, spStepper, pitMeta)),
     railWrap,
-    sparkBox);
+    sparkBox,
+    phaseFoot);
 
   // Equipment Telemetry Strip (above main grill temp): Fan | Auger | Igniter | P-Mode (when active) | Hopper (right-most)
   const makeStat = (label, key, asBtn = false) => {
@@ -430,29 +437,65 @@ export function renderHome(view) {
       holdAt(s, holdLike, false, picked);
     };
 
-    // Meta line: mode countdown (Startup / Shutdown), setpoint ETA countdown, or cook elapsed
-    const metaBits = [];
+    // Keep top meta line ultra-clean (no timer soup): only brief status tags when relevant
     const modeRem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
-    if (s.mode === 'Shutdown') {
-      metaBits.push(modeRem > 0 ? `Shutting down · ${fmtDur(modeRem)}` : 'Shutting down');
-    } else if (s.mode === 'Startup' || s.mode === 'Relight') {
-      const lbl = s.mode === 'Relight' ? 'Relighting' : 'Starting up';
-      metaBits.push(modeRem > 0 ? `${lbl} · ${fmtDur(modeRem)}` : lbl);
-      if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
-        metaBits.push(`Est. ${fmtDur(Math.round(s.setpoint_eta_s))} to ${fmtTemp(sp)}°`);
-      }
-    } else if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
-      metaBits.push(`Est. ${fmtDur(Math.round(s.setpoint_eta_s))} to ${fmtTemp(sp)}°`);
-    } else if (s.mode === 'Hold' && t != null && sp > 0) {
-      if (Math.abs(t - sp) <= (isC ? 3 : 5)) metaBits.push('At setpoint');
-    } else if (s.mode === 'Monitor') {
-      metaBits.push('Monitor mode');
-    } else if (s.mode === 'Stop') {
-      metaBits.push('Ready');
-    }
-    if (s.cook_elapsed > 0 && s.mode !== 'Shutdown') metaBits.push(fmtDur(s.cook_elapsed));
+    const metaBits = [];
     if (s.lid_open) metaBits.push('Lid open');
+    else if (s.mode === 'Monitor') metaBits.push('Monitor mode');
+    else if (s.mode === 'Stop') metaBits.push('Ready');
     setText(pitMeta, metaBits.join(' · '));
+    pitMeta.hidden = !metaBits.length;
+
+    // Option 3 Phase Progress Footer under the trend graph:
+    // Pops down for Startup/Relight countdown (+ Est. to setpoint), Shutdown countdown,
+    // or whenever Hold is climbing to a new setpoint.
+    const climbingToSp = holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5);
+    if (climbingToSp) {
+      if (climbTargetSp !== sp || climbStartTemp == null) { climbTargetSp = sp; climbStartTemp = t; }
+    } else {
+      climbTargetSp = 0; climbStartTemp = null;
+    }
+    const isSu = s.mode === 'Startup' || s.mode === 'Relight';
+    const isSd = s.mode === 'Shutdown';
+    const showPhase = isSu || isSd || (s.mode === 'Hold' && climbingToSp);
+    phaseFoot.hidden = !showPhase;
+    if (showPhase) {
+      const etaSec = climbingToSp ? Math.max(1, Math.round(s.setpoint_eta_s)) : 0;
+      const pk = `${s.mode}|${modeRem}|${etaSec}|${sp}|${t != null ? Math.round(t) : ''}`;
+      if (pk !== lastPhaseKey) {
+        lastPhaseKey = pk;
+        phaseFoot.className = `cg-phase-foot${isSd ? ' cool' : ''}`;
+        if (isSu) {
+          const total = Math.max(1, s.timers?.startup_duration || 300);
+          const pct = modeRem > 0 ? Math.max(4, Math.min(100, ((total - modeRem) / total) * 100)) : 100;
+          const lbl = s.mode === 'Relight' ? 'Relighting' : 'Starting up';
+          phaseFoot.replaceChildren(...[
+            el('div', { class: 'cg-pf-left' },
+              el('div', { class: 'cg-pf-status' }, lbl, modeRem > 0 ? el('span', {}, fmtDur(modeRem)) : null),
+              el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))),
+            etaSec > 0 ? el('div', { class: 'cg-pf-right' },
+              el('div', { class: 'cg-pf-kv' }, el('small', {}, `Est. ${fmtTemp(sp)}°`), el('strong', {}, fmtDur(etaSec)))) : null,
+          ].filter(Boolean));
+        } else if (isSd) {
+          const total = Math.max(1, s.timers?.shutdown_duration || 240);
+          const pct = modeRem > 0 ? Math.max(4, Math.min(100, ((total - modeRem) / total) * 100)) : 100;
+          phaseFoot.replaceChildren(
+            el('div', { class: 'cg-pf-left' },
+              el('div', { class: 'cg-pf-status' }, 'Shutting down', modeRem > 0 ? el('span', {}, fmtDur(modeRem)) : null),
+              el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))));
+        } else {
+          // Hold climbing to a new setpoint
+          const base = climbStartTemp != null ? climbStartTemp : (isC ? 20 : 70);
+          const pct = Math.max(6, Math.min(98, ((t - base) / Math.max(1, sp - base)) * 100));
+          phaseFoot.replaceChildren(
+            el('div', { class: 'cg-pf-left' },
+              el('div', { class: 'cg-pf-status' }, `Heating to ${fmtTemp(sp)}°`, el('span', {}, fmtDur(etaSec))),
+              el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))),
+            el('div', { class: 'cg-pf-right' },
+              el('div', { class: 'cg-pf-kv' }, el('small', {}, 'Est. Ready'), el('strong', {}, fmtTime(Date.now() / 1000 + etaSec)))));
+        }
+      }
+    } else lastPhaseKey = '';
 
     // Rail fill & future setpoint pin
     const toPct = (v) => Math.max(0, Math.min(100, ((v - railMin) / (railMax - railMin)) * 100));
