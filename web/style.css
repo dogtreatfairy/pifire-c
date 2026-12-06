@@ -1882,7 +1882,7 @@ html[data-page="cook"] main.view > :first-child {
   margin-bottom: 2px;
 }
 .cg-chamber-temp {
-  font-size: clamp(44px, 12vw, 56px);
+  font-size: clamp(38px, 11vw, 52px);
   font-weight: 700;
   line-height: .95;
   letter-spacing: -.03em;
@@ -1890,6 +1890,7 @@ html[data-page="cook"] main.view > :first-child {
   color: var(--text);
   display: inline-flex;
   align-items: baseline;
+  white-space: nowrap;
 }
 .cg-chamber-temp.muted { color: var(--muted); }
 .cg-chamber-temp small {
@@ -2067,7 +2068,7 @@ button.cg-tile { cursor: pointer; }
 .cg-probe-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 
 .cg-pcard {
-  background: var(--surface);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--text) 3%, var(--surface)) 0%, var(--surface) 100%);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   padding: 11px 12px 10px;
@@ -2082,7 +2083,8 @@ button.cg-tile { cursor: pointer; }
   transition: border-color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease);
 }
 .cg-pcard.has-target {
-  border-color: color-mix(in oklab, var(--accent) 32%, var(--line));
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 7%, var(--surface)) 0%, var(--surface) 100%);
+  border-color: color-mix(in oklab, var(--accent) 34%, var(--line));
 }
 .cg-pcard.invalid .cg-ptemp { color: var(--muted); }
 .cg-pcard-head {
@@ -2093,8 +2095,10 @@ button.cg-tile { cursor: pointer; }
   min-width: 0;
 }
 .cg-pname {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2110,29 +2114,36 @@ button.cg-tile { cursor: pointer; }
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 .cg-ptemp {
-  font-size: 32px;
+  font-size: clamp(24px, 7.2vw, 32px);
   font-weight: 700;
   line-height: 1;
   letter-spacing: -.03em;
   font-variant-numeric: tabular-nums;
   color: var(--text);
+  white-space: nowrap;
+  flex: none;
 }
-.cg-probe-grid.cols-3 .cg-ptemp { font-size: 26px; }
+.cg-probe-grid.cols-3 .cg-ptemp { font-size: clamp(19px, 5.2vw, 24px); }
 .cg-ptemp small {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
   margin-left: 1px;
 }
+.cg-probe-grid.cols-3 .cg-ptemp small { font-size: 10px; }
 .cg-peta {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--accent-ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .cg-pbar {
   height: 4px;
@@ -2180,8 +2191,13 @@ button.cg-tile { cursor: pointer; }
 .cg-pcard.hit-over { --hitc: var(--accent); --hitink: var(--on-accent); }
 .cg-pcard.hit-way { --hitc: var(--danger); --hitink: var(--on-danger); }
 .cg-pcard.alert, .cg-pcard.hit.alert { --hitc: var(--accent); --hitink: var(--on-accent); border-color: var(--hitc); animation: pf-hit 1.5s steps(1, end) infinite; }
-.cg-pcard.hit .cg-ptemp, .cg-pcard.hit .cg-pname, .cg-pcard.hit .cg-pgoal, .cg-pcard.hit .cg-peta, .cg-pcard.hit .cg-pstep,
-.cg-pcard.alert .cg-ptemp, .cg-pcard.alert .cg-pname, .cg-pcard.alert .cg-pgoal, .cg-pcard.alert .cg-peta, .cg-pcard.alert .cg-pstep { color: inherit; }
+.cg-pcard.hit .cg-ptemp, .cg-pcard.hit .cg-ptemp small, .cg-pcard.hit .cg-pname, .cg-pcard.hit .cg-pgoal, .cg-pcard.hit .cg-peta, .cg-pcard.hit .cg-pstep,
+.cg-pcard.alert .cg-ptemp, .cg-pcard.alert .cg-ptemp small, .cg-pcard.alert .cg-pname, .cg-pcard.alert .cg-pgoal, .cg-pcard.alert .cg-peta, .cg-pcard.alert .cg-pstep,
+.cg-pcard.hit .ic.bt, .cg-pcard.alert .ic.bt, .cg-pcard.hit .sig, .cg-pcard.alert .sig, .cg-pcard.hit .batt, .cg-pcard.alert .batt { color: inherit; }
+.cg-pcard.hit .batt, .cg-pcard.alert .batt { border-color: currentColor; background: transparent; }
+.cg-pcard.hit .batt::after, .cg-pcard.alert .batt::after, .cg-pcard.hit .sig i.on, .cg-pcard.alert .sig i.on { background: currentColor; }
+.cg-pcard.hit .sig i:not(.on), .cg-pcard.alert .sig i:not(.on) { background: currentColor; opacity: .3; }
+@media (prefers-reduced-motion: reduce) { .cg-pcard.hit, .cg-pcard.alert { animation: none !important; background: var(--hitc); color: var(--hitink); } }
 
 /* Bottom Pinned Primary Action Dock on Home (Cyber Grills style) */
 .cg-dock {
@@ -2802,15 +2818,13 @@ button.cg-tile { cursor: pointer; }
 
 
 /* =====================================================================
-   EQUIPMENT TELEMETRY BAR (Read-only status monitors, NOT buttons)
+   EQUIPMENT TELEMETRY BAR (High-clarity active status monitors)
    ===================================================================== */
 .cg-telemetry {
   display: flex;
-  align-items: center;
+  align-items: stretch;
+  gap: 5px;
   background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  padding: 6px 4px;
   flex: none;
 }
 .cg-tstat {
@@ -2820,12 +2834,20 @@ button.cg-tile { cursor: pointer; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 2px 4px;
-  border-left: 1px solid var(--line);
+  gap: 3px;
+  padding: 6px 5px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
   user-select: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
 }
-.cg-tstat:first-child { border-left: 0; }
+button.cg-tstat.interactive {
+  cursor: pointer;
+  font: inherit;
+  border-style: dashed;
+  border-color: var(--line2);
+}
 .cg-tstat-top {
   display: inline-flex;
   align-items: center;
@@ -2837,28 +2859,73 @@ button.cg-tile { cursor: pointer; }
   color: var(--muted);
 }
 .cg-led {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--line2);
   flex: none;
   transition: background-color 150ms ease, box-shadow 150ms ease;
 }
-.cg-tstat.on .cg-led { background: var(--accent); box-shadow: 0 0 6px color-mix(in oklab, var(--accent) 65%, transparent); }
-.cg-tstat.on.ok .cg-led { background: var(--ok); box-shadow: 0 0 6px color-mix(in oklab, var(--ok) 65%, transparent); }
-.cg-tstat.on.info .cg-led { background: var(--info); box-shadow: 0 0 6px color-mix(in oklab, var(--info) 65%, transparent); }
-.cg-tstat.low .cg-led { background: var(--warn); }
-.cg-tstat.crit .cg-led { background: var(--danger); }
+.cg-tstat.on {
+  background: color-mix(in oklab, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--line));
+}
+.cg-tstat.on.ok {
+  background: color-mix(in oklab, var(--ok) 18%, var(--surface));
+  border-color: color-mix(in oklab, var(--ok) 60%, var(--line));
+}
+.cg-tstat.on.info {
+  background: color-mix(in oklab, var(--info) 18%, var(--surface));
+  border-color: color-mix(in oklab, var(--info) 60%, var(--line));
+}
+.cg-tstat.on .cg-led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.cg-tstat.on.ok .cg-led { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.cg-tstat.on.info .cg-led { background: var(--info); box-shadow: 0 0 8px var(--info); }
 .cg-tstat-val {
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .03em;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.cg-tstat.on .cg-tstat-val { color: var(--text); }
-.cg-tstat.low .cg-tstat-val { color: var(--warn-ink); }
-.cg-tstat.crit .cg-tstat-val { color: var(--danger-ink); }
+.cg-tstat.on .cg-tstat-val { color: var(--accent-ink); }
+.cg-tstat.on.ok .cg-tstat-val { color: var(--ok-ink); }
+.cg-tstat.on.info .cg-tstat-val { color: var(--info-ink); }
+.cg-tstat.on .cg-tstat-top { color: var(--text); }
+
+/* Reimagined Hopper Fuel Gauge (right-most, never grayed out when pellets present) */
+.cg-tstat.hopper {
+  flex: 1.25 1 0;
+  align-items: stretch;
+  padding: 6px 8px;
+  gap: 5px;
+}
+.cg-tstat.hopper .cg-tstat-top {
+  justify-content: space-between;
+  width: 100%;
+}
+.cg-tstat.hopper.ok .cg-tstat-val { color: var(--ok-ink); }
+.cg-tstat.hopper.low { border-color: color-mix(in oklab, var(--warn) 55%, var(--line)); }
+.cg-tstat.hopper.low .cg-tstat-val { color: var(--warn-ink); }
+.cg-tstat.hopper.crit { border-color: color-mix(in oklab, var(--danger) 65%, var(--line)); background: color-mix(in oklab, var(--danger) 12%, var(--surface)); }
+.cg-tstat.hopper.crit .cg-tstat-val { color: var(--danger-ink); }
+.cg-hop-bar {
+  height: 6px;
+  width: 100%;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  overflow: hidden;
+}
+.cg-hop-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--ok);
+  transition: width 300ms ease, background-color 200ms ease;
+}
+.cg-tstat.hopper.low .cg-hop-bar > i { background: var(--warn); }
+.cg-tstat.hopper.crit .cg-hop-bar > i { background: var(--danger); }
 
 /* Dedicated interactive Manual Output Switches shown ONLY in Monitor mode */
 .cg-manual-box {
@@ -2901,4 +2968,113 @@ button.cg-tile { cursor: pointer; }
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
+}
+
+/* Integrated Compact Cooking Timer Strip on Cook/Home */
+.cg-htimer {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+.cg-htimer.running {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 8%, var(--surface)) 0%, var(--surface) 100%);
+}
+.cg-htimer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cg-htimer-l {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.cg-htimer-l .ic { width: 15px; height: 15px; color: var(--accent-ink); flex: none; }
+.cg-htimer-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-htimer-clock {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  line-height: 1;
+}
+.cg-htimer-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+.cg-htimer-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.cg-ht-btn {
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+}
+.cg-ht-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.cg-ht-btn.danger { color: var(--danger-ink); border-color: color-mix(in oklab, var(--danger) 40%, var(--line)); padding: 5px 7px; }
+.cg-ht-btn .ic { width: 13px; height: 13px; }
+.cg-htimer-track {
+  height: 3px;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  overflow: hidden;
+}
+.cg-htimer-track > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transition: width 300ms linear;
+}
+
+/* Probe Alert Acknowledge Banner on Probe Detail Screen */
+.cg-alert-ack {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: var(--r-md);
+  padding: 11px 13px;
+  font-weight: 700;
+}
+.cg-alert-ack button {
+  background: rgba(0, 0, 0, 0.22);
+  color: inherit;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cg-pview-dock {
+  margin-top: 4px;
 }

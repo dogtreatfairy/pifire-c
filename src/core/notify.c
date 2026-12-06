@@ -511,6 +511,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		 * when the probe falls back below it by a couple of degrees, so a probe pulled out and put
 		 * back does not re-announce, but a genuinely new cook does. */
 		load_steps(p, units);
+		const pf_notify_step *next_st = NULL;
 		for (int k = 0; k < p->nsteps; k++) {
 			pf_notify_step *st = &p->steps[k];
 			if (!st->fired && cooking && t >= st->temp_c) {
@@ -519,14 +520,23 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				/* the panel flashes the step itself -- Flip, Spritz, Wrap -- over the probe and its reading */
 				pf_alarms_flash_probe_code("Probe_Step", p->label, name, st->name);
 			} else if (st->fired && t < st->temp_c - pf_delta_to_c(2, units)) st->fired = false;
+			if (!st->fired && (!next_st || st->temp_c < next_st->temp_c)) next_st = st;
 		}
+		if (next_st) pf_strlcpy(p->next_step, next_st->name, sizeof p->next_step);
+		else { p->next_step[0] = 0; p->eta_step_s = -1; }
 		if (p->limit_high_c > 0) {
-			if (t > p->limit_high_c && !p->high_tripped) { p->high_tripped = true; pf_events_emit("Probe_Temp_Limit_Alarm", "High Temperature Alarm", "%s %.0f%s · Limit %.0f%s", name, pf_from_c(t, units), u, pf_from_c(p->limit_high_c, units), u); }
-			else if (t <= p->limit_high_c - pf_delta_to_c(2, units)) p->high_tripped = false;
+			if (t > p->limit_high_c && !p->high_tripped) {
+				p->high_tripped = true;
+				pf_events_emit("Probe_Temp_Limit_Alarm", "High Temperature Alarm", "%s %.0f%s · Limit %.0f%s", name, pf_from_c(t, units), u, pf_from_c(p->limit_high_c, units), u);
+				pf_alarms_flash_probe_code("Probe_Temp_Limit_Alarm", p->label, name, "HIGH");
+			} else if (t <= p->limit_high_c - pf_delta_to_c(2, units)) p->high_tripped = false;
 		}
 		if (p->limit_low_c > 0 && cooking) {
-			if (t < p->limit_low_c && !p->low_tripped) { p->low_tripped = true; pf_events_emit("Probe_Temp_Limit_Alarm", "Low Temperature Alarm", "%s %.0f%s · Limit %.0f%s", name, pf_from_c(t, units), u, pf_from_c(p->limit_low_c, units), u); }
-			else if (t >= p->limit_low_c + pf_delta_to_c(2, units)) p->low_tripped = false;
+			if (t < p->limit_low_c && !p->low_tripped) {
+				p->low_tripped = true;
+				pf_events_emit("Probe_Temp_Limit_Alarm", "Low Temperature Alarm", "%s %.0f%s · Limit %.0f%s", name, pf_from_c(t, units), u, pf_from_c(p->limit_low_c, units), u);
+				pf_alarms_flash_probe_code("Probe_Temp_Limit_Alarm", p->label, name, "LOW");
+			} else if (t >= p->limit_low_c + pf_delta_to_c(2, units)) p->low_tripped = false;
 		}
 	}
 

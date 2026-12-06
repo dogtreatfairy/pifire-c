@@ -1,5 +1,5 @@
 import { PF, el, api, cmd, onStatus, fmtTemp, degUnit, fmtDur, tuneLive, numberDialog, dialog, confirmDialog, patchSettings, toast } from '../app.js';
-import { stepControls, openProbe } from './cook.js';
+import { stepControls, openProbe, timerDialog } from './cook.js';
 import { btIcon, sigBars, fmtEta, battIcon } from './probes.js';
 import { icon as lucide, MODE_ICON } from '../icons.js';
 
@@ -50,14 +50,27 @@ function primeMenu() {
     el('button', { class: 'btn ghost block', type: 'button', onclick: () => close() }, 'Cancel')));
 }
 
-function smokeMenu(s) {
+function pmodePicker(s) {
   const cur = PF.settings?.cycle_data?.PMode ?? 2;
-  return dialog((close) => el('div', {}, el('h3', {}, s.s_plus ? 'Smoke+' : 'Smoke'),
-    el('button', { class: 'btn block', type: 'button', style: 'margin-bottom:12px', onclick: async () => { close(); const to = !s.s_plus; if (await confirmDialog(to ? 'Switch to Smoke+?' : 'Switch to Smoke?', to ? 'Fan cycles on and off for more smoke.' : 'Fan runs continuously.', to ? 'Smoke+' : 'Smoke')) cmd({ cmd: 'smoke_plus', enabled: to }); } }, s.s_plus ? 'Switch to Smoke' : 'Switch to Smoke+'),
-    el('div', { class: 'help' }, `P-Mode · Current ${cur} · Higher: less feed, more smoke`),
-    el('div', { class: 'presets pad' }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n) => el('button', { class: `btn ${n === cur ? 'primary' : ''}`, type: 'button', style: n === 0 ? 'grid-column:2' : null, onclick: async () => { close(); try { await patchSettings('cycle_data', { PMode: n }); toast(`P-Mode ${n}`); } catch (e) { toast(e.message, true); } } }, String(n)))),
+  return dialog((close) => el('div', {},
+    el('h3', {}, 'P-Mode'),
+    s.mode === 'Smoke' ? el('button', { class: 'btn block', type: 'button', style: 'margin-bottom:12px', onclick: async () => {
+      close();
+      const to = !s.s_plus;
+      if (await confirmDialog(to ? 'Switch to Smoke+?' : 'Switch to Smoke?', to ? 'Fan cycles on and off for more smoke.' : 'Fan runs continuously.', to ? 'Smoke+' : 'Smoke')) {
+        cmd({ cmd: 'smoke_plus', enabled: to });
+      }
+    } }, s.s_plus ? 'Switch to Smoke' : 'Switch to Smoke+') : null,
+    el('div', { class: 'help' }, `Current P${cur} · Higher = less feed, more smoke`),
+    el('div', { class: 'presets pad' }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
+      el('button', {
+        class: `btn ${n === cur ? 'primary' : ''}`, type: 'button',
+        onclick: async () => { close(); try { await patchSettings('cycle_data', { PMode: n }); toast(`P-Mode ${n}`); } catch (e) { toast(e.message, true); } },
+      }, `P${n}`))),
     el('button', { class: 'btn ghost block', type: 'button', onclick: () => close() }, 'Cancel')));
 }
+
+function smokeMenu(s) { return pmodePicker(s); }
 
 const shutdown = (s) => dialog((close) => el('div', {}, el('h3', {}, 'Stop Cooking?'),
   el('p', { class: 'muted' }, `End Cook runs the fan for ${fmtDur(s.timers.shutdown_duration)} to cool the pot. Emergency Stop cuts all outputs immediately.`),
@@ -191,7 +204,7 @@ function drawPitSparkline(svgBox, pts, setpoint, curTemp) {
   </svg>`;
 }
 
-function buildDock(s) {
+export function buildDock(s) {
   const u = degUnit();
   const pm = PF.settings?.cycle_data?.PMode ?? 2;
   const btn = (cls, ic, label, onclick, opts = {}) => el('button', {
@@ -284,10 +297,10 @@ export function renderHome(view) {
     railWrap,
     sparkBox);
 
-  // Read-only Equipment Telemetry Strip (clearly status monitors, NOT buttons/probes)
-  const makeStat = (label, key) => {
-    const val = el('span', { class: 'cg-tstat-val' }, 'Off');
-    const item = el('div', { class: 'cg-tstat', 'data-k': key },
+  // Equipment Telemetry Strip (above main grill temp): Fan | Auger | Igniter | P-Mode (when active) | Hopper (right-most)
+  const makeStat = (label, key, asBtn = false) => {
+    const val = el('span', { class: 'cg-tstat-val' }, 'OFF');
+    const item = el(asBtn ? 'button' : 'div', { class: `cg-tstat${asBtn ? ' interactive' : ''}`, ...(asBtn ? { type: 'button' } : {}), 'data-k': key },
       el('span', { class: 'cg-tstat-top' }, el('i', { class: 'cg-led' }), el('span', {}, label)),
       val);
     return { item, val };
@@ -295,14 +308,23 @@ export function renderHome(view) {
   const sFan = makeStat('Fan', 'fan');
   const sAug = makeStat('Auger', 'auger');
   const sIgn = makeStat('Igniter', 'igniter');
-  const sHop = makeStat('Hopper', 'hopper');
-  const sPmd = makeStat('P-Mode', 'pmode');
+  const sPmd = makeStat('P-Mode', 'pmode', true);
+  const hopFill = el('i', { style: 'width:0%' });
+  const hopVal = el('span', { class: 'cg-tstat-val' }, '—');
+  const hopItem = el('div', { class: 'cg-tstat hopper', 'data-k': 'hopper' },
+    el('span', { class: 'cg-tstat-top' }, el('span', {}, 'Hopper'), hopVal),
+    el('div', { class: 'cg-hop-bar' }, hopFill));
+  const sHop = { item: hopItem, val: hopVal, fill: hopFill };
   const telemetryBar = el('div', { class: 'cg-telemetry', 'aria-label': 'Equipment status' },
-    sFan.item, sAug.item, sIgn.item, sHop.item, sPmd.item);
+    sFan.item, sAug.item, sIgn.item, sPmd.item, sHop.item);
 
   // Interactive Manual Output controls — ONLY visible in Monitor mode
   const manualBox = el('div', { class: 'cg-manual-box', hidden: true });
   const statusStrip = el('div', { class: 'cg-status-strip', hidden: true });
+
+  // Compact Cooking Timer Strip integrated directly into the main Cook page
+  const timerBar = el('div', { class: 'cg-htimer' });
+  let lastTimerKey = '';
 
   // Probes Grid
   const probesHdr = el('div', { class: 'cg-sec-hdr' }, el('span', {}, 'Food Probes'));
@@ -313,7 +335,7 @@ export function renderHome(view) {
   const dock = el('div', { class: 'cg-dock' });
 
   view.append(el('div', { class: 'cg-home' },
-    chamberCard, telemetryBar, manualBox, statusStrip, probesHdr, probeGrid, dock));
+    telemetryBar, manualBox, chamberCard, statusStrip, timerBar, probesHdr, probeGrid, dock));
 
   let pelletBrand = '';
   api('/pellets').then((p) => { pelletBrand = p.current?.brand || ''; }).catch(() => {});
@@ -394,7 +416,7 @@ export function renderHome(view) {
     if (holdLike && s.setpoint_eta_s > 0 && t != null && sp - t > (isC ? 3 : 5)) {
       metaBits.push(`≈ ${s.setpoint_eta_s >= 3600 ? `${(s.setpoint_eta_s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s.setpoint_eta_s / 60))}m`} to ${fmtTemp(sp)}°`);
     } else if ((s.mode === 'Startup' || s.mode === 'Relight') && s.smartstart?.active) {
-      metaBits.push(s.smartstart.proven ? 'Ignition proven' : 'Proving ignition');
+      metaBits.push('Starting up');
     } else if (s.mode === 'Hold' && t != null && sp > 0) {
       const diff = Math.round(t - sp);
       metaBits.push(Math.abs(diff) <= (isC ? 3 : 5) ? 'At target' : `${diff > 0 ? '+' : ''}${diff}${u}`);
@@ -421,38 +443,45 @@ export function renderHome(view) {
     if (sp > 0) {
       const spPct = toPct(sp);
       railPin.style.left = `${spPct.toFixed(1)}%`;
-      setText(pinLbl, `Goal ${fmtTemp(sp)}°`);
+      setText(pinLbl, `Set ${fmtTemp(sp)}°`);
     }
 
-    setText(sparkMeta, sp > 0 ? `Goal ${fmtTemp(sp)}${u} · 30m` : 'Last 30m');
+    setText(sparkMeta, sp > 0 ? `Set ${fmtTemp(sp)}${u} · 30m` : 'Last 30m');
     drawPitSparkline(sparkSvg, sparkPts, sp, t);
 
-    // Read-only Equipment Telemetry Strip
+    // Equipment Telemetry Strip (Fan | Auger | Igniter | P-Mode when active | Hopper right-most)
     const mon = s.mode === 'Monitor';
     const fanOn = !!s.outputs.fan;
     const augOn = !!s.outputs.auger;
     const ignOn = !!s.outputs.igniter;
     const pm = PF.settings?.cycle_data?.PMode ?? 2;
+    const showPmode = s.mode === 'Smoke' || s.mode === 'Startup' || s.mode === 'Relight';
 
     sFan.item.className = `cg-tstat${fanOn ? ' on ok' : ''}`;
-    setText(sFan.val, fanOn ? (PF.settings?.platform?.dc_fan ? `${s.outputs.fan_pct}%` : 'On') : 'Off');
+    setText(sFan.val, fanOn ? (PF.settings?.platform?.dc_fan ? `${s.outputs.fan_pct}%` : 'ON') : 'OFF');
 
     sAug.item.className = `cg-tstat${augOn ? ' on info' : ''}`;
-    setText(sAug.val, augOn ? 'Feed' : 'Off');
+    setText(sAug.val, augOn ? 'ON' : 'OFF');
 
     sIgn.item.className = `cg-tstat${ignOn ? ' on' : ''}`;
-    setText(sIgn.val, ignOn ? 'Lit' : 'Off');
+    setText(sIgn.val, ignOn ? 'ON' : 'OFF');
+
+    sPmd.item.hidden = !showPmode;
+    if (showPmode) {
+      sPmd.item.className = `cg-tstat interactive${s.mode === 'Smoke' ? ' on' : ''}`;
+      setText(sPmd.val, s.s_plus ? `P${pm}+` : `P${pm}`);
+      sPmd.item.onclick = () => pmodePicker(s);
+    }
 
     sHop.item.hidden = !(s.hopper_pct >= 0);
     if (s.hopper_pct >= 0) {
-      const low = s.hopper_pct <= 20, crit = s.hopper_pct <= 10;
-      sHop.item.className = `cg-tstat${crit ? ' crit' : low ? ' low' : ''}`;
-      setText(sHop.val, `${s.hopper_pct}%`);
+      const pct = Math.max(0, Math.min(100, s.hopper_pct));
+      const lvl = pct <= 10 ? 'crit' : pct <= 25 ? 'low' : 'ok';
+      sHop.item.className = `cg-tstat hopper ${lvl}`;
+      setText(sHop.val, `${pct}%`);
+      sHop.fill.style.width = `${pct}%`;
       sHop.item.title = pelletBrand ? `Hopper · ${pelletBrand}` : 'Hopper';
     }
-
-    sPmd.item.className = `cg-tstat${s.mode === 'Smoke' ? ' on' : ''}`;
-    setText(sPmd.val, s.s_plus ? `P${pm}+` : `P${pm}`);
 
     // Dedicated interactive Manual Output controls ONLY in Monitor mode
     manualBox.hidden = !mon;
@@ -498,6 +527,47 @@ export function renderHome(view) {
         el('span', { class: 'muted' }, det || `${tn.setpoint}${u} · ${tn.step}/${tn.steps}`));
     } else {
       statusStrip.hidden = true;
+    }
+
+    // Integrated Cooking Timer Strip
+    const tm = s.timer || {};
+    const tRun = !!tm.running;
+    const tPaused = !!tm.paused;
+    const tRem = Math.max(0, Math.round(tm.remaining || 0));
+    const tDur = Math.max(1, Math.round(tm.duration || 1));
+    const tk = `${tRun}|${tPaused}|${tRun ? tRem : 0}|${tDur}`;
+    if (tk !== lastTimerKey) {
+      lastTimerKey = tk;
+      timerBar.classList.toggle('running', tRun);
+      timerBar.classList.toggle('paused', tPaused);
+      if (tRun) {
+        const pct = Math.max(0, Math.min(100, ((tDur - tRem) / tDur) * 100));
+        timerBar.replaceChildren(
+          el('div', { class: 'cg-htimer-top' },
+            el('div', { class: 'cg-htimer-l' },
+              lucide('timer', 'ic'),
+              el('span', { class: 'cg-htimer-clock' }, fmtDur(tRem)),
+              el('span', { class: 'cg-htimer-sub' }, tPaused ? 'Paused' : 'Remaining')),
+            el('div', { class: 'cg-htimer-btns' },
+              el('button', { class: 'cg-ht-btn', type: 'button', onclick: () => cmd({ cmd: 'timer', op: tPaused ? 'resume' : 'pause' }) }, tPaused ? 'Resume' : 'Pause'),
+              el('button', { class: 'cg-ht-btn', type: 'button', onclick: () => cmd({ cmd: 'timer', op: 'start', seconds: tRem + 300, after: tm.after || 0 }) }, '+5m'),
+              el('button', { class: 'cg-ht-btn danger', type: 'button', 'aria-label': 'Cancel timer', onclick: () => cmd({ cmd: 'timer', op: 'cancel' }) }, lucide('x', 'ic')))),
+          el('div', { class: 'cg-htimer-track' }, el('i', { style: `width:${pct.toFixed(1)}%` })));
+      } else {
+        const quickStart = (mins) => { cmd({ cmd: 'timer', op: 'start', seconds: mins * 60, after: 0 }); toast(`Timer set for ${mins}m`); };
+        timerBar.replaceChildren(
+          el('div', { class: 'cg-htimer-top' },
+            el('div', { class: 'cg-htimer-l' },
+              lucide('timer', 'ic'),
+              el('span', { class: 'cg-htimer-lbl' }, 'Timer')),
+            el('div', { class: 'cg-htimer-btns' },
+              el('button', { class: 'cg-ht-btn', type: 'button', onclick: () => quickStart(15) }, '15m'),
+              el('button', { class: 'cg-ht-btn', type: 'button', onclick: () => quickStart(30) }, '30m'),
+              el('button', { class: 'cg-ht-btn primary', type: 'button', onclick: async () => {
+                const r = await timerDialog();
+                if (r) { cmd({ cmd: 'timer', op: 'start', ...r }); toast('Timer started'); }
+              } }, 'Set'))));
+      }
     }
 
     // Food Probes Grid

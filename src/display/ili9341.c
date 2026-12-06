@@ -793,9 +793,13 @@ static void focus_act(tft_t *t, const char *mode)
 	if (f == PF_FOCUS_TIMER) { pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_TIMER); return; }
 	if (f == PF_FOCUS_SETPOINT && !strcmp(mode, "Smoke")) { open_pmode(t); return; }
 	if (f == PF_FOCUS_SETPOINT) {
-		/* the pit's number is the set point: in Hold it changes it, from anywhere else it starts
-		 * a hold there. Smoke has no set point; there it is the P-mode, above. */
-		open_temp(t, PF_ACT_HOLD, "HOLD", !strcmp(mode, "Hold") ? "Set" : "Start",
+		if (!strcmp(mode, "Error")) { pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_MODE); return; }
+		if (!strcmp(mode, "Stop") || !strcmp(mode, "Monitor") || !strcmp(mode, "Shutdown")) {
+			pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_STARTUP);
+			return;
+		}
+		/* in Hold / Startup / Relight, pressing the setpoint edits the target temperature */
+		open_temp(t, PF_ACT_HOLD, "SETPOINT", "Set",
 		          pf_json_num(t->status, "setpoint", 0) > 0 ? pf_json_num(t->status, "setpoint", 0) : pf_set_num("startup.start_to_mode.primary_setpoint", 225));
 		return;
 	}

@@ -364,9 +364,10 @@ export async function renderProbes(view, opts = {}) {
           const valid = !!live?.valid;
           const has = live?.target > 0;
           const hit = has && valid && live.temp >= live.target;
-          card.classList.toggle('invalid', !valid);
-          card.classList.toggle('has-target', has);
-          card.classList.toggle('hit-done', hit);
+          const step = PF.units === 'C' ? 3 : 5;
+          const over = hit ? live.temp - live.target : 0;
+          const level = !hit ? '' : over >= 2 * step ? 'hit-way' : over >= step ? 'hit-over' : 'hit-done';
+          card.className = `cg-pcard${valid ? '' : ' invalid'}${has ? ' has-target' : ''}${hit ? ` hit ${level}` : ''}${live?.alert ? ' alert' : ''}`;
           tNum.textContent = valid ? fmtTemp(live.temp) : '—';
           tUnit.textContent = valid ? degUnit() : '';
 

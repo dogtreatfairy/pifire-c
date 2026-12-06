@@ -6,6 +6,7 @@ import { icon as lucide, MODE_ICON } from '../icons.js';
    See web/conditions.js and docs/design-language.md. */
 import { catalogue, condNode, describeNode, condIcon, OP_SYM, fmtSecs } from '../conditions.js';
 import { pickFoodProbes } from './probes.js';
+import { buildDock } from './home.js';
 
 /* Doneness presets, in °F and converted for °C users.
  *
@@ -408,103 +409,57 @@ export function probeSheet(label) {
         const isC = PF.units === 'C';
         const rng = { min: PF.settings?.safety?.min_target ?? (isC ? 71 : 160), max: PF.settings?.safety?.max_target ?? (isC ? 288 : 550) };
         const pitPresets = isC ? [80, 107, 120, 135, 150, 175, 205, 230, 260] : [180, 225, 250, 275, 300, 350, 400, 450, 500];
-        const holdLike = mode === 'Hold' || mode === 'Relight' || (mode === 'Startup' && st.next_mode === 'Hold');
+        const holdLike = mode === 'Hold' || ((mode === 'Startup' || mode === 'Relight') && st.next_mode === 'Hold');
         const curSp = st.setpoint > 0 ? st.setpoint : (PF.settings?.startup?.start_to_mode?.primary_setpoint || (isC ? 110 : 225));
         const applySp = (v) => {
           const clamped = Math.min(rng.max, Math.max(rng.min, v));
-          if (holdLike) cmd({ cmd: 'setpoint', setpoint: clamped });
-          else cmd({ cmd: 'mode', mode: 'Hold', setpoint: clamped });
+          cmd({ cmd: 'setpoint', setpoint: clamped });
           toast(`Setpoint ${clamped}${u}`);
           setTimeout(() => { drawBody(); drawChart(); }, 250);
         };
-        const endCook = async () => {
-          if (await confirmDialog('End Cook?', 'Runs the cool-down fan cycle to shut down the grill.', 'End Cook')) {
-            cmd({ cmd: 'mode', mode: 'Shutdown' }); setTimeout(drawBody, 250);
-          }
-        };
 
-        // Progressive Grill Lifecycle Controls (matches real grill state progression)
-        const modeActions = [];
-        if (mode === 'Stop') {
-          modeActions.push(
-            el('button', { class: 'btn primary block', type: 'button', onclick: () => {
-              cmd({ cmd: 'mode', mode: 'Hold', setpoint: curSp }); toast(`Starting → Hold ${fmtTemp(curSp)}${u}`); setTimeout(drawBody, 250);
-            } }, lucide('play', 'ic btn-ic'), el('span', {}, `Start → Hold ${fmtTemp(curSp)}${u}`)),
-            el('div', { class: 'cg-pview-tools' },
-              el('button', { class: 'btn', type: 'button', onclick: () => { cmd({ cmd: 'mode', mode: 'Smoke' }); toast('Starting → Smoke'); setTimeout(drawBody, 250); } },
-                lucide(MODE_ICON.Smoke, 'ic btn-ic'), el('span', {}, 'Start → Smoke')),
-              el('button', { class: 'btn', type: 'button', onclick: () => { cmd({ cmd: 'mode', mode: 'Monitor' }); toast('Monitor Mode'); setTimeout(drawBody, 250); } },
-                lucide('glasses', 'ic btn-ic'), el('span', {}, 'Monitor Mode'))));
-        } else if (mode === 'Monitor') {
-          modeActions.push(
-            el('div', { class: 'cg-pview-tools' },
-              el('button', { class: 'btn primary', type: 'button', onclick: () => { cmd({ cmd: 'mode', mode: 'Hold', setpoint: curSp }); setTimeout(drawBody, 250); } },
-                lucide('play', 'ic btn-ic'), el('span', {}, `Start → ${fmtTemp(curSp)}${u}`)),
-              el('button', { class: 'btn danger', type: 'button', onclick: () => { cmd({ cmd: 'stop' }); setTimeout(drawBody, 250); } },
-                lucide(MODE_ICON.Stop, 'ic btn-ic'), el('span', {}, 'Exit Monitor'))));
-        } else if (mode === 'Startup' || mode === 'Relight') {
-          modeActions.push(
-            el('div', { class: 'cg-pview-prompt' },
-              el('div', {}, el('strong', {}, mode === 'Relight' ? 'Relighting fire pot…' : 'Starting up…'),
-                el('div', {}, el('span', {}, st.smartstart?.proven ? 'Ignition proven · climbing to handover' : 'Proving ignition')))),
-            el('div', { class: 'cg-pview-tools' },
-              el('button', { class: 'btn', type: 'button', onclick: async () => {
-                if (await confirmDialog('Skip to Smoke?', 'Confirm the fire is lit.', 'Smoke')) { cmd({ cmd: 'mode', mode: 'Smoke', force: true }); setTimeout(drawBody, 250); }
-              } }, lucide(MODE_ICON.Smoke, 'ic btn-ic'), el('span', {}, 'Skip to Smoke')),
-              el('button', { class: 'btn danger', type: 'button', onclick: endCook },
-                lucide(MODE_ICON.Shutdown, 'ic btn-ic'), el('span', {}, 'End Cook'))));
-        } else if (mode === 'Smoke') {
-          modeActions.push(
-            el('div', { class: 'cg-pview-tools' },
-              el('button', { class: 'btn primary', type: 'button', onclick: () => applySp(curSp) },
-                lucide(MODE_ICON.Hold, 'ic btn-ic'), el('span', {}, `Switch to Hold ${fmtTemp(curSp)}${u}`)),
-              el('button', { class: 'btn danger', type: 'button', onclick: endCook },
-                lucide(MODE_ICON.Shutdown, 'ic btn-ic'), el('span', {}, 'End Cook'))));
-        } else if (mode === 'Hold') {
-          modeActions.push(
-            el('div', { class: 'cg-pview-tools' },
-              el('button', { class: 'btn', type: 'button', onclick: () => { cmd({ cmd: 'mode', mode: 'Smoke' }); toast('Switched to Smoke'); setTimeout(drawBody, 250); } },
-                lucide(MODE_ICON.Smoke, 'ic btn-ic'), el('span', {}, 'Switch to Smoke')),
-              el('button', { class: 'btn danger', type: 'button', onclick: endCook },
-                lucide(MODE_ICON.Shutdown, 'ic btn-ic'), el('span', {}, 'End Cook'))));
+        // Contextual status notice only for transitional/fault states
+        if (mode === 'Startup' || mode === 'Relight') {
+          bodySlot.append(el('div', { class: 'cg-pview-prompt' },
+            el('div', {}, el('strong', {}, mode === 'Relight' ? 'Relighting…' : 'Starting up…'),
+              el('div', {}, el('span', {}, st.smartstart?.proven ? 'Fire lit · warming up' : 'Starting up')))));
         } else if (mode === 'Shutdown') {
-          modeActions.push(
-            el('div', { class: 'cg-pview-prompt' },
-              el('div', {}, el('strong', {}, 'Shutting down…'), el('div', {}, el('span', {}, 'Fan running to cool the fire pot')))),
-            el('button', { class: 'btn danger block', type: 'button', onclick: async () => {
-              if (await confirmDialog('Emergency Stop?', 'Cuts all outputs immediately.', 'Stop Now', true)) { cmd({ cmd: 'stop' }); setTimeout(drawBody, 250); }
-            } }, lucide(MODE_ICON.Stop, 'ic btn-ic'), el('span', {}, 'Emergency Stop')));
-        } else if (mode === 'Error') {
-          modeActions.push(
-            el('button', { class: 'btn danger block', type: 'button', onclick: () => { cmd({ cmd: 'stop' }); setTimeout(drawBody, 250); } },
-              lucide(MODE_ICON.Stop, 'ic btn-ic'), el('span', {}, 'Clear Error & Stop')));
+          bodySlot.append(el('div', { class: 'cg-pview-prompt' },
+            el('div', {}, el('strong', {}, 'Shutting down…'), el('div', {}, el('span', {}, 'Fan running to cool the fire pot')))));
+        } else if (mode === 'Error' && st.safety?.error_msg) {
+          bodySlot.append(el('div', { class: 'cg-pview-prompt' },
+            el('div', {}, el('strong', {}, st.safety.error_code || 'Error'), el('div', {}, el('span', {}, st.safety.error_msg)))));
         }
 
-        // Setpoint Picker Card (shown whenever Hold/Startup/Smoke/Stop can pick a setpoint)
-        const showSp = mode === 'Hold' || mode === 'Smoke' || mode === 'Startup' || mode === 'Relight' || mode === 'Stop';
-        const spCard = showSp ? el('div', { class: 'card tight' },
-          el('div', { class: 'row between', style: 'margin-bottom:10px' },
-            el('div', { class: 'cg-chamber-kicker', style: 'margin:0' }, mode === 'Hold' ? 'SET POINT' : 'HOLD SET POINT'),
-            el('div', { class: 'cg-sp-stepper' },
-              el('button', { type: 'button', onclick: () => applySp(curSp - 5) }, '−5'),
-              el('button', { type: 'button', class: 'cg-sp-val', onclick: async () => {
-                const v = await numberDialog('Hold Temperature', curSp, { presets: pitPresets, ...rng });
-                if (v) applySp(v);
-              } }, `${fmtTemp(curSp)}${u}`),
-              el('button', { type: 'button', onclick: () => applySp(curSp + 5) }, '+5'))),
-          el('div', { class: 'presets pad', style: 'margin:0' }, ...pitPresets.map((v) =>
-            el('button', { class: `btn sm${Math.round(curSp) === v && holdLike ? ' primary' : ''}`, type: 'button', onclick: () => applySp(v) }, `${v}°`)))) : null;
+        // Hold Setpoint Picker: ONLY shown when in Hold (or Startup/Relight heading to Hold)
+        if (holdLike) {
+          bodySlot.append(el('div', { class: 'card tight' },
+            el('div', { class: 'row between', style: 'margin-bottom:10px' },
+              el('div', { class: 'cg-chamber-kicker', style: 'margin:0' }, 'HOLD SET POINT'),
+              el('div', { class: 'cg-sp-stepper' },
+                el('button', { type: 'button', onclick: () => applySp(curSp - 5) }, '−5'),
+                el('button', { type: 'button', class: 'cg-sp-val', onclick: async () => {
+                  const v = await numberDialog('Hold Temperature', curSp, { presets: pitPresets, ...rng });
+                  if (v) applySp(v);
+                } }, `${fmtTemp(curSp)}${u}`),
+                el('button', { type: 'button', onclick: () => applySp(curSp + 5) }, '+5'))),
+            el('div', { class: 'presets pad', style: 'margin:0' }, ...pitPresets.map((v) =>
+              el('button', { class: `btn sm${Math.round(curSp) === v ? ' primary' : ''}`, type: 'button', onclick: () => applySp(v) }, `${v}°`)))));
+        }
 
-        bodySlot.append(
-          ...modeActions,
-          ...(spCard ? [spCard] : []),
-          el('div', { class: 'cg-pview-tools' },
-            el('button', { class: 'btn', type: 'button', onclick: () => { close(); location.hash = '#/settings/rules'; } }, lucide('bell', 'ic btn-ic'), el('span', {}, 'Alarm Rules')),
-            el('button', { class: 'btn', type: 'button', onclick: async () => {
-              const r = await timerDialog();
-              if (r) { cmd({ cmd: 'timer', op: 'start', ...r }); toast('Timer started'); }
-            } }, lucide('timer', 'ic btn-ic'), el('span', {}, 'Start Timer'))));
+        // Exact same bottom action dock as the main Cook page for full UI consistency
+        const pitDock = el('div', { class: 'cg-dock cg-pview-dock' }, ...buildDock(st));
+        bodySlot.append(pitDock);
         return;
+      }
+
+      if (q.alert) {
+        bodySlot.append(el('div', { class: 'cg-alert-ack' },
+          el('span', {}, `${q.alert} · ${q.valid ? `${fmtTemp(q.temp)}${u}` : ''}`),
+          el('button', { type: 'button', onclick: async () => {
+            try { await api('/alarms/ack', { body: { all: true } }); toast('Alert acknowledged'); } catch {}
+            setTimeout(drawBody, 250);
+          } }, 'Acknowledge')));
       }
 
       const has = q.target > 0;
@@ -599,16 +554,11 @@ export function probeSheet(label) {
         bodySlot.append(tabs, list, afterRow);
       }
 
-      // Alarms & Timer quick tools
-      bodySlot.append(el('div', { class: 'cg-pview-tools' },
-        el('button', { class: 'btn', type: 'button', onclick: async () => {
-          const r = await limitsDialog(q);
-          if (r) { await cmd({ cmd: 'limits', label: q.label, ...r }); toast('Alarms saved'); setTimeout(drawBody, 250); }
-        } }, lucide('bell', 'ic btn-ic'), el('span', {}, q.limit_high > 0 || q.limit_low > 0 ? 'Edit Alarms' : 'High / Low Alarms')),
-        el('button', { class: 'btn', type: 'button', onclick: async () => {
-          const r = await timerDialog();
-          if (r) { cmd({ cmd: 'timer', op: 'start', ...r }); toast('Timer started'); }
-        } }, lucide('timer', 'ic btn-ic'), el('span', {}, 'Start Timer'))));
+      // High / Low Limit Alarms for this food probe
+      bodySlot.append(el('button', { class: 'btn block', type: 'button', onclick: async () => {
+        const r = await limitsDialog(q);
+        if (r) { await cmd({ cmd: 'limits', label: q.label, ...r }); toast('Alarms saved'); setTimeout(drawBody, 250); }
+      } }, lucide('bell', 'ic btn-ic'), el('span', {}, q.limit_high > 0 || q.limit_low > 0 ? 'Edit High / Low Alarms' : 'High / Low Alarms')));
     };
 
     const head = el('div', { class: 'cg-pview-head' },
@@ -619,12 +569,22 @@ export function probeSheet(label) {
 
     root.append(head, chartSlot, bodySlot);
 
-    if (initQ) { drawHeader(initQ); drawChart(); drawBody(); }
+    let lastStateKey = '';
+    const stateKey = (q) => {
+      const st = PF.status || {};
+      return q?.role === 'Primary'
+        ? `${st.mode}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}`
+        : `${q?.alert || ''}|${q?.target || 0}`;
+    };
+    if (initQ) { lastStateKey = stateKey(initQ); drawHeader(initQ); drawChart(); drawBody(); }
     loadHist();
 
     const off = onStatus(() => {
       const q = getQ();
-      if (q) drawHeader(q);
+      if (!q) return;
+      drawHeader(q);
+      const k = stateKey(q);
+      if (k !== lastStateKey) { lastStateKey = k; drawBody(); drawChart(); }
     });
     const histTimer = setInterval(loadHist, 15000);
     // Clean up listeners when screen is removed
