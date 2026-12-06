@@ -284,25 +284,27 @@ export function renderHome(view) {
     railWrap,
     sparkBox);
 
-  // 4 Matte Hardware / Status Tiles
-  const makeTile = (ic, label, key) => {
-    const val = el('span', { class: 'cg-tile-val' }, 'Off');
-    const tile = el('button', { class: 'cg-tile', type: 'button', 'data-k': key },
-      lucide(ic, 'ic'),
-      el('span', { class: 'cg-tile-lbl' }, label),
+  // Read-only Equipment Telemetry Strip (clearly status monitors, NOT buttons/probes)
+  const makeStat = (label, key) => {
+    const val = el('span', { class: 'cg-tstat-val' }, 'Off');
+    const item = el('div', { class: 'cg-tstat', 'data-k': key },
+      el('span', { class: 'cg-tstat-top' }, el('i', { class: 'cg-led' }), el('span', {}, label)),
       val);
-    return { tile, val };
+    return { item, val };
   };
-  const tFan = makeTile('fan', 'Fan', 'fan');
-  const tAug = makeTile('chevrons-right', 'Auger', 'auger');
-  const tIgn = makeTile('flame', 'Igniter', 'igniter');
-  const tHop = makeTile('package', 'Hopper', 'hopper');
-  const tilesRow = el('div', { class: 'cg-tiles' }, tFan.tile, tAug.tile, tIgn.tile, tHop.tile);
+  const sFan = makeStat('Fan', 'fan');
+  const sAug = makeStat('Auger', 'auger');
+  const sIgn = makeStat('Igniter', 'igniter');
+  const sHop = makeStat('Hopper', 'hopper');
+  const sPmd = makeStat('P-Mode', 'pmode');
+  const telemetryBar = el('div', { class: 'cg-telemetry', 'aria-label': 'Equipment status' },
+    sFan.item, sAug.item, sIgn.item, sHop.item, sPmd.item);
 
-  const fanSliderWrap = el('div', { class: 'card tight', hidden: true });
+  // Interactive Manual Output controls — ONLY visible in Monitor mode
+  const manualBox = el('div', { class: 'cg-manual-box', hidden: true });
   const statusStrip = el('div', { class: 'cg-status-strip', hidden: true });
 
-  // Probes Grid (no misleading Predictions link)
+  // Probes Grid
   const probesHdr = el('div', { class: 'cg-sec-hdr' }, el('span', {}, 'Food Probes'));
   const probeGrid = el('div', { class: 'cg-probe-grid' });
   const cards = new Map();
@@ -311,7 +313,7 @@ export function renderHome(view) {
   const dock = el('div', { class: 'cg-dock' });
 
   view.append(el('div', { class: 'cg-home' },
-    chamberCard, tilesRow, fanSliderWrap, statusStrip, probesHdr, probeGrid, dock));
+    chamberCard, telemetryBar, manualBox, statusStrip, probesHdr, probeGrid, dock));
 
   let pelletBrand = '';
   api('/pellets').then((p) => { pelletBrand = p.current?.brand || ''; }).catch(() => {});
@@ -425,47 +427,58 @@ export function renderHome(view) {
     setText(sparkMeta, sp > 0 ? `Goal ${fmtTemp(sp)}${u} · 30m` : 'Last 30m');
     drawPitSparkline(sparkSvg, sparkPts, sp, t);
 
-    // Hardware Tiles (interactive in Monitor mode)
+    // Read-only Equipment Telemetry Strip
     const mon = s.mode === 'Monitor';
     const fanOn = !!s.outputs.fan;
     const augOn = !!s.outputs.auger;
     const ignOn = !!s.outputs.igniter;
+    const pm = PF.settings?.cycle_data?.PMode ?? 2;
 
-    tFan.tile.className = `cg-tile${fanOn ? ' on ok' : ''}`;
-    setText(tFan.val, fanOn ? (PF.settings?.platform?.dc_fan ? `${s.outputs.fan_pct}%` : 'On') : 'Off');
-    tFan.tile.onclick = mon ? () => cmd({ cmd: 'manual', output: 'fan', on: !fanOn }) : null;
+    sFan.item.className = `cg-tstat${fanOn ? ' on ok' : ''}`;
+    setText(sFan.val, fanOn ? (PF.settings?.platform?.dc_fan ? `${s.outputs.fan_pct}%` : 'On') : 'Off');
 
-    tAug.tile.className = `cg-tile${augOn ? ' on info' : ''}`;
-    setText(tAug.val, augOn ? 'Feed' : 'Off');
-    tAug.tile.onclick = mon ? () => cmd({ cmd: 'manual', output: 'auger', on: !augOn }) : null;
+    sAug.item.className = `cg-tstat${augOn ? ' on info' : ''}`;
+    setText(sAug.val, augOn ? 'Feed' : 'Off');
 
-    tIgn.tile.className = `cg-tile${ignOn ? ' on' : ''}`;
-    setText(tIgn.val, ignOn ? 'Lit' : 'Off');
-    tIgn.tile.onclick = mon ? () => cmd({ cmd: 'manual', output: 'igniter', on: !ignOn }) : null;
+    sIgn.item.className = `cg-tstat${ignOn ? ' on' : ''}`;
+    setText(sIgn.val, ignOn ? 'Lit' : 'Off');
 
+    sHop.item.hidden = !(s.hopper_pct >= 0);
     if (s.hopper_pct >= 0) {
       const low = s.hopper_pct <= 20, crit = s.hopper_pct <= 10;
-      tHop.tile.className = `cg-tile${crit ? ' crit' : low ? ' low' : ''}`;
-      setText(tHop.val, `${s.hopper_pct}%`);
-      tHop.tile.title = pelletBrand ? `Hopper · ${pelletBrand}` : 'Hopper';
-      tHop.tile.onclick = () => { location.hash = '#/settings/pellets'; };
-    } else {
-      tHop.tile.className = 'cg-tile';
-      setText(tHop.val, `P${PF.settings?.cycle_data?.PMode ?? 2}`);
-      tHop.tile.onclick = () => smokeMenu(s);
+      sHop.item.className = `cg-tstat${crit ? ' crit' : low ? ' low' : ''}`;
+      setText(sHop.val, `${s.hopper_pct}%`);
+      sHop.item.title = pelletBrand ? `Hopper · ${pelletBrand}` : 'Hopper';
     }
 
-    const showSlider = mon && PF.settings?.platform?.dc_fan && fanOn;
-    fanSliderWrap.hidden = !showSlider;
-    if (showSlider) {
-      const fk = String(s.outputs.fan_pct);
-      if (fk !== lastFanSliderKey) {
-        lastFanSliderKey = fk;
-        const pct = el('span', { class: 'fanpct' }, `${s.outputs.fan_pct}%`);
-        const sl = el('input', { type: 'range', min: 10, max: 100, step: 5, value: s.outputs.fan_pct || 100,
-          oninput: (e) => (pct.textContent = `${e.target.value}%`),
-          onchange: (e) => cmd({ cmd: 'manual', output: 'pwm', pct: Number(e.target.value) }) });
-        fanSliderWrap.replaceChildren(el('div', { class: 'fanrow', style: 'border-top:0;padding:2px 0' }, el('span', { class: 'muted' }, 'Fan Speed'), sl, pct));
+    sPmd.item.className = `cg-tstat${s.mode === 'Smoke' ? ' on' : ''}`;
+    setText(sPmd.val, s.s_plus ? `P${pm}+` : `P${pm}`);
+
+    // Dedicated interactive Manual Output controls ONLY in Monitor mode
+    manualBox.hidden = !mon;
+    if (mon) {
+      const mk = `${fanOn}|${augOn}|${ignOn}|${s.outputs.fan_pct}`;
+      if (mk !== lastFanSliderKey) {
+        lastFanSliderKey = mk;
+        const mbtn = (label, key, on) => el('button', {
+          class: `cg-mbtn${on ? ' on' : ''}`, type: 'button',
+          onclick: () => cmd({ cmd: 'manual', output: key, on: !on }),
+        }, label);
+        const kids = [
+          el('div', { class: 'cg-manual-hdr' }, 'Manual Output Controls · Monitor Mode'),
+          el('div', { class: 'cg-manual-grid' },
+            mbtn(fanOn ? 'Fan On' : 'Fan', 'fan', fanOn),
+            mbtn(augOn ? 'Auger On' : 'Auger', 'auger', augOn),
+            mbtn(ignOn ? 'Igniter On' : 'Igniter', 'igniter', ignOn)),
+        ];
+        if (PF.settings?.platform?.dc_fan && fanOn) {
+          const pct = el('span', { class: 'fanpct' }, `${s.outputs.fan_pct}%`);
+          const sl = el('input', { type: 'range', min: 10, max: 100, step: 5, value: s.outputs.fan_pct || 100,
+            oninput: (e) => (pct.textContent = `${e.target.value}%`),
+            onchange: (e) => cmd({ cmd: 'manual', output: 'pwm', pct: Number(e.target.value) }) });
+          kids.push(el('div', { class: 'fanrow', style: 'border-top:0;padding:2px 0' }, el('span', { class: 'muted' }, 'Fan Speed'), sl, pct));
+        }
+        manualBox.replaceChildren(...kids);
       }
     } else lastFanSliderKey = '';
 
@@ -492,7 +505,6 @@ export function renderHome(view) {
     probesHdr.hidden = probeGrid.hidden;
 
     // Pinned Bottom Action Dock
-    const pm = PF.settings?.cycle_data?.PMode ?? 2;
     const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}`;
     if (dk !== lastDockKey) {
       lastDockKey = dk;

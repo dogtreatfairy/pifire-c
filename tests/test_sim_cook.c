@@ -1209,6 +1209,141 @@ static void test_carryover_fades_with_a_dying_climb_rather_than_cutting_off(void
 	TEST_ASSERT_TRUE_MESSAGE(stall < 0.1, "a stall carries nothing");
 }
 
+/* Adversarial startup & lid-open scenarios:
+ *  - Cold start at -10 F into Hold 225 F
+ *  - Warm start at 100 F on a 65 F day (must not select starvation P5 profile)
+ *  - Hot start at 350 F into lower Hold 225 F (coasts down cleanly, proves at crossing, holds 225 F)
+ *  - Hot start at 500 F into Smoke (coasts down cleanly without over-fueling or E04 error)
+ *  - Hot start at 350 F into higher Hold 450 F on an unlearned grill
+ *  - Lid open mid-climb in Hold (at 280 F climbing to 350 F) and lid open in Smoke mode */
+static void test_cold_start_minus_ten(void)
+{
+	real_plant();
+	pf_sim_reset(pf_f_to_c(-10));
+	pf_sim_model()->igniter_heat_c = 0;
+	tick(10);
+	pf_cmd_mode(PF_MODE_HOLD, 225);
+	double t = until_mode(PF_MODE_HOLD, 700);
+	printf("-10 F start: Hold after %.0f s at %.0f F\n", t, pf_from_c(ctrl.pit_c, PF_UNITS_F));
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	tick(45 * 60);
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_EQUAL_STRING("", ctrl.safety.error_code);
+	TEST_ASSERT_DOUBLE_WITHIN(10.0, pf_f_to_c(225), ctrl.pit_c);
+}
+
+static void test_warm_start_100f(void)
+{
+	real_plant();
+	pf_sim_reset(pf_f_to_c(65));
+	pf_sim_model()->pit_c = pf_f_to_c(100);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(3);
+	pf_cmd_mode(PF_MODE_HOLD, 225);
+	tick(1);
+	TEST_ASSERT_EQUAL(PF_MODE_STARTUP, ctrl.mode);
+	/* Must not pick P5 starvation profile just because pit_c >= 90 F */
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.ss_profile < ctrl.cfg.ss_n, "warm pit uses ambient-based SmartStart profile, not P5 starvation");
+	double t = until_mode(PF_MODE_HOLD, 700);
+	printf("100 F warm start: Hold after %.0f s at %.0f F\n", t, pf_from_c(ctrl.pit_c, PF_UNITS_F));
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_EQUAL_STRING("", ctrl.safety.error_code);
+}
+
+static void test_hot_start_350f_to_lower_225f(void)
+{
+	real_plant();
+	pf_sim_reset(pf_f_to_c(65));
+	pf_sim_model()->pit_c = pf_f_to_c(350);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(15);
+	TEST_ASSERT_DOUBLE_WITHIN(5.0, pf_f_to_c(350), ctrl.pit_c);
+	pf_cmd_mode(PF_MODE_HOLD, 225);
+	tick(1);
+	/* Should coast directly into Hold 225 F with stepdown_armed rather than over-fueling above 350 F */
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_TRUE(ctrl.safety.stepdown_armed);
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.target_reached, "target_reached must not latch while coasting 125 F above setpoint");
+	/* Watch it coast down, cross 225 F, prove with igniter, and hold cleanly */
+	bool saw_proving = false;
+	for (int i = 0; i < 60 * 60; i += 5) {
+		tick(5);
+		if (ctrl.safety.proving) saw_proving = true;
+	}
+	printf("350->225 hot start: mode=%s pit=%.0f F proving=%d err='%s'\n", pf_mode_name(ctrl.mode), pf_from_c(ctrl.pit_c, PF_UNITS_F), saw_proving, ctrl.safety.error_code);
+	TEST_ASSERT_TRUE_MESSAGE(saw_proving, "igniter proved fire when crossing down to 225 F");
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_EQUAL_STRING("", ctrl.safety.error_code);
+	TEST_ASSERT_DOUBLE_WITHIN(10.0, pf_f_to_c(225), ctrl.pit_c);
+}
+
+static void test_hot_start_500f_to_smoke(void)
+{
+	real_plant();
+	pf_sim_reset(pf_f_to_c(65));
+	pf_sim_model()->pit_c = pf_f_to_c(500);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(25);
+	TEST_ASSERT_DOUBLE_WITHIN(5.0, pf_f_to_c(500), ctrl.pit_c);
+	pf_cmd_mode(PF_MODE_SMOKE, 0);
+	tick(1);
+	TEST_ASSERT_EQUAL(PF_MODE_SMOKE, ctrl.mode);
+	TEST_ASSERT_TRUE(ctrl.safety.stepdown_armed);
+	tick(30 * 60);
+	printf("500->Smoke hot start: mode=%s pit=%.0f F err='%s'\n", pf_mode_name(ctrl.mode), pf_from_c(ctrl.pit_c, PF_UNITS_F), ctrl.safety.error_code);
+	TEST_ASSERT_EQUAL(PF_MODE_SMOKE, ctrl.mode);
+	TEST_ASSERT_EQUAL_STRING("", ctrl.safety.error_code);
+}
+
+static void test_hot_start_350f_to_higher_450f_unlearned(void)
+{
+	real_plant();
+	pf_sim_reset(pf_f_to_c(65));
+	pf_sim_model()->pit_c = pf_f_to_c(350);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(15);
+	TEST_ASSERT_DOUBLE_WITHIN(5.0, pf_f_to_c(350), ctrl.pit_c);
+	pf_cmd_mode(PF_MODE_HOLD, 450);
+	tick(1);
+	TEST_ASSERT_EQUAL(PF_MODE_STARTUP, ctrl.mode);
+	double t = until_mode(PF_MODE_HOLD, 700);
+	printf("350->450 unlearned hot start: mode=%s after %.0f s at %.0f F\n", pf_mode_name(ctrl.mode), t, pf_from_c(ctrl.pit_c, PF_UNITS_F));
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_EQUAL_STRING("", ctrl.safety.error_code);
+}
+
+static void test_lid_open_mid_climb_and_in_smoke(void)
+{
+	pf_settings_patch("cycle_data", "{\"LidOpenDetectEnabled\":true,\"LidOpenThreshold\":15,\"LidOpenPauseTime\":300,\"LidOpenResumeRise\":10}", NULL, 0);
+	pf_control_reload_settings(&ctrl);
+	/* 1. Climbing to 350 F: at ~260 F (not yet target_reached), open lid rapidly -> lid_event triggers, no false flameout */
+	pf_cmd_mode(PF_MODE_HOLD, 350);
+	until_mode(PF_MODE_HOLD, 600);
+	while (ctrl.pit_c < pf_f_to_c(260) && ctrl.mode == PF_MODE_HOLD) tick(5);
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+	TEST_ASSERT_FALSE(ctrl.target_reached);
+	for (int k = 0; k < 25; k++) {
+		pf_sim_model()->pit_c -= 0.6;
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.lid_event, "rapid lid drop while climbing in Hold must be recognized as lid_event");
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+
+	/* 2. Smoke mode with LidOpenDetectEnabled: once Smoke has settled above smoke_min, rapid drop triggers lid_open */
+	pf_cmd_mode(PF_MODE_SMOKE, 0);
+	tick(15 * 60);
+	ctrl.lid_event = false;
+	ctrl.lid_open = false;
+	for (int k = 0; k < 25; k++) {
+		pf_sim_model()->pit_c -= 0.7;
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.lid_open, "lid open detection must work in Smoke mode too");
+	TEST_ASSERT_TRUE_MESSAGE(pf_outputs_get(PF_OUT_FAN), "fan stays on during Smoke lid pause");
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_WARN);
@@ -1231,10 +1366,10 @@ int main(void)
 	RUN_TEST(test_overtemp_with_a_falling_pit_keeps_the_fan);
 	RUN_TEST(test_stop_records_nothing);
 	RUN_TEST(test_flameout_protection_lights_the_igniter_and_recovers);
+	RUN_TEST(test_a_big_step_down_lights_the_igniter_at_the_crossing);
 	RUN_TEST(test_a_flaring_fire_is_not_a_flame_out);
 	RUN_TEST(test_raising_the_set_point_is_not_a_flame_out);
 	RUN_TEST(test_start_requested_again_while_lit_is_refused);
-	RUN_TEST(test_a_big_step_down_lights_the_igniter_at_the_crossing);
 	RUN_TEST(test_flameout_reignites_then_errors);
 	RUN_TEST(test_coldstart_winter);
 	RUN_TEST(test_coldstart_failure);
@@ -1257,5 +1392,11 @@ int main(void)
 	RUN_TEST(test_a_probe_pulled_out_of_the_meat_teaches_nothing);
 	RUN_TEST(test_time_to_target_follows_the_approach_not_the_line);
 	RUN_TEST(test_carryover_fades_with_a_dying_climb_rather_than_cutting_off);
+	RUN_TEST(test_cold_start_minus_ten);
+	RUN_TEST(test_warm_start_100f);
+	RUN_TEST(test_hot_start_350f_to_lower_225f);
+	RUN_TEST(test_hot_start_500f_to_smoke);
+	RUN_TEST(test_hot_start_350f_to_higher_450f_unlearned);
+	RUN_TEST(test_lid_open_mid_climb_and_in_smoke);
 	return UNITY_END();
 }

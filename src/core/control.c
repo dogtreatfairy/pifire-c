@@ -339,7 +339,15 @@ static void smoke_cycle(pf_control *c, double now)
 	 * burning. Ryan's choice, 2026-09-29: the holding rate, accepting that a pot that stays dead
 	 * gets that feed for the Smart Start time. Recomputed each cycle, so it falls with a dead pit. */
 	if ((c->mode == PF_MODE_REIGNITE || c->mode == PF_MODE_STARTUP) && c->pit_valid) {
-		double uff = pf_learning_uff(c->pit_c + 3 * c->cfg.ss_exit_rise_c, c->ambient_c, c->cfg.u_min, c->cfg.u_max, NULL);
+		double amb = isfinite(c->ambient_c) ? c->ambient_c : 20.0;
+		double cap_c = c->cfg.max_temp_c - 30.0;
+		double probe_c = fmin(cap_c, c->pit_c + 3 * c->cfg.ss_exit_rise_c);
+		double uff = pf_learning_uff(probe_c, amb, c->cfg.u_min, c->cfg.u_max, NULL);
+		/* On a fresh unlearned grill restarted hot (>= 80 C / ~145 F above ambient), the cold startup
+		 * profile alone cannot sustain a hot barrel; apply a bounded physics fallback duty. */
+		if (uff <= 0 && c->pit_c - amb >= 80.0) {
+			uff = pf_clamp(0.18 + 0.0022 * (c->pit_c - amb), c->cfg.u_min, fmin(c->cfg.u_max, 0.65));
+		}
 		if (uff > on / (on + off)) {
 			pf_cycle_begin(&c->cycle, &c->ccfg, now, uff);
 			c->u_raw = c->u_applied = c->cycle.u_applied;
@@ -352,9 +360,14 @@ static void smoke_cycle(pf_control *c, double now)
 
 static void select_smartstart_profile(pf_control *c)
 {
+	/* SmartStart profiles are keyed to outdoor/cold-start temperature, not a still-warm barrel:
+	 * using pit_c at 100 F on a 50 F day selected P5 (13.6% duty) and starved a warm restart. */
+	double ref_c = c->pit_c;
+	if (c->pit_valid && c->pit_c < c->cfg.restart_hot_c && isfinite(c->ambient_c) && c->ambient_c <= 50.0)
+		ref_c = fmin(c->pit_c, c->ambient_c);
 	c->ss_profile = c->cfg.ss_n;
 	for (int i = 0; i < c->cfg.ss_n; i++)
-		if (c->pit_c < c->cfg.ss_ranges_c[i]) { c->ss_profile = i; break; }
+		if (ref_c < c->cfg.ss_ranges_c[i]) { c->ss_profile = i; break; }
 }
 
 static void event(int level, const char *code, const char *msg)
@@ -409,6 +422,9 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 		pf_probes_set_cooking(cooking);
 	}
 	c->lid_open = false;
+	c->lid_event = false;
+	c->lid_hist_n = 0;
+	c->lid_hist_head = 0;
 	c->fan_pid_active = false;
 	c->fan_ramping = false;
 	c->target_reached = false;
@@ -569,14 +585,26 @@ static void apply_request(pf_control *c, double now)
 	 * Prime fed a cold pot with no igniter until the hopper was empty, and nothing noticed. */
 	bool idle = c->mode == PF_MODE_STOP || c->mode == PF_MODE_MONITOR || c->mode == PF_MODE_MANUAL ||
 	            c->mode == PF_MODE_PRIME || c->mode == PF_MODE_SHUTDOWN;
-	if (m == PF_MODE_HOLD && idle) {
-		/* Hold from cold: run startup first, then hold */
-		c->next_mode = PF_MODE_HOLD;
-		enter_mode(c, PF_MODE_STARTUP, now);
-		return;
-	}
-	if (m == PF_MODE_SMOKE && idle) {
-		c->next_mode = PF_MODE_SMOKE;
+	if ((m == PF_MODE_HOLD || m == PF_MODE_SMOKE) && idle) {
+		double work = m == PF_MODE_HOLD ? c->setpoint_c : c->cfg.smoke_min_c;
+		/* Starting from a hot barrel that is already well above the requested working temperature
+		 * (e.g. 350 F -> Hold 225 F or Smoke): do not over-fuel the barrel trying to force a rise
+		 * above 350 F. Coast directly into the target mode at minimum feed; stepdown_armed will
+		 * run igniter proving the moment the pit crosses down to the working temperature. */
+		if (c->pit_valid && c->pit_c >= c->cfg.restart_hot_c && work > 0 && c->pit_c > work + 15.0) {
+			c->cook_start_wall = pf_wall();
+			c->auger_total_on_s = 0;
+			c->cook_max_pit_c = c->pit_c;
+			pf_safety_reset(c);
+			if (!c->ambient_from_probe) ambient_provisional(c);
+			c->s_plus = c->s_plus || c->cfg.splus_default;
+			LOGI(TAG, "hot start at %.1f C above target %.1f C: coasting directly into %s", c->pit_c, work, pf_mode_name(m));
+			enter_mode(c, m, now);
+			c->safety.established = false;
+			c->safety.stepdown_armed = true;
+			return;
+		}
+		c->next_mode = m;
 		enter_mode(c, PF_MODE_STARTUP, now);
 		return;
 	}
@@ -2430,8 +2458,14 @@ static bool lid_watch(pf_control *c, double now)
 		 * to be compared with whatever set point the last Hold left behind, so after any hold at
 		 * 225 F a lid opened in Smoke was never a lid -- only, in time, a flame-out. */
 		double work = c->mode == PF_MODE_HOLD ? c->setpoint_c : c->cfg.smoke_min_c;
-		bool was_near = then >= work - 8.0;   /* holding, not still climbing from cold */
-		return was_near && drop >= 4.0 && drop / age >= LID_RATE_C_S;
+		/* While intentionally coasting down from a hot pit (e.g. 450 F -> 225 F), Newton cooling
+		 * alone exceeds 0.3 C/s; do not misclassify intentional cooldown above work as an open lid. */
+		if (c->safety.stepdown_armed && c->pit_c > work) return false;
+		double amb = isfinite(c->ambient_c) ? c->ambient_c : 20.0;
+		/* Recognise a lid drop both near the working temp AND while climbing once the barrel is
+		 * genuinely hot (> 40 C above ambient): a closed grill cannot shed 18 C/min on its own. */
+		bool was_hot = then >= work - 8.0 || then >= amb + 40.0;
+		return was_hot && drop >= 4.0 && drop / age >= LID_RATE_C_S;
 	}
 	return false;
 }
@@ -2444,10 +2478,12 @@ static void run_mode(pf_control *c, double now)
 
 	/* lid-open detection / expiry */
 	if (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE) {
-		if (c->mode == PF_MODE_HOLD && c->pit_c >= c->setpoint_c) c->target_reached = true;
+		if (c->mode == PF_MODE_HOLD && !c->safety.stepdown_armed && c->pit_c >= c->setpoint_c) c->target_reached = true;
 		setpoint_countdown(c, now);
-		/* threshold is a percentage of the setpoint in the user's units, as in the original */
-		double lid_thresh_c = pf_to_c(pf_from_c(c->setpoint_c, g->units) * (100.0 - g->lid_threshold_pct) / 100.0, g->units);
+		double work_c = c->mode == PF_MODE_HOLD ? c->setpoint_c : g->smoke_min_c;
+		bool mode_reached = c->mode == PF_MODE_HOLD ? c->target_reached : c->safety.reached;
+		/* threshold is a percentage of the working temperature in the user's units */
+		double lid_thresh_c = pf_to_c(pf_from_c(work_c, g->units) * (100.0 - g->lid_threshold_pct) / 100.0, g->units);
 		bool dropped = lid_watch(c, now);
 		if (dropped && !c->lid_event) {
 			/* The lid, recognised by how fast the pit fell. Everything that asks "is the grill
@@ -2464,11 +2500,11 @@ static void run_mode(pf_control *c, double now)
 		}
 		/* at most five minutes: a fire that went out looks like a lid at first, and the stall and
 		 * flame-out notifications are held back only for as long as a cook at the meat plausibly takes */
-		if (c->lid_event && !dropped && (c->pit_c >= (c->mode == PF_MODE_HOLD ? c->setpoint_c : g->smoke_min_c) - 3.0 || now - c->lid_event_t > 300)) {
+		if (c->lid_event && !dropped && (c->pit_c >= work_c - 3.0 || now - c->lid_event_t > 300)) {
 			c->lid_event = false;
 			LOGI(TAG, "lid event over after %.0f s", now - c->lid_event_t);
 		}
-		if (c->target_reached && g->lid_detect && !c->lid_open && (c->pit_c < lid_thresh_c || dropped)) {
+		if (mode_reached && g->lid_detect && !c->lid_open && (dropped || (!c->safety.stepdown_armed && c->pit_c < lid_thresh_c))) {
 			c->lid_open = true;
 			c->lid_open_until = now + g->lid_pause_s;
 			c->lid_low_c = c->pit_c;
@@ -2959,7 +2995,11 @@ static void read_sensors(pf_control *c)
 		pf_weather_get(&w);
 		if (w.valid && !isnan(w.temp_c) && w.temp_c <= AMBIENT_MAX_C) { c->ambient_c = w.temp_c; c->ambient_from_probe = true; }
 	}
-	if (!c->ambient_from_probe && c->safety.ss_active && !isnan(c->safety.ss_baseline_c) && c->safety.ss_baseline_c <= AMBIENT_MAX_C) c->ambient_c = c->safety.ss_baseline_c;
+	/* Only refine ambient from SmartStart's lowest reading when startup actually began from a
+	 * plausible outdoor temperature, not a cooling warm/hot barrel passing through 50 C. */
+	if (!c->ambient_from_probe && c->safety.ss_active && !isnan(c->safety.ss_baseline_c) &&
+	    c->safety.ss_entry_c <= AMBIENT_MAX_C && c->safety.ss_baseline_c <= AMBIENT_MAX_C)
+		c->ambient_c = c->safety.ss_baseline_c;
 	if (isnan(c->ambient_c) || c->ambient_c > AMBIENT_MAX_C) ambient_provisional(c);
 	ambient_remember(c);
 }

@@ -2799,3 +2799,106 @@ button.cg-tile { cursor: pointer; }
   gap: 8px;
 }
 .cg-pview-tools .btn { min-height: 42px; font-size: 13px; }
+
+
+/* =====================================================================
+   EQUIPMENT TELEMETRY BAR (Read-only status monitors, NOT buttons)
+   ===================================================================== */
+.cg-telemetry {
+  display: flex;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 6px 4px;
+  flex: none;
+}
+.cg-tstat {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-left: 1px solid var(--line);
+  user-select: none;
+}
+.cg-tstat:first-child { border-left: 0; }
+.cg-tstat-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line2);
+  flex: none;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+.cg-tstat.on .cg-led { background: var(--accent); box-shadow: 0 0 6px color-mix(in oklab, var(--accent) 65%, transparent); }
+.cg-tstat.on.ok .cg-led { background: var(--ok); box-shadow: 0 0 6px color-mix(in oklab, var(--ok) 65%, transparent); }
+.cg-tstat.on.info .cg-led { background: var(--info); box-shadow: 0 0 6px color-mix(in oklab, var(--info) 65%, transparent); }
+.cg-tstat.low .cg-led { background: var(--warn); }
+.cg-tstat.crit .cg-led { background: var(--danger); }
+.cg-tstat-val {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cg-tstat.on .cg-tstat-val { color: var(--text); }
+.cg-tstat.low .cg-tstat-val { color: var(--warn-ink); }
+.cg-tstat.crit .cg-tstat-val { color: var(--danger-ink); }
+
+/* Dedicated interactive Manual Output Switches shown ONLY in Monitor mode */
+.cg-manual-box {
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+.cg-manual-hdr {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.cg-manual-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.cg-mbtn {
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 9px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.cg-mbtn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}

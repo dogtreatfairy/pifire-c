@@ -246,7 +246,15 @@ int pf_safety_tick(pf_control *c, double now)
 				if (pf_db_handle()) pf_db_event(PF_LVL_INFO, "I03_IGNITION_PROVEN", "Ignition proven: fire holding the pit");
 			}
 		}
-		if (now > s->ss_deadline) {
+		if (s->ss_proven && pf_outputs_get(PF_OUT_IGNITER) && s->igniter_on_since > 0 && now - s->igniter_on_since >= cfg->igniter_max_on_s - 2.0) {
+			/* Fire is already proven; switch the igniter off cleanly before tripping W07_IGNITER_CAP. */
+			pf_outputs_set(PF_OUT_IGNITER, false);
+			s->igniter_on_since = 0;
+		}
+		/* If the pit has already crossed prove_rise and is in its 15 s confirmation hold, allow the
+		 * hold to finish rather than aborting a fire that just lit in cold weather. */
+		double eff_deadline = (!s->ss_proven && s->ss_above_since > 0) ? s->ss_deadline + PROVE_HOLD_S + 5.0 : s->ss_deadline;
+		if (now > eff_deadline) {
 			/* no rise in the time, or a small rise that never became a fire */
 			double mins = cfg->ss_prove_s / 60.0;
 			const char *what = s->ss_proven ? "no fire after the first rise in" : "no rise in";
@@ -370,12 +378,14 @@ int pf_safety_tick(pf_control *c, double now)
 				s->progress_t = now;
 			}
 		}
-		/* the end of a coast: the pit has come down to the working temperature */
-		if (s->stepdown_armed && c->pit_c <= work) {
+		/* the end of a coast: the pit has come down to the working temperature, or in Smoke it has
+		 * settled steadily above smoke_min without needing to drop all the way to smoke_min */
+		if (s->stepdown_armed && (c->pit_c <= work || (!hold && now - c->mode_start > 180.0 && c->pit_rate_c_min > -0.2))) {
 			s->stepdown_armed = false;
 			if (!hold) s->reached = true;
+			else c->target_reached = true;
 			s->peak_c = c->pit_c;
-			if (cfg->relight_prove_s > 0 && !s->igniter_locked_out) {
+			if (c->pit_c <= work && cfg->relight_prove_s > 0 && !s->igniter_locked_out) {
 				s->proving = true;
 				s->prove_until = now + cfg->relight_prove_s;
 				LOGI(TAG, "pit down to %.0f C: igniter on for %.0f s", work, cfg->relight_prove_s);

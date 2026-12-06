@@ -358,7 +358,8 @@ void pf_tuner_tick(const cJSON *status, double now)
 		 * relay does not need good tuning -- it is bang-bang about a centre and drives the pit
 		 * across the set point itself -- it only needs to begin somewhere near. */
 		double band = pf_settings_units() == PF_UNITS_C ? 8.0 : 15.0;
-		bool close = !isnan(pit) && sp > 0 && fabs(pit - sp) <= band;
+		bool proving = pf_json_bool((cJSON *)status, "safety.proving", false);
+		bool close = !proving && !isnan(pit) && sp > 0 && fabs(pit - sp) <= band;
 		if (!close) g.stable_since = 0;
 		else if (g.stable_since == 0) g.stable_since = now;
 		/* what is being waited for, said plainly: the climb to the set point, then the settle */
