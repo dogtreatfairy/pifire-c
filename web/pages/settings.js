@@ -1,4 +1,4 @@
-import { PF, el, api, patchSettings, toast, degUnit, confirmDialog, setBack, alertSupport, requestAlertPermission, showSystemNotification, ensurePushSubscription, onStatus, fold, actionBtn } from '../app.js';
+import { PF, el, api, patchSettings, toast, degUnit, confirmDialog, setBack, alertSupport, requestAlertPermission, showSystemNotification, ensurePushSubscription, onStatus, fold, actionBtn, pushScreen } from '../app.js';
 import { renderRules } from './rules.js';
 import { icon as lucide, brandIcon, tileStyle, MODE_ICON } from '../icons.js';
 import { renderLearning } from './learning.js';
@@ -405,18 +405,16 @@ function pageCard(pg) {
      this form -- the hopper measuring itself, say -- can redraw the fields from what was stored. */
   const rerender = () => { wrap.innerHTML = ''; build(); };
   const build = () => {
-  /* A row for hardware this grill does not have is not shown greyed or captioned "DC fan only": it
-     is not shown. */
   const dcFan = !!PF.settings.platform?.dc_fan;
+  let groupList = null;
+  const flushList = () => { if (groupList) { wrap.append(groupList); groupList = null; } };
   for (const sec0 of pg.sections) {
     const sec = { ...sec0, fields: sec0.fields.filter((f) => (!f.dc || dcFan) && (!f.ac || !dcFan)) };
     if (!sec.fields.length) continue;
     const data = PF.settings[sec.id] || {};
+    let closePushed = null;
     const form = el('form', { onsubmit: async (e) => {
       e.preventDefault();
-      /* A field may belong to another settings group (`group`): one form on screen, one Save, and
-         each group patched with its own part. The Smoke minimum is stored under safety and shown
-         with the rest of Smoke, where it is set. */
       const patches = { [sec.id]: {} };
       try {
         for (const f of sec.fields) {
@@ -435,51 +433,43 @@ function pageCard(pg) {
         toast('Saved');
         if (sec.id === 'globals' && 'units' in patch) location.reload();
         else if (sec.id === 'weather') api('/weather/refresh', { body: {} }).catch(() => {});
-        /* Redraw from what came back. The page was built from a snapshot of the settings, so
-           anything that reads the saved value -- a section that shows On or Off, a field the
-           daemon tidied on the way in -- otherwise keeps showing what was there before the save. */
+        if (closePushed) { const fn = closePushed; closePushed = null; fn(); }
         rerender();
       } catch (err) { toast(err.message, true); }
       if (btn) btn.disabled = false;
     } });
     const card = el('div', { class: 'card' });
     for (const f of sec.fields) card.append(fieldInput(f, f.path ? get(f.group ? (PF.settings[f.group] || {}) : data, f.path) : undefined));
-    /* a section of notes and device-side buttons has nothing to store, so it has nothing to save */
     if (sec.fields.some((f) => f.path)) card.append(el('div', { class: 'form-actions' }, actionBtn('save', 'Save', { type: 'submit' })));
     if (sec.collapsible) {
-      /* Built from the same parts as a settings row -- icon tile, title, one line saying what it
-         is, then whether it is on -- so a service you can open looks like the rows above it rather
-         than a bordered box bolted on. Every one starts closed, including the ones already
-         switched on: the page is a list of services, and a configured service opening itself only
-         buries the next one. What it is set to is on its own summary line, so opening it is never
-         how you find out. */
-      /* Off, On, or whatever the section itself would rather say -- "20 min" answers the question
-         better than "On" does, and answering it on the summary line is the point of the fold. */
+      if (!groupList) groupList = el('div', { class: 'ios-list' });
       const sum = sec.summary ? sec.summary(data) : null;
       const on = sum ? sum.on : !!get(data, sec.collapsible);
       const state = el('span', { class: `fold-state ${on ? 'on' : ''}` }, sum ? sum.label : on ? 'On' : 'Off');
-      const det = el('details', { class: 'fold ios-fold' },
-        el('summary', {},
-          sec.brand ? el('span', { class: 'tile brand' }, brandIcon(sec.brand))
-                    : sec.icon ? el('span', { class: 'tile', style: tileStyle(sec.color) }, lucide(sec.icon)) : null,
-          el('span', { class: 'body' }, el('span', { class: 't' }, sec.title || pg.title), sec.sub ? el('span', { class: 's' }, sec.sub) : null),
-          sum && sum.label === '' ? null : state, lucide('chevron-right', 'ic chev')),
-        el('div', { class: 'fold-body' }, card));
-      /* Some services are not a switch. Being able to reach this browser is not something you turn
-         on in settings -- the browser grants it and then holds a subscription -- so the summary says
-         what is actually true rather than pretending there is a toggle behind it. */
+      form.append(card);
+      const rowBtn = el('button', {
+        class: 'row', type: 'button',
+        onclick: () => pushScreen((close) => { closePushed = close; return form; }, { title: sec.title || pg.title, back: pg.title || 'Back' }),
+      },
+        sec.brand ? el('span', { class: 'tile brand' }, brandIcon(sec.brand))
+                  : sec.icon ? el('span', { class: 'tile', style: tileStyle(sec.color) }, lucide(sec.icon)) : null,
+        el('span', { class: 'body' }, el('span', { class: 't' }, sec.title || pg.title), sec.sub ? el('span', { class: 's' }, sec.sub) : null),
+        sum && sum.label === '' ? null : state,
+        lucide('chevron-right', 'ic chev'));
       if (sec.state) Promise.resolve(sec.state()).then((r) => {
         if (!r) return;
         state.textContent = r.label;
         state.className = `fold-state ${r.on ? 'on' : ''}`;
       }).catch(() => {});
-      form.append(det);
+      groupList.append(rowBtn);
     } else {
+      flushList();
       if (sec.title !== '') form.append(el('h2', {}, sec.title || pg.title));
       form.append(card);
+      wrap.append(form);
     }
-    wrap.append(form);
   }
+  flushList();
   };
   build();
   wrap.rerender = rerender;
@@ -608,28 +598,48 @@ async function controllerPage(view) {
     const pid = [cfg.PB != null ? `PB ${cfg.PB}` : null, cfg.Ti != null ? `Ti ${cfg.Ti}` : null, cfg.Td != null ? `Td ${cfg.Td}` : null].filter(Boolean).join(' ');
     return `${sel}${pid ? ` · ${pid}` : ''}${tuned}`;
   };
-  const ctlFold = fold('Controller', summarise(), el('div', {}, noteInto, ctl), 'sliders-horizontal', '#ff8a1f');
-  const offStatus = onStatus(() => { const l = ctlFold.querySelector('summary .s'); if (l) l.textContent = summarise(); });
-  view.append(el('h2', {}, 'Control & Tuning'), ctlFold);
+  const navRow = (icon, color, title, sub, val, onclick) => {
+    const subEl = sub != null ? el('span', { class: 's' }, sub) : null;
+    const btn = el('button', { class: 'row', type: 'button', onclick },
+      el('span', { class: 'tile', style: tileStyle(color) }, lucide(icon)),
+      el('span', { class: 'body' }, el('span', { class: 't' }, title), subEl),
+      val != null ? el('span', { class: 'v' }, val) : null,
+      lucide('chevron-right', 'ic chev'));
+    return { btn, subEl };
+  };
 
-  view.append(fold('Auto Tuning', anchors
-    ? `${anchors} temperature${anchors === 1 ? '' : 's'} measured${deep > 1 ? ` · ${deep} runs deep` : ''}`
-    : 'Not measured yet',
-    tuningInto, 'activity', '#0a84ff'));
+  const openSub = (title, content) => pushScreen(() => content, { title, back: 'Hold Mode' });
 
-  view.append(fold('Learning', PF.settings?.learning?.enabled === false ? 'Off' : 'On',
-    el('div', {}, pageCard({ title: '', sections: [{ id: 'learning', title: '', fields: learningFields }] }), learningInto),
-    'brain', '#bf5af2'));
+  const ctlRow = navRow('sliders-horizontal', '#ff8a1f', 'Controller', summarise(), null,
+    () => openSub('Controller', el('div', {}, noteInto, ctl)));
+  const offStatus = onStatus(() => { if (ctlRow.subEl) ctlRow.subEl.textContent = summarise(); });
 
-  view.append(el('h2', {}, 'Feed & Environment'));
-  view.append(fold('Feed', `${cyc.HoldCycleTime ?? '—'} s · ${cyc.u_min ?? '—'}–${cyc.u_max ?? '—'} duty`,
-    pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] }), 'timer', '#ff9f0a'));
+  const tuneSub = anchors
+    ? `${anchors} temp${anchors === 1 ? '' : 's'} measured${deep > 1 ? ` · ${deep} runs` : ''}`
+    : 'Not measured yet';
+  const tuneRow = navRow('activity', '#0a84ff', 'Auto Tuning', tuneSub, null,
+    () => openSub('Auto Tuning', tuningInto));
 
-  view.append(fold('Lid Detection', cyc.LidOpenDetectEnabled ? `On · ${cyc.LidOpenThreshold ?? '—'}% drop` : 'Off',
-    pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] }), 'door-open', '#30d158'));
+  const learnRow = navRow('brain', '#bf5af2', 'Learning', 'Feed-forward & observations',
+    PF.settings?.learning?.enabled === false ? 'Off' : 'On',
+    () => openSub('Learning', el('div', {}, pageCard({ title: '', sections: [{ id: 'learning', title: '', fields: learningFields }] }), learningInto)));
 
-  view.append(fold('Weather', PF.settings?.weather?.enabled ? (PF.settings.weather.postal_code || 'On') : 'Off',
-    pageCard({ title: '', sections: [{ id: 'weather', title: '', fields: weatherFields }] }), 'cloud-sun', '#64d2ff'));
+  const feedRow = navRow('timer', '#ff9f0a', 'Feed', `${cyc.HoldCycleTime ?? '—'} s · ${cyc.u_min ?? '—'}–${cyc.u_max ?? '—'} duty`, null,
+    () => openSub('Feed', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] })));
+
+  const lidRow = navRow('door-open', '#30d158', 'Lid Detection',
+    cyc.LidOpenDetectEnabled ? `${cyc.LidOpenThreshold ?? '—'}% drop threshold` : 'Disabled',
+    cyc.LidOpenDetectEnabled ? 'On' : 'Off',
+    () => openSub('Lid Detection', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] })));
+
+  const weatherRow = navRow('cloud-sun', '#64d2ff', 'Weather',
+    PF.settings?.weather?.enabled ? (PF.settings.weather.postal_code || 'Local outdoor ambient') : 'Disabled',
+    PF.settings?.weather?.enabled ? 'On' : 'Off',
+    () => openSub('Weather', pageCard({ title: '', sections: [{ id: 'weather', title: '', fields: weatherFields }] })));
+
+  view.append(
+    el('section', { class: 'ios-group' }, el('h2', {}, 'Control & Tuning'), el('div', { class: 'ios-list' }, ctlRow.btn, tuneRow.btn, learnRow.btn)),
+    el('section', { class: 'ios-group' }, el('h2', {}, 'Feed & Environment'), el('div', { class: 'ios-list' }, feedRow.btn, lidRow.btn, weatherRow.btn)));
 
   const stop = renderLearning(view, { note: noteInto, tuning: tuningInto, learning: learningInto });
   return () => { offStatus(); stop?.(); };

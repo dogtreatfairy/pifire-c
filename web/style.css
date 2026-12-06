@@ -2199,6 +2199,16 @@ button.cg-tile { cursor: pointer; }
 .cg-pcard.hit .sig i:not(.on), .cg-pcard.alert .sig i:not(.on) { background: currentColor; opacity: .3; }
 @media (prefers-reduced-motion: reduce) { .cg-pcard.hit, .cg-pcard.alert { animation: none !important; background: var(--hitc); color: var(--hitink); } }
 
+.cg-home-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+.cg-home-foot .cg-dock {
+  margin-top: 0;
+}
 /* Bottom Pinned Primary Action Dock on Home (Cyber Grills style) */
 .cg-dock {
   margin-top: auto;
@@ -3234,10 +3244,37 @@ form > .field:first-child, form > .toggle:first-child {
   border-color: color-mix(in oklab, var(--ok) 45%, var(--line));
   color: var(--ok-ink);
 }
+/* Kill legacy sticky black-bar headers & hard-top fold summaries so every heading scrolls
+   naturally and any remaining inline fold has clean uniform rounded corners on all 4 sides. */
+.sticky-head, .view > h2, .ios-group > h2, .ios-fold > summary {
+  position: static;
+  background: transparent;
+  border-top: 0;
+}
+.ios-fold > summary {
+  padding: 10px 14px;
+}
 .fold .fold-body, .ios-fold .fold-body {
-  padding: 8px 14px 12px;
+  padding: 10px 14px 12px;
   border-top: 1px solid var(--line);
-  background: color-mix(in oklab, var(--bg) 35%, var(--surface));
+  background: transparent;
+}
+.ios-list .row .fold-state {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  flex: none;
+}
+.ios-list .row .fold-state.on {
+  background: color-mix(in oklab, var(--ok) 14%, var(--surface2));
+  border-color: color-mix(in oklab, var(--ok) 45%, var(--line));
+  color: var(--ok-ink);
 }
 .ios-fold .fold-body > .card, .ios-fold .fold-body .card {
   background: transparent;

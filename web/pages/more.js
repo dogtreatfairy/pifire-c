@@ -1,4 +1,5 @@
-import { PF, el, api, cmd, patchSettings, toast, onStatus, confirmDialog, setBack, dialog, fmtTime, degUnit, listGroup, fold, actionBtn, toggleRow } from '../app.js';
+import { PF, el, api, cmd, patchSettings, toast, onStatus, confirmDialog, setBack, dialog, fmtTime, degUnit, listGroup, fold, actionBtn, toggleRow, pushScreen } from '../app.js';
+import { icon as lucide, tileStyle } from '../icons.js';
 import { fieldInput, readField } from './settings.js';
 import { renderNetwork } from './network.js';
 import { renderPellets } from './pellets.js';
@@ -342,11 +343,22 @@ export async function hardware(view) {
      hopper sensor is there at all. */
   const nameOf = (mods_, key) => mods_[mods[key]]?.friendly_name || 'None';
   const nDev = map.probe_devices.length;
+  const hwRow = (icon, color, title, val, content) => el('button', {
+    class: 'row', type: 'button',
+    onclick: () => pushScreen(() => el('div', { class: 'card' }, content), { title, back: 'Hardware' }),
+  },
+    el('span', { class: 'tile', style: tileStyle(color) }, lucide(icon)),
+    el('span', { class: 'body' }, el('span', { class: 't' }, title)),
+    el('span', { class: 'v' }, val),
+    lucide('chevron-right', 'ic chev'));
   view.append(
-    fold('Board', null, boardCard, 'cpu', '#64d2ff', false, boards[boards[plat.current] ? plat.current : 'custom'].friendly_name),
-    fold('Display', null, displayCard, 'monitor', '#5e5ce6', false, nameOf(man.modules.display, 'display')),
-    fold('Hopper Sensor', null, distCard, 'ruler', '#ac8e68', false, nameOf(man.modules.distance, 'dist')),
-    fold('Probe Hardware', null, probeCard, 'thermometer', '#ff453a', false, `${nDev} device${nDev === 1 ? '' : 's'}`),
+    el('section', { class: 'ios-group' },
+      el('h2', {}, 'Hardware Modules'),
+      el('div', { class: 'ios-list' },
+        hwRow('cpu', '#64d2ff', 'Board', boards[boards[plat.current] ? plat.current : 'custom'].friendly_name, boardCard),
+        hwRow('monitor', '#5e5ce6', 'Display', nameOf(man.modules.display, 'display'), displayCard),
+        hwRow('ruler', '#ac8e68', 'Hopper Sensor', nameOf(man.modules.distance, 'dist'), distCard),
+        hwRow('thermometer', '#ff453a', 'Probe Hardware', `${nDev} device${nDev === 1 ? '' : 's'}`, probeCard))),
     el('div', { class: 'form-actions' }, actionBtn('save', 'Save Hardware', { onclick: async () => {
       try {
         plat.system_type = plat.system_type || 'rpi';

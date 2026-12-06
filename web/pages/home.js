@@ -353,7 +353,8 @@ export function renderHome(view) {
   const dock = el('div', { class: 'cg-dock' });
 
   view.append(el('div', { class: 'cg-home' },
-    telemetryBar, manualBox, chamberCard, statusStrip, timerBar, probesHdr, probeGrid, dock));
+    telemetryBar, chamberCard, statusStrip, timerBar, probesHdr, probeGrid,
+    el('div', { class: 'cg-home-foot' }, manualBox, dock)));
 
   let pelletBrand = '';
   api('/pellets').then((p) => { pelletBrand = p.current?.brand || ''; }).catch(() => {});
