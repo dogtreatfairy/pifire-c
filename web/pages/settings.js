@@ -399,7 +399,7 @@ export function readField(f, form) {
   return f.type === 'int' ? Math.round(v) : v;
 }
 
-function pageCard(pg) {
+function pageCard(pg, opts = {}) {
   const wrap = el('div');
   /* Also hung on the element below, so a page whose settings are changed by something other than
      this form -- the hopper measuring itself, say -- can redraw the fields from what was stored. */
@@ -413,6 +413,15 @@ function pageCard(pg) {
     if (!sec.fields.length) continue;
     const data = PF.settings[sec.id] || {};
     let closePushed = null;
+    let stateEl = null;
+    const syncState = () => {
+      if (!stateEl || !sec.collapsible) return;
+      const cur = PF.settings[sec.id] || {};
+      const sum = sec.summary ? sec.summary(cur) : null;
+      const on = sum ? sum.on : !!get(cur, sec.collapsible);
+      stateEl.textContent = sum ? sum.label : on ? 'On' : 'Off';
+      stateEl.className = `fold-state ${on ? 'on' : ''}`;
+    };
     const form = el('form', { onsubmit: async (e) => {
       e.preventDefault();
       const patches = { [sec.id]: {} };
@@ -433,33 +442,62 @@ function pageCard(pg) {
         toast('Saved');
         if (sec.id === 'globals' && 'units' in patch) location.reload();
         else if (sec.id === 'weather') api('/weather/refresh', { body: {} }).catch(() => {});
+        syncState();
+        opts.onSaved?.();
         if (closePushed) { const fn = closePushed; closePushed = null; fn(); }
         rerender();
       } catch (err) { toast(err.message, true); }
       if (btn) btn.disabled = false;
     } });
     const card = el('div', { class: 'card' });
-    for (const f of sec.fields) card.append(fieldInput(f, f.path ? get(f.group ? (PF.settings[f.group] || {}) : data, f.path) : undefined));
-    if (sec.fields.some((f) => f.path)) card.append(el('div', { class: 'form-actions' }, actionBtn('save', 'Save', { type: 'submit' })));
+    for (const f of sec.fields) {
+      const row = fieldInput(f, f.path ? get(f.group ? (PF.settings[f.group] || {}) : data, f.path) : undefined);
+      /* Auto-save boolean toggle switches immediately on change so users never have to hunt for Save. */
+      if (f.type === 'bool' && f.path) {
+        const cb = row.querySelector('input[type="checkbox"]');
+        if (cb) {
+          cb.onchange = async () => {
+            cb.disabled = true;
+            const g = f.group || sec.id;
+            const p = {};
+            setDeep(p, f.path, cb.checked);
+            try {
+              await patchSettings(g, p);
+              if (g === 'weather') api('/weather/refresh', { body: {} }).catch(() => {});
+              syncState();
+              opts.onSaved?.();
+              toast('Saved');
+            } catch (err) {
+              cb.checked = !cb.checked;
+              toast(err.message, true);
+            }
+            cb.disabled = false;
+          };
+        }
+      }
+      card.append(row);
+    }
+    const needsSave = sec.fields.some((f) => f.path && f.type !== 'bool');
+    if (needsSave) card.append(el('div', { class: 'form-actions' }, actionBtn('save', 'Save', { type: 'submit' })));
     if (sec.collapsible) {
       if (!groupList) groupList = el('div', { class: 'ios-list' });
       const sum = sec.summary ? sec.summary(data) : null;
       const on = sum ? sum.on : !!get(data, sec.collapsible);
-      const state = el('span', { class: `fold-state ${on ? 'on' : ''}` }, sum ? sum.label : on ? 'On' : 'Off');
+      stateEl = el('span', { class: `fold-state ${on ? 'on' : ''}` }, sum ? sum.label : on ? 'On' : 'Off');
       form.append(card);
       const rowBtn = el('button', {
         class: 'row', type: 'button',
-        onclick: () => pushScreen((close) => { closePushed = close; return form; }, { title: sec.title || pg.title, back: pg.title || 'Back' }),
+        onclick: () => pushScreen((close) => { closePushed = close; return form; }, { title: sec.title || pg.title, back: pg.title || 'Back' }).then(syncState),
       },
         sec.brand ? el('span', { class: 'tile brand' }, brandIcon(sec.brand))
                   : sec.icon ? el('span', { class: 'tile', style: tileStyle(sec.color) }, lucide(sec.icon)) : null,
         el('span', { class: 'body' }, el('span', { class: 't' }, sec.title || pg.title), sec.sub ? el('span', { class: 's' }, sec.sub) : null),
-        sum && sum.label === '' ? null : state,
+        sum && sum.label === '' ? null : stateEl,
         lucide('chevron-right', 'ic chev'));
       if (sec.state) Promise.resolve(sec.state()).then((r) => {
         if (!r) return;
-        state.textContent = r.label;
-        state.className = `fold-state ${r.on ? 'on' : ''}`;
+        stateEl.textContent = r.label;
+        stateEl.className = `fold-state ${r.on ? 'on' : ''}`;
       }).catch(() => {});
       groupList.append(rowBtn);
     } else {
@@ -600,15 +638,17 @@ async function controllerPage(view) {
   };
   const navRow = (icon, color, title, sub, val, onclick) => {
     const subEl = sub != null ? el('span', { class: 's' }, sub) : null;
+    const valEl = val != null ? el('span', { class: 'v' }, val) : null;
     const btn = el('button', { class: 'row', type: 'button', onclick },
       el('span', { class: 'tile', style: tileStyle(color) }, lucide(icon)),
       el('span', { class: 'body' }, el('span', { class: 't' }, title), subEl),
-      val != null ? el('span', { class: 'v' }, val) : null,
+      valEl,
       lucide('chevron-right', 'ic chev'));
-    return { btn, subEl };
+    return { btn, subEl, valEl };
   };
 
-  const openSub = (title, content) => pushScreen(() => content, { title, back: 'Hold Mode' });
+  let refreshRows = () => {};
+  const openSub = (title, content) => pushScreen(() => content, { title, back: 'Hold Mode' }).then(() => refreshRows());
 
   const ctlRow = navRow('sliders-horizontal', '#ff8a1f', 'Controller', summarise(), null,
     () => openSub('Controller', el('div', {}, noteInto, ctl)));
@@ -622,20 +662,33 @@ async function controllerPage(view) {
 
   const learnRow = navRow('brain', '#bf5af2', 'Learning', 'Feed-forward & observations',
     PF.settings?.learning?.enabled === false ? 'Off' : 'On',
-    () => openSub('Learning', el('div', {}, pageCard({ title: '', sections: [{ id: 'learning', title: '', fields: learningFields }] }), learningInto)));
+    () => openSub('Learning', el('div', {}, pageCard({ title: '', sections: [{ id: 'learning', title: '', fields: learningFields }] }, { onSaved: refreshRows }), learningInto)));
 
   const feedRow = navRow('timer', '#ff9f0a', 'Feed', `${cyc.HoldCycleTime ?? '—'} s · ${cyc.u_min ?? '—'}–${cyc.u_max ?? '—'} duty`, null,
-    () => openSub('Feed', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] })));
+    () => openSub('Feed', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] }, { onSaved: refreshRows })));
 
   const lidRow = navRow('door-open', '#30d158', 'Lid Detection',
     cyc.LidOpenDetectEnabled ? `${cyc.LidOpenThreshold ?? '—'}% drop threshold` : 'Disabled',
     cyc.LidOpenDetectEnabled ? 'On' : 'Off',
-    () => openSub('Lid Detection', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] })));
+    () => openSub('Lid Detection', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] }, { onSaved: refreshRows })));
 
   const weatherRow = navRow('cloud-sun', '#64d2ff', 'Weather',
     PF.settings?.weather?.enabled ? (PF.settings.weather.postal_code || 'Local outdoor ambient') : 'Disabled',
     PF.settings?.weather?.enabled ? 'On' : 'Off',
-    () => openSub('Weather', pageCard({ title: '', sections: [{ id: 'weather', title: '', fields: weatherFields }] })));
+    () => openSub('Weather', pageCard({ title: '', sections: [{ id: 'weather', title: '', fields: weatherFields }] }, { onSaved: refreshRows })));
+
+  refreshRows = () => {
+    const c = PF.settings?.cycle_data || {};
+    const l = PF.settings?.learning || {};
+    const w = PF.settings?.weather || {};
+    if (ctlRow.subEl) ctlRow.subEl.textContent = summarise();
+    if (learnRow.valEl) learnRow.valEl.textContent = l.enabled === false ? 'Off' : 'On';
+    if (feedRow.subEl) feedRow.subEl.textContent = `${c.HoldCycleTime ?? '—'} s · ${c.u_min ?? '—'}–${c.u_max ?? '—'} duty`;
+    if (lidRow.subEl) lidRow.subEl.textContent = c.LidOpenDetectEnabled ? `${c.LidOpenThreshold ?? '—'}% drop threshold` : 'Disabled';
+    if (lidRow.valEl) lidRow.valEl.textContent = c.LidOpenDetectEnabled ? 'On' : 'Off';
+    if (weatherRow.subEl) weatherRow.subEl.textContent = w.enabled ? (w.postal_code || 'Local outdoor ambient') : 'Disabled';
+    if (weatherRow.valEl) weatherRow.valEl.textContent = w.enabled ? 'On' : 'Off';
+  };
 
   view.append(
     el('section', { class: 'ios-group' }, el('h2', {}, 'Control & Tuning'), el('div', { class: 'ios-list' }, ctlRow.btn, tuneRow.btn, learnRow.btn)),

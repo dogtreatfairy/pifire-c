@@ -338,10 +338,12 @@ export function renderHome(view) {
   const sPmd = makeStat('P-Mode', 'pmode', true);
   const hopFill = el('i', { style: 'width:0%' });
   const hopVal = el('span', { class: 'cg-tstat-val' }, '—');
+  const hopEta = el('span', { class: 'cg-hop-eta', hidden: true }, '');
   const hopItem = el('div', { class: 'cg-tstat hopper', 'data-k': 'hopper' },
     el('span', { class: 'cg-tstat-top' }, el('span', {}, 'Hopper'), hopVal),
-    el('div', { class: 'cg-hop-bar' }, hopFill));
-  const sHop = { item: hopItem, val: hopVal, fill: hopFill };
+    el('div', { class: 'cg-hop-bar' }, hopFill),
+    hopEta);
+  const sHop = { item: hopItem, val: hopVal, fill: hopFill, eta: hopEta };
   const telemetryBar = el('div', { class: 'cg-telemetry', 'aria-label': 'Equipment status' },
     sFan.item, sAug.item, sIgn.item, sPmd.item, sHop.item);
 
@@ -528,7 +530,7 @@ export function renderHome(view) {
     const augOn = !!s.outputs.auger;
     const ignOn = !!s.outputs.igniter;
     const pm = PF.settings?.cycle_data?.PMode ?? 2;
-    const showPmode = s.mode === 'Smoke' || s.mode === 'Startup' || s.mode === 'Relight';
+    const showPmode = s.mode === 'Smoke';
 
     sFan.item.className = `cg-tstat${fanOn ? ' on ok' : ''}`;
     setText(sFan.val, fanOn ? (PF.settings?.platform?.dc_fan ? `${s.outputs.fan_pct}%` : 'ON') : 'OFF');
@@ -554,9 +556,11 @@ export function renderHome(view) {
       let etaTag = '';
       if (s.hopper_eta_s > 0) {
         const hrs = s.hopper_eta_s / 3600;
-        etaTag = hrs >= 1 ? ` · ~${Math.round(hrs)}h` : ` · ~${Math.max(1, Math.round(s.hopper_eta_s / 60))}m`;
+        etaTag = hrs >= 1 ? `~${Math.round(hrs)}h left` : `~${Math.max(1, Math.round(s.hopper_eta_s / 60))}m left`;
       }
-      setText(sHop.val, `${pct}%${etaTag}`);
+      setText(sHop.val, `${pct}%`);
+      setText(sHop.eta, etaTag);
+      sHop.eta.hidden = !etaTag;
       sHop.fill.style.width = `${pct}%`;
       const etaTip = s.hopper_eta_s > 0 ? ` · est. ${fmtEta(Math.max(60, Math.round(s.hopper_eta_s / 60) * 60))} left` : '';
       sHop.item.title = `${pelletBrand ? `Hopper · ${pelletBrand}` : 'Hopper'}${etaTip}`;
