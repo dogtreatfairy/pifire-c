@@ -126,6 +126,8 @@ typedef struct {
 	double surplus;         /* C of committed rise the pit has not shown yet */
 	bool in_band;
 	double stall_s;         /* seconds pit has been stalled below IBAND_C during climb */
+	double offset_s;        /* seconds pit has sat > 2.5 C off target without closing the gap */
+	int offset_sign;        /* sign of persistent offset (-1 below, +1 above) */
 	bool prev_lid;          /* lid state on previous tick, for gentle post-lid nudge */
 	double lid_recov_until; /* monotonic time until soft post-lid recovery nudge expires */
 } ad_t;
@@ -325,7 +327,10 @@ static void reset(void *self, const pf_ctrl_in *in)
 	}
 	s->in_band = fabs(s->last_err) <= IBAND_C;
 	s->stall_s = 0;
+	s->offset_s = 0;
+	s->offset_sign = 0;
 	s->lid_recov_until = 0;
+	s->u = clampd(in->u_prev_applied, 0, 1);
 }
 
 /* Use the lesson learning settled on for this temperature range, so recompute() and the published
@@ -569,7 +574,9 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	/* integrate only near the target (and never while pushing into a clamp): the approach is handled by
 	 * P + feed-forward + the coast look-ahead, so the integrator cannot wind up on the way there */
 	bool sat_push = (in->saturated > 0 && e < 0) || (in->saturated < 0 && e > 0);
-	bool in_band = fabs(e_true) <= IBAND_C;
+	/* Hysteresis on IBAND_C (3 C / 5.4 F): once the pit enters within IBAND_C of target (e.g.
+	 * 285 F heading to 300 F), a small 1-2 F dip to 284 F must NOT wipe the integrator back to 0. */
+	bool in_band = s->in_band ? (fabs(e_true) <= IBAND_C + 3.0) : (fabs(e_true) <= IBAND_C);
 	if (in_band && !s->in_band && s->ki != 0) {
 		/* arriving at the target: whatever the integrator accumulated on the way is approach wind-up, not a
 		 * steady-state correction. Keep at most +/-0.15 duty of it so the pit does not sag, drop the rest. */
@@ -611,7 +618,19 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	 * short sag usually has fire already committed behind it, and integrating the sag is the
 	 * wind-up that throws the pit over on the second approach. There the prediction stays. */
 	double e_int = s->arrived && e_true > 0 && e_true > e ? e_true : e;
-	if (!sat_push && isfinite(e_int) && isfinite(dt)) s->inter += e_int * dt;
+	/* Persistent-offset recovery: when Ti is slow (> 400 s) and the pit sits > 3 C (~5.5 F)
+	 * above or below target for >= 180 s without closing the gap (e.g. cold/windy FF deficit
+	 * with Ti = 787 s), gently accelerate integration (2x) until it starts moving back. */
+	int osign = e_true < -3.0 ? -1 : e_true > 3.0 ? 1 : 0;
+	bool not_closing = (osign < 0 && s->derv_f < 0.008) || (osign > 0 && s->derv_f > -0.008);
+	if (!in->lid && !in->tuning && s->Ti > 400.0 && osign != 0 && osign == s->offset_sign && not_closing)
+		s->offset_s += dt;
+	else {
+		s->offset_s = 0;
+		s->offset_sign = osign;
+	}
+	double int_mult = (s->offset_s >= 180.0 && ((osign < 0 && e_int < 0) || (osign > 0 && e_int > 0))) ? 2.0 : 1.0;
+	if (!sat_push && isfinite(e_int) && isfinite(dt)) s->inter += e_int * dt * int_mult;
 	/* Far from the set point (judged on where the pit REALLY is, not on the prediction) the
 	 * integrator is not left to gather on the way to a set point: the approach belongs
 	 * to P, the feed-forward and the prediction, and what it banks on the climb is the overshoot at
@@ -625,7 +644,7 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	 * that is no longer an approach but an offset, and the integral is the only thing that removes
 	 * one. (The accumulator's sign is the opposite of its term's, since the gain is negative: with
 	 * the pit low, a negative accumulator is the feed being raised.) */
-	if (fabs(e_true) > IBAND_C) {
+	if (!s->in_band) {
 		bool helping = (e_true < 0 && s->inter < 0) || (e_true > 0 && s->inter > 0);
 		bool settled_short = s->arrived && !s->step_open;
 		/* If the pit stalls during climb on a windy/cold day (< 0.015 C/s for >= 60 s while
@@ -657,6 +676,10 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 		if (isfinite(derv)) s->derv_f += (derv - s->derv_f) * dt / (tf + dt);
 	}
 	s->d = s->kd * s->derv_f;
+	/* Once settled near target (within 5 C / 9 F), bound derivative authority so small chamber
+	 * ripples don't whip the auger up and down, without adding phase lag to capture braking. */
+	if (s->arrived && !in->tuning && fabs(e_true) < 5.0)
+		s->d = clampd(s->d, -0.045, 0.045);
 	/* Soft, measured post-lid recovery nudge: when the lid closes after a drop > 4 C (~7 F),
 	 * add a small proportional nudge (capped at +0.04 duty, max 90 s, shutting off within 3 C
 	 * of target) so recovery is steady without overheating the deflector on low-and-slow cooks. */

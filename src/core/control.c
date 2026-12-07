@@ -2748,6 +2748,9 @@ void pf_control_init(pf_control *c, bool sim)
 	c->hopper_pct = -1;
 	c->hopper_ref_pct = -1;
 	c->hopper_ref_t = 0;
+	c->hopper_ref_auger_s = 0;
+	c->hopper_eta_s = -1;
+	c->hopper_eta_t = 0;
 	c->ambient_c = NAN;
 	c->pit_c = NAN;
 	controller_fill_defaults();
@@ -3129,33 +3132,49 @@ static void publish(pf_control *c, double now)
 		if (!cooking || c->hopper_pct < 0) {
 			c->hopper_ref_pct = -1;
 			c->hopper_ref_t = 0;
+			c->hopper_ref_auger_s = 0;
+			c->hopper_eta_s = -1;
+			c->hopper_eta_t = 0;
 		} else {
-			/* Track live hopper drop reference; reset if pellets were topped up. */
-			if (c->hopper_ref_pct < 0 || c->hopper_pct > c->hopper_ref_pct + 5) {
+			/* Reset reference when cooking starts or pellets are topped up (+8% jump). */
+			if (c->hopper_ref_pct < 0 || c->hopper_pct > c->hopper_ref_pct + 8) {
 				c->hopper_ref_pct = c->hopper_pct;
 				c->hopper_ref_t = now;
+				c->hopper_ref_auger_s = c->auger_total_on_s;
+				c->hopper_eta_s = -1;
 			}
 			if (c->hopper_pct == 0) {
+				c->hopper_eta_s = 0;
 				s.hopper_eta_s = 0;
 			} else {
-				/* Physics estimate from auger burn rate + hopper capacity (default 20 lb = 9072 g). */
+				/* Funnel-aware mass model: center distance sensors drop faster at first as a
+				 * cone forms above the auger, then slow down as the sidewalls collapse in.
+				 * pow(pct, 0.72) compensates for center-coning, and blending with actual auger
+				 * mass burned since the last fill keeps the estimate steady through the funnel. */
 				double cap_g = pf_set_num("pelletlevel.capacity_lb", 20.0) * 453.592;
 				double rate_gps = c->cfg.augerrate > 0 ? c->cfg.augerrate : 0.3;
 				double u_est = c->mode == PF_MODE_HOLD && c->learn.u_ff > 0.05 ? c->learn.u_ff
 				             : (c->u_applied > 0.05 ? c->u_applied : 0.25);
 				double burn_gps = u_est * rate_gps;
-				double model_s = burn_gps > 1e-4 ? (cap_g * (c->hopper_pct / 100.0)) / burn_gps : -1;
-				/* Blend with actual observed drop rate once >= 5% dropped over >= 10 min. */
-				double drop = (double)(c->hopper_ref_pct - c->hopper_pct);
-				double el = now - c->hopper_ref_t;
-				if (drop >= 5.0 && el >= 600.0) {
-					double obs_s = (double)c->hopper_pct / (drop / el);
-					double w = pf_clamp((drop - 4.0) / 16.0, 0.2, 0.85);
-					s.hopper_eta_s = model_s > 0 ? (w * obs_s + (1.0 - w) * model_s) : obs_s;
-				} else {
-					s.hopper_eta_s = model_s;
+				double sensor_g = cap_g * pow(pf_clamp(c->hopper_pct / 100.0, 0.0, 1.0), 0.72);
+				double ref_g = cap_g * pow(pf_clamp(c->hopper_ref_pct / 100.0, 0.0, 1.0), 0.72);
+				double burned_g = fmax(0.0, (c->auger_total_on_s - c->hopper_ref_auger_s) * rate_gps);
+				double auger_g = fmax(0.0, ref_g - burned_g);
+				/* While hopper is above 50%, trust auger-tracked mass (75%) over the center cone;
+				 * as the hopper drops toward 10%, shift weight to the sensor (up to 80%). */
+				double w_sensor = c->hopper_pct >= 50
+				                ? 0.25
+				                : pf_clamp(0.25 + 0.55 * (50.0 - c->hopper_pct) / 40.0, 0.25, 0.80);
+				double rem_g = w_sensor * sensor_g + (1.0 - w_sensor) * auger_g;
+				double raw_s = burn_gps > 1e-4 ? rem_g / burn_gps : -1;
+				if (raw_s > 99.0 * 3600.0) raw_s = 99.0 * 3600.0;
+				if (raw_s >= 0) {
+					double dt = c->hopper_eta_t > 0 ? fmax(0.0, now - c->hopper_eta_t) : 1.0;
+					c->hopper_eta_t = now;
+					if (c->hopper_eta_s < 0) c->hopper_eta_s = raw_s;
+					else c->hopper_eta_s += fmin(1.0, dt / 120.0) * (raw_s - c->hopper_eta_s);
+					s.hopper_eta_s = c->hopper_eta_s;
 				}
-				if (s.hopper_eta_s > 99.0 * 3600.0) s.hopper_eta_s = 99.0 * 3600.0;
 			}
 		}
 	}

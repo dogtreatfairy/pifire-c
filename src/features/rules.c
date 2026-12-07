@@ -620,6 +620,20 @@ static bool when_about_pit(const cJSON *node, const char *domain)
 /* `renotify` is a deliberate re-announcement of a condition that is still true -- the rule's own
  * repeat interval, which exists so a critical standing alarm keeps asking to be dealt with. It is
  * the one reason to speak again about something already on the list. */
+/* Informational status rules (like grill reaching setpoint, heating started, ETA heads-ups) send a
+ * quick toast/push without sticking in the persistent notification drawer. Actionable cook/safety
+ * rules (food probe targets, low hopper, flame-out, overheat, limits) persist until cleared. */
+static bool is_ephemeral_rule(const cJSON *rule, int crit)
+{
+	if (crit >= PF_CRIT_HIGH) return false;
+	const char *id = pf_json_str((cJSON *)rule, "id", "");
+	if (!strcmp(id, "grill-at-temp") || !strcmp(id, "grill-heating") ||
+	    !strcmp(id, "probe-eta") || !strcmp(id, "probe-step-soon") ||
+	    !strcmp(id, "update-available") || !strcmp(id, "system-updates"))
+		return true;
+	return crit <= PF_CRIT_INFO;
+}
+
 static void fire(const cJSON *rule, const cJSON *status, const inst *in, const val *matched, bool renotify)
 {
 	char title[160], body[320];
@@ -629,11 +643,19 @@ static void fire(const cJSON *rule, const cJSON *status, const inst *in, const v
 	snprintf(code, sizeof code, "RULE_%.32s", pf_json_str((cJSON *)rule, "id", "custom"));
 	rule_key(key, sizeof key, rule, in);
 
+	int crit = crit_of(rule);
+	unsigned sinks = sink_mask(rule);
+	if (is_ephemeral_rule(rule, crit)) {
+		pf_events_emit_ex(code, crit, sinks, title, "%s", body);
+		g_fired_total++;
+		return;
+	}
+
 	/* A rule describes a condition, so it gets a standing entry rather than a fresh line every
 	 * time it is still true. The table answers whether this is a new activation; only a new one is
 	 * worth a phone buzzing, and only a new one counts as something to announce. */
 	const char *name = pf_json_str((cJSON *)rule, "name", code);
-	bool fresh = pf_alarms_raise(key, code, name, crit_of(rule), sink_mask(rule), title, body);
+	bool fresh = pf_alarms_raise(key, code, name, crit, sinks, title, body);
 	/* a probe arriving at its target is the moment the cook is waiting for: the panel flashes the
 	 * probe's name until somebody acknowledges it, on the panel or the phone */
 	/* The probe is named, not its reading: what flashes is the temperature it is at while it
@@ -648,7 +670,7 @@ static void fire(const cJSON *rule, const cJSON *status, const inst *in, const v
 		pf_alarms_flash_probe(key, in->label ? in->label : in->name, in->name, act);
 	}
 	if (!fresh && !renotify) return;
-	pf_events_emit_ex(code, crit_of(rule), sink_mask(rule), title, "%s", body);
+	pf_events_emit_ex(code, crit, sinks, title, "%s", body);
 	g_fired_total++;
 }
 

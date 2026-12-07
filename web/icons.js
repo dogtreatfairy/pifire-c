@@ -15,13 +15,8 @@ export const ICONS = {
 "cloud-sun": "<path d=\"M12 2v2\" /><path d=\"m4.93 4.93 1.41 1.41\" /><path d=\"M20 12h2\" /><path d=\"m19.07 4.93-1.41 1.41\" /><path d=\"M15.947 12.65a4 4 0 0 0-5.925-4.128\" /><path d=\"M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z\" />",
 "activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\" />",
 "bell": "<path d=\"M10.268 21a2 2 0 0 0 3.464 0\" /><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\" />",
-/* The end of a barrel grill, seen head on: the barrel, the seam where the lid closes, and the
-   grate bars below it. It is the Home mark, and the one place in the app with a shape of its own. */
-/* PiFire's own mark: the barrel seen end on, its chimney, and the seam where the lid closes.
-   Drawn to the proportions of the logo rather than approximated -- the chimney sits on the
-   barrel and ends in a rounded bottom inside it, and the two chords are computed from the
-   circle so they meet its edge instead of overshooting. */
-"barrel": "<path d=\"M14.1 3.66A8.6 8.6 0 1 1 9.9 3.66\" /><rect x=\"9.25\" y=\"0.9\" width=\"5.5\" height=\"2.1\" rx=\"0.75\" /><path d=\"M9.9 3v3.9a2.1 2.1 0 0 0 4.2 0V3\" /><path d=\"M3.59 10.2h16.82\" /><path d=\"M3.55 13.6h16.9\" />",
+/* PiFire's Home mark: a clean sculpted ember flame matching the app icon. */
+"barrel": "<path d=\"M12.3 2.5c-.3 2.4-2.1 3.7-3.1 5.2-.7-.7-1-1.7-.9-2.7C6.1 6.9 4.7 9.6 4.7 12.5a7.3 7.3 0 0 0 14.6 0c0-3.8-2.6-7.2-7-10Z\" /><path d=\"M12 11.2c-.5 1.4-1.5 2.2-2.1 3.2a3.3 3.3 0 0 0 2.1 5.4 3.3 3.3 0 0 0 3.3-3.3c0-2-1.2-3.7-3.3-5.3Z\" />",
 /* The verbs. A modern interface leads with a mark and a colour before it leads with a word: a trash
    can for delete, a pencil for edit, a plus for add. All Lucide, ISC. */
 /* The events on a recipe's rail and the kinds of condition: what is said, who is waited for, the

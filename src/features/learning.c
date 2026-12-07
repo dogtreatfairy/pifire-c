@@ -123,16 +123,31 @@ void pf_learning_init(void)
 
 bool pf_learning_enabled(void) { return pf_set_bool("learning.enabled", true); }
 
+/* Convective wind loss multiplier above a light breeze (8 km/h / 5 mph), capped at +18%.
+ * Applied in pf_learning_uff() AND divided out in pf_learning_observe() so stored observations
+ * always represent clean still-air heat loss -- zero double-counting on windy days, and a cook
+ * on a windy day accurately teaches a calm day (and vice versa). */
+static double wind_factor(void)
+{
+	pf_weather w;
+	pf_weather_get(&w);
+	if (w.valid && isfinite(w.wind_kmh) && w.wind_kmh > 8.0)
+		return 1.0 + pf_clamp((w.wind_kmh - 8.0) * 0.004, 0.0, 0.18);
+	return 1.0;
+}
+
 void pf_learning_observe(const char *controller, double setpoint_c, double ambient_c, double u_mean, double pit_stdev_c, const char *pellet)
 {
 	if (!pf_learning_enabled() || !pf_db_handle()) return;
+	double wf = wind_factor();
+	double u_still = u_mean / wf;
 	sqlite3_stmt *st;
 	if (sqlite3_prepare_v2(pf_db_handle(), "INSERT INTO observations(ts,controller,setpoint_c,ambient_c,u_mean,pit_stdev,pellet) VALUES(?,?,?,?,?,?,?)", -1, &st, NULL) != SQLITE_OK) return;
 	sqlite3_bind_double(st, 1, pf_wall());
 	sqlite3_bind_text(st, 2, controller, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_double(st, 3, setpoint_c);
 	sqlite3_bind_double(st, 4, ambient_c);
-	sqlite3_bind_double(st, 5, u_mean);
+	sqlite3_bind_double(st, 5, u_still);
 	sqlite3_bind_double(st, 6, pit_stdev_c);
 	sqlite3_bind_text(st, 7, pellet ? pellet : "", -1, SQLITE_TRANSIENT);
 	sqlite3_step(st);
@@ -140,7 +155,8 @@ void pf_learning_observe(const char *controller, double setpoint_c, double ambie
 	pthread_mutex_lock(&g_mu);
 	g_fit_dirty = true;
 	pthread_mutex_unlock(&g_mu);
-	LOGI(TAG, "observation: setpoint %.1f C ambient %.1f C u=%.3f", setpoint_c, ambient_c, u_mean);
+	LOGI(TAG, "observation: setpoint %.1f C ambient %.1f C u=%.3f (still-air %.3f, wind x%.2f)",
+	     setpoint_c, ambient_c, u_mean, u_still, wf);
 }
 
 /* weighted ridge regression of u on dT with a prior, newest observations weigh most */
@@ -255,14 +271,7 @@ double pf_learning_uff(double setpoint_c, double ambient_c, double u_min, double
 	pthread_mutex_lock(&g_mu);
 	double u = uff_raw(setpoint_c, ambient_c);
 	pthread_mutex_unlock(&g_mu);
-	/* Wind-aware feed-forward: above a light breeze (8 km/h / 5 mph), convective barrel loss
-	 * rises roughly linearly with wind speed (~0.4% per km/h, capped at +18%). */
-	pf_weather w;
-	pf_weather_get(&w);
-	if (w.valid && isfinite(w.wind_kmh) && w.wind_kmh > 8.0) {
-		double wind_boost = 1.0 + pf_clamp((w.wind_kmh - 8.0) * 0.004, 0.0, 0.18);
-		u *= wind_boost;
-	}
+	u *= wind_factor();
 	return pf_clamp(u, u_min, fmax(u_min, u_max - 0.15));
 }
 

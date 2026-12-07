@@ -277,7 +277,7 @@ static pf_icon icon_for(pf_action act, int arg)
 	case PF_ACT_HOPPER_FULL: case PF_ACT_HOPPER_EMPTY: return PF_ICON_HOPPER;
 	case PF_ACT_CLEAR_ERROR: return PF_ICON_CHECK;
 	case PF_ACT_LIST:
-		return arg == PF_LIST_STARTUP ? PF_ICON_PLAY : arg == PF_LIST_PROBE ? PF_ICON_PROBE : arg == PF_LIST_SETTINGS ? PF_ICON_GEAR
+		return arg == PF_LIST_STARTUP ? PF_ICON_PLAY : arg == PF_LIST_MODE ? PF_ICON_SLIDERS : arg == PF_LIST_PROBE ? PF_ICON_PROBE : arg == PF_LIST_SETTINGS ? PF_ICON_GEAR
 		     : arg == PF_LIST_POWER ? PF_ICON_POWER : arg == PF_LIST_BT || arg == PF_LIST_BTKIND || arg == PF_LIST_BTEDIT || arg == PF_LIST_BTDEL ? PF_ICON_BT
 		     : arg == PF_LIST_HOPPER ? PF_ICON_HOPPER : arg == PF_LIST_TIMER ? PF_ICON_TIMER : arg == PF_LIST_STOP ? PF_ICON_FLAG : PF_ICON_NONE;
 	default: return PF_ICON_NONE;
@@ -300,8 +300,8 @@ int pf_menu_build(const cJSON *status, const pf_ui_state *ui, pf_menu_item *out,
 		break;
 
 	case PF_LIST_SETTINGS: {
-		/* only what is worth changing with the screen in front of you */
-		ADD(PF_ACT_LIST, PF_LIST_BT, "Bluetooth Probes");
+		/* Display & hardware settings reachable from the grill panel */
+		if (pf_json_num((cJSON *)status, "hopper_pct", -1) >= 0) ADD(PF_ACT_LIST, PF_LIST_HOPPER, "Hopper Calibrate");
 		ADD(PF_ACT_MARGINS, 0, "Screen Margins");
 		char th[16];
 		pf_set_str("display.theme", th, sizeof th, "dark");
@@ -458,37 +458,50 @@ int pf_menu_build(const cJSON *status, const pf_ui_state *ui, pf_menu_item *out,
 		break;
 	}
 
-	default: {  /* PF_LIST_ROOT: what you can do now, Stop, then Settings and Network Info -- always in that order */
+	default: {  /* PF_LIST_ROOT: full-screen grill menu ordered by everyday frequency */
 		bool recipe = pf_json_bool((cJSON *)status, "recipe.active", false);
 		bool timer_on = pf_json_bool((cJSON *)status, "timer.running", false);
+		const char *units = pf_json_str((cJSON *)status, "units", "F");
 		if (recipe) {
 			if (pf_json_bool((cJSON *)status, "recipe.waiting", false)) ADD(PF_ACT_RECIPE_NEXT, 0, "Continue");
 			else ADD(PF_ACT_RECIPE_SKIP, 0, "Skip Forward");
 			ADD(PF_ACT_RECIPE_BACK, 0, "Skip Back");
 			ADD(PF_ACT_RECIPE_EXIT, 0, "Exit Recipe"); DANGER();
-			ADD(PF_ACT_LIST, PF_LIST_STOP, "Finish");
+			ADD(PF_ACT_END_COOK, 0, "Shutdown");
+			ADD(PF_ACT_STOP_GRILL, 0, "Emergency Stop"); DANGER();
 		} else if (!strcmp(mode, "Error")) {
 			ADD(PF_ACT_CLEAR_ERROR, 0, "Clear Error"); DANGER();
 		} else if (!strcmp(mode, "Monitor")) {
-			ADD(PF_ACT_MANUAL, 0, "Control");
+			ADD(PF_ACT_MANUAL, 0, "Control Outputs");
 			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Startup");
-			ADD(timer_on ? PF_ACT_TIMER_CANCEL : PF_ACT_TIMER, 0, timer_on ? "Cancel Timer" : "Timer");
-			ADD(PF_ACT_LIST, PF_LIST_STOP, "Finish");
+			ADD(PF_ACT_LIST, PF_LIST_MODE, "Mode");
+			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Targets");
 		} else if (!strcmp(mode, "Stop") || !strcmp(mode, "Prime")) {
 			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Startup");
-			ADD(PF_ACT_MONITOR, 0, "Monitor");
-			ADD(timer_on ? PF_ACT_TIMER_CANCEL : PF_ACT_TIMER, 0, timer_on ? "Cancel Timer" : "Timer");
+			ADD(PF_ACT_LIST, PF_LIST_MODE, "Mode");
+			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Targets");
 		} else if (!strcmp(mode, "Shutdown")) {
+			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Startup");
 			ADD(PF_ACT_ESTOP, 0, "Emergency Stop"); DANGER();
-		} else {   /* the active menu: Startup, Relight, Smoke, Hold, Manual */
-			if (!strcmp(mode, "Hold")) ADD(PF_ACT_SMOKE, 0, "Smoke Mode");
-			else ADD(PF_ACT_HOLD, 0, "Hold Mode");
-			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Target");
+		} else {   /* Active cook: Startup, Relight, Hold, Smoke, Manual */
+			if (!strcmp(mode, "Hold") || !strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
+				ADD(PF_ACT_HOLD, 0, "Hold Temp");
+				double sp = pf_json_num((cJSON *)status, "setpoint", 0);
+				if (sp > 0) snprintf(out[n - 1].right, sizeof out[n - 1].right, "%.0f" DEG "%c", sp, units[0]);
+			} else {
+				ADD(PF_ACT_HOLD, 0, "Hold Mode");
+			}
+			ADD(PF_ACT_LIST, PF_LIST_MODE, "Mode");
+			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Targets");
+			ADD(PF_ACT_END_COOK, 0, "Shutdown");
 			ADD(timer_on ? PF_ACT_TIMER_CANCEL : PF_ACT_TIMER, 0, timer_on ? "Cancel Timer" : "Timer");
-			ADD(PF_ACT_LIST, PF_LIST_STOP, "Finish");
 		}
+		ADD(PF_ACT_LIST, PF_LIST_BT, "Bluetooth Probes");
+		ADD(PF_ACT_NETINFO, 0, "Wi-Fi / Network");
 		ADD(PF_ACT_LIST, PF_LIST_SETTINGS, "Settings");
-		ADD(PF_ACT_NETINFO, 0, "Network Info");
+		if (!recipe && strcmp(mode, "Stop") && strcmp(mode, "Shutdown") && strcmp(mode, "Error") && strcmp(mode, "Monitor")) {
+			ADD(PF_ACT_STOP_GRILL, 0, "Emergency Stop"); DANGER();
+		}
 		if (!strcmp(mode, "Stop")) ADD(PF_ACT_LIST, PF_LIST_POWER, "Power");
 		ADD(PF_ACT_BACK, 0, "Back");
 		break;

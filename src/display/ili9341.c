@@ -784,33 +784,6 @@ static void margins_save(tft_t *t)
 	}
 }
 
-/* what a press does to whatever the knob has picked out on the main screen */
-static void focus_act(tft_t *t, const char *mode)
-{
-	int f = t->ui.main_focus;
-	t->ui.main_focus = PF_FOCUS_NONE;
-	if (f == PF_FOCUS_MODE) { pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_MODE); return; }
-	if (f == PF_FOCUS_TIMER) { pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_TIMER); return; }
-	if (f == PF_FOCUS_SETPOINT && !strcmp(mode, "Smoke")) { open_pmode(t); return; }
-	if (f == PF_FOCUS_SETPOINT) {
-		if (!strcmp(mode, "Error")) { pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_MODE); return; }
-		if (!strcmp(mode, "Stop") || !strcmp(mode, "Monitor") || !strcmp(mode, "Shutdown")) {
-			pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_STARTUP);
-			return;
-		}
-		/* in Hold / Startup / Relight, pressing the setpoint edits the target temperature */
-		open_temp(t, PF_ACT_HOLD, "SETPOINT", "Set",
-		          pf_json_num(t->status, "setpoint", 0) > 0 ? pf_json_num(t->status, "setpoint", 0) : pf_set_num("startup.start_to_mode.primary_setpoint", 225));
-		return;
-	}
-	if (f == PF_FOCUS_HOPPER) { pf_nav_push(&t->ui, PF_SCR_LIST, PF_LIST_HOPPER); return; }
-	if (f >= PF_FOCUS_PROBE0) {
-		int idx = pf_main_probe_index(t->status, f - PF_FOCUS_PROBE0);
-		if (idx < 0) return;
-		do_action(t, PF_ACT_PROBE_TARGET, idx);
-	}
-}
-
 static void handle_key(tft_t *t, pf_key k, double now)
 {
 	t->last_activity = now;
@@ -825,17 +798,25 @@ static void handle_key(tft_t *t, pf_key k, double now)
 
 	switch (pf_nav_screen(&t->ui)) {
 	case PF_SCR_MAIN:
-		/* A turn picks something out -- the banner, the pit, the hopper, a probe -- and shows a
-		 * ring around it; a press acts on what is ringed; two quick presses open the menu. A
-		 * single press with nothing ringed does nothing, which is what makes the double safe. */
+		/* Turning the knob immediately opens the full-screen menu. Pressing the button in Hold
+		 * (or Startup -> Hold) jumps straight into quick setpoint adjustment (scroll, press to set);
+		 * in other modes, pressing opens the menu. (Flashing alerts are cleared in input() first.) */
+		t->ui.main_focus = PF_FOCUS_NONE;
 		if (dir) {
-			t->ui.main_focus = pf_main_focus_step(t->status, t->ui.main_focus, dir);
-			t->ui.main_focus_until = now + FOCUS_HOLD_S;
-		} else if (k == PF_KEY_DOUBLE) {
-			t->ui.main_focus = PF_FOCUS_NONE;
 			open_menu(t);
-		} else if (k == PF_KEY_ENTER && t->ui.main_focus >= 0) {
-			focus_act(t, mode);
+		} else if (k == PF_KEY_ENTER || k == PF_KEY_DOUBLE) {
+			bool hold_sp = !strcmp(mode, "Hold") ||
+			               ((!strcmp(mode, "Startup") || !strcmp(mode, "Relight")) &&
+			                !strcmp(pf_json_str(t->status, "next_mode", ""), "Hold"));
+			if (hold_sp) {
+				double sp = pf_json_num(t->status, "setpoint", 0);
+				if (!(sp > 0)) sp = pf_set_num("startup.start_to_mode.primary_setpoint", 225);
+				open_temp(t, PF_ACT_HOLD, "HOLD TEMP", "Set", sp);
+			} else if (!strcmp(mode, "Smoke")) {
+				open_pmode(t);
+			} else {
+				open_menu(t);
+			}
 		}
 		break;
 
@@ -852,7 +833,8 @@ static void handle_key(tft_t *t, pf_key k, double now)
 	case PF_SCR_TEMP:
 		if (t->ui.temp_editing) {
 			if (dir) spin_temp(t, dir, now);
-			else if (k == PF_KEY_ENTER) { t->ui.temp_editing = false; t->ui.temp_focus = 1; }
+			/* One press confirms the scrolled temperature immediately; long-press backs out. */
+			else if (k == PF_KEY_ENTER) temp_confirm(t);
 		} else if (dir) {
 			/* three stops that clamp: the value sits between Back and the action button */
 			int f = t->ui.temp_focus + (dir > 0 ? 1 : -1);
@@ -929,9 +911,9 @@ static void input(tft_t *t, pf_key k)
 		pthread_mutex_unlock(&t->mu);
 		return;
 	}
-	if (t->ui.attention[0]) {
-		/* the press is the acknowledgement: the flash stops here and on the phone, and the press
-		 * does nothing else -- it was aimed at the flash, not at whatever is under it */
+	if (t->ui.attention[0] && (k == PF_KEY_ENTER || k == PF_KEY_DOUBLE)) {
+		/* Pressing the button clears whatever notification is flashing on the screen and does
+		 * nothing else -- it was aimed at the alert, not at whatever is under it. */
 		pf_alarms_ack_all();
 		t->ui.attention[0] = 0;
 		t->last_activity = pf_now();
@@ -986,15 +968,7 @@ static void *encoder_thread(void *arg)
 					pressed = false;
 					if (!long_sent && now - press_t >= 0.02 && now - last_enter >= SW_DEBOUNCE_S) {
 						last_enter = now;
-						pthread_mutex_lock(&t->mu);
-						bool on_main = t->ui.depth == 0;
-						pthread_mutex_unlock(&t->mu);
-						pthread_mutex_lock(&t->mu);
-						bool flashing = t->ui.attention[0] != 0;
-						pthread_mutex_unlock(&t->mu);
-						if (!on_main || flashing) input(t, PF_KEY_ENTER);
-						else if (click_pending && now - click_t <= DOUBLE_CLICK_S) { click_pending = false; input(t, PF_KEY_DOUBLE); }
-						else { click_pending = true; click_t = now; }
+						input(t, PF_KEY_ENTER);
 					}
 				}
 			}

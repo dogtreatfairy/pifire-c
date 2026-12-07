@@ -1,15 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PiFire">
   <defs>
-    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#17171a"/><stop offset="1" stop-color="#000000"/></linearGradient>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ff8a1f" stop-opacity="0.10"/>
-      <stop offset="0.5" stop-color="#ff8a1f" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#221c18"/>
+      <stop offset="100%" stop-color="#0d0b0a"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="58%" r="44%">
+      <stop offset="0%" stop-color="#ff7a18" stop-opacity="0.34"/>
+      <stop offset="65%" stop-color="#e24d07" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0d0b0a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flame" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#ffd166"/>
+      <stop offset="48%" stop-color="#ff881a"/>
+      <stop offset="100%" stop-color="#d93b04"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#fff4c7"/>
+      <stop offset="100%" stop-color="#ffaa33"/>
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="114" fill="url(#f)"/>
-  <rect width="512" height="512" rx="114" fill="url(#g)"/>
-  <g transform="translate(256 256) scale(13.0) translate(-12 -12)"
-     fill="none" stroke="#ff8a1f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M14.1 3.66A8.6 8.6 0 1 1 9.9 3.66" /><rect x="9.25" y="0.9" width="5.5" height="2.1" rx="0.75" /><path d="M9.9 3v3.9a2.1 2.1 0 0 0 4.2 0V3" /><path d="M3.59 10.2h16.82" /><path d="M3.55 13.6h16.9" />
-  </g>
+  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="114" fill="url(#halo)"/>
+  <path fill="url(#flame)" d="M262 86c-6 48-44 74-64 106-14-14-20-34-18-54-46 38-76 92-76 150 0 84 68 144 152 144s152-60 152-144c0-78-54-146-146-202z"/>
+  <path fill="url(#core)" d="M256 226c-8 26-26 42-38 60-6-8-9-18-8-28-22 20-36 46-36 74 0 46 36 80 82 80s82-34 82-80c0-42-28-76-82-106z"/>
+  <ellipse cx="256" cy="364" rx="28" ry="22" fill="#ffffff" opacity="0.9"/>
 </svg>

@@ -165,32 +165,36 @@ static void test_menus_by_mode(void)
 	pf_ui_state ui = { 0 };
 	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_ROOT);
 
-	/* one order in every mode: what you can do, Stop, then Settings and Network Info */
+	/* Frequency-ordered grill menu: Startup/Hold Temp, Mode, Probe Targets, Shutdown, BT, Wi-Fi, Settings, E-Stop */
 	cJSON *st = cJSON_Parse("{\"mode\":\"Stop\"}");
 	int n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_INT(7, n);
+	TEST_ASSERT_EQUAL_INT(8, n);
 	TEST_ASSERT_EQUAL_STRING("Startup", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Monitor", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Timer", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Settings", items[3].label);
-	TEST_ASSERT_EQUAL_STRING("Network Info", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Power", items[5].label);
-	TEST_ASSERT_EQUAL_STRING("Back", items[6].label);
+	TEST_ASSERT_EQUAL_STRING("Mode", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Probe Targets", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[4].label);
+	TEST_ASSERT_EQUAL_STRING("Settings", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Power", items[6].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[7].label);
 	cJSON_Delete(st);
 
-	/* the active menu offers the opposite mode, the probes, a timer, shutdown and a confirmed stop */
-	st = cJSON_Parse("{\"mode\":\"Hold\"}");
+	/* Active Hold menu: Hold Temp, Mode, Probe Targets, Shutdown, Timer, BT, Wi-Fi, Settings, Emergency Stop, Back */
+	st = cJSON_Parse("{\"mode\":\"Hold\",\"setpoint\":225,\"units\":\"F\"}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_STRING("Smoke Mode", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Probe Target", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Timer", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Finish", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Hold Temp", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Mode", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Probe Targets", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Shutdown", items[3].label);
 	TEST_ASSERT_FALSE(items[3].danger);
 	TEST_ASSERT_EQUAL_INT(PF_ICON_FLAG, items[3].icon);
-	TEST_ASSERT_EQUAL_STRING("Settings", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Network Info", items[5].label);
-	TEST_ASSERT_EQUAL_STRING("Back", items[6].label);
-	/* one Stop, which asks: the graceful one under the flag, the immediate one under the square */
+	TEST_ASSERT_EQUAL_STRING("Timer", items[4].label);
+	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[6].label);
+	TEST_ASSERT_EQUAL_STRING("Settings", items[7].label);
+	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[8].label);
+	TEST_ASSERT_TRUE(items[8].danger);
+	TEST_ASSERT_EQUAL_STRING("Back", items[9].label);
 	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_STOP);
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
 	TEST_ASSERT_EQUAL_INT(3, n);
@@ -203,27 +207,28 @@ static void test_menus_by_mode(void)
 	st = cJSON_Parse("{\"mode\":\"Smoke\",\"timer\":{\"running\":true}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
 	TEST_ASSERT_EQUAL_STRING("Hold Mode", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Cancel Timer", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Cancel Timer", items[4].label);
 	cJSON_Delete(st);
 
 	st = cJSON_Parse("{\"mode\":\"Monitor\"}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_STRING("Control", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Control Outputs", items[0].label);
 	TEST_ASSERT_EQUAL_STRING("Startup", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Timer", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Finish", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Mode", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Probe Targets", items[3].label);
 	cJSON_Delete(st);
 
-	/* with a recipe running the menu is the recipe's: continue or skip, back, leave, stop */
+	/* with a recipe running the menu is the recipe's: continue or skip, back, leave, shutdown, estop */
 	st = cJSON_Parse("{\"mode\":\"Hold\",\"recipe\":{\"active\":true,\"waiting\":false,\"step\":1,\"nsteps\":5}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_INT(7, n);
+	TEST_ASSERT_EQUAL_INT(9, n);
 	TEST_ASSERT_EQUAL_STRING("Skip Forward", items[0].label);
 	TEST_ASSERT_EQUAL_STRING("Skip Back", items[1].label);
 	TEST_ASSERT_EQUAL_STRING("Exit Recipe", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Finish", items[3].label);
-	TEST_ASSERT_EQUAL_STRING("Settings", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Network Info", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Shutdown", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[4].label);
+	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[6].label);
 	cJSON_Delete(st);
 	st = cJSON_Parse("{\"mode\":\"Hold\",\"recipe\":{\"active\":true,\"waiting\":true,\"step\":1,\"nsteps\":5}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
@@ -345,17 +350,16 @@ static void test_settings_menu_offers_the_margin_editor(void)
 	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_SETTINGS);
 	cJSON *st = cJSON_Parse("{\"mode\":\"Stop\"}");
 	int n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_INT(5, n);
-	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Screen Margins", items[1].label);
-	TEST_ASSERT_EQUAL(PF_ACT_MARGINS, items[1].act);
-	TEST_ASSERT_EQUAL_STRING("Theme", items[2].label);
+	TEST_ASSERT_EQUAL_INT(4, n);
+	TEST_ASSERT_EQUAL_STRING("Screen Margins", items[0].label);
+	TEST_ASSERT_EQUAL(PF_ACT_MARGINS, items[0].act);
+	TEST_ASSERT_EQUAL_STRING("Theme", items[1].label);
 	/* Whether the panel is wired RGB or BGR is a question about the thing in front of you, so it
 	   is answered from the panel and shows its current answer beside it. */
-	TEST_ASSERT_EQUAL_STRING("Colour Order", items[3].label);
-	TEST_ASSERT_EQUAL(PF_ACT_COLOUR, items[3].act);
-	TEST_ASSERT_EQUAL_STRING("RGB", items[3].right);
-	TEST_ASSERT_EQUAL_STRING("Back", items[4].label);
+	TEST_ASSERT_EQUAL_STRING("Colour Order", items[2].label);
+	TEST_ASSERT_EQUAL(PF_ACT_COLOUR, items[2].act);
+	TEST_ASSERT_EQUAL_STRING("RGB", items[2].right);
+	TEST_ASSERT_EQUAL_STRING("Back", items[3].label);
 	cJSON_Delete(st);
 
 	/* the editor draws the drawable area, so a left or top margin has to move the picture, not

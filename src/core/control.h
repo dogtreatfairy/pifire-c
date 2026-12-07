@@ -234,7 +234,7 @@ typedef struct {
 	double auger_on_since, auger_total_on_s, cook_start_wall, cook_max_pit_c;
 	int hopper_pct;
 	int hopper_ref_pct;
-	double hopper_ref_t;
+	double hopper_ref_t, hopper_ref_auger_s, hopper_eta_s, hopper_eta_t;
 	double last_step;
 	bool power_off_requested;
 } pf_control;

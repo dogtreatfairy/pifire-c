@@ -357,11 +357,17 @@ int pf_safety_tick(pf_control *c, double now)
 				LOGI(TAG, "working temperature reached (%.0f C)", c->pit_c);
 			}
 			if (!s->established && c->pit_c >= s->handover_c + cfg->ss_exit_rise_c) s->established = true;
-			if (c->pit_c >= work - cfg->relight_drop_c / 2 || c->pit_c >= s->progress_c + cfg->ss_prove_rise_c) {
+			/* Once the fire is established in Hold, approaching the final ~20 F of a higher
+			 * setpoint takes longer than cold-start ignition: give it 10 min and don't cry wolf
+			 * when the pit is already close to target and the controller isn't even maxed out. */
+			double near_band = (hold && s->established && c->u_applied < cfg->u_max - 0.05)
+			                 ? fmax(cfg->relight_drop_c / 2.0, 12.0) : cfg->relight_drop_c / 2.0;
+			double stall_win = (hold && s->established) ? fmax(cfg->ss_prove_s * 2.0, 600.0) : cfg->ss_prove_s;
+			if (c->pit_c >= work - near_band || c->pit_c >= s->progress_c + cfg->ss_prove_rise_c) {
 				s->progress_c = c->pit_c;
 				s->progress_t = now;
 				s->stall_said = false;
-			} else if (now - s->progress_t > cfg->ss_prove_s) {
+			} else if (now - s->progress_t > stall_win) {
 				if (!s->established) {
 					pf_outputs_set(PF_OUT_AUGER, false);
 					pf_safety_set_error(c, "E04_STARTUP_FAILED", "No heat gain in %.0f min after lighting: fire not taking or feed too low%s. Clear the fire pot before lighting.",

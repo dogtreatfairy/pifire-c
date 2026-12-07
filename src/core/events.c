@@ -38,11 +38,19 @@ int pf_events_add_sink(pf_event_sink_fn fn, void *ctx)
 	return rc;
 }
 
-/* Events the daemon raises to narrate itself. They are worth a log line and a row in the events
- * table, and nothing more: a mode change is not news to the person who asked for it. */
-static bool housekeeping(const char *code)
+/* Events that should fire as quick toasts/pushes/logs without persisting in the notification drawer
+ * until manually cleared (e.g. user-initiated mode changes, routine calibrations, tuning notices). */
+static bool ephemeral_event(const char *code)
 {
-	static const char *const EXACT[] = { "MODE", "SYS_START", "SYS_STOP", NULL };
+	static const char *const EXACT[] = {
+		"MODE", "SYS_START", "SYS_STOP",
+		"Tuning_Cleared", "Learning_Cleared", "Tuning_Applied",
+		"Hopper_Calibrated", "Backup_Connected", "Backup_Restore",
+		"Backup_Restored", "Backup_Done", "Tune_Started", "Tune_Done",
+		"Autotune_Started", "Autotune_Done", "Test_Notify",
+		"Recipe_Step_Soon",
+		NULL
+	};
 	for (int i = 0; EXACT[i]; i++) if (!strcmp(code, EXACT[i])) return true;
 	return !strncmp(code, "UPDATE_", 7) || !strncmp(code, "RULE_", 5);
 }
@@ -83,7 +91,7 @@ static void emit_v(const char *code, int crit, unsigned sinks, const char *title
 	 * Two kinds of event do not: the daemon's own bookkeeping, which belongs in the log, and a
 	 * notification rule, which keeps its own entry in the table because it is a condition and can
 	 * return to normal -- putting it here as well would leave a second copy behind after it did. */
-	if ((e.sinks & PF_SINK_APP) && !housekeeping(e.code))
+	if ((e.sinks & PF_SINK_APP) && !ephemeral_event(e.code))
 		pf_alarms_note(e.code, e.code, e.crit, e.sinks, e.title, e.body);
 }
 
