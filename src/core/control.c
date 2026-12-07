@@ -407,6 +407,16 @@ static void ambient_remember(pf_control *c)
 
 /* ------------------------------------------------------------------ mode transitions */
 
+static void freeze_startup_hold_eta(pf_control *c)
+{
+	if (!c->pit_valid || !(c->setpoint_c > 0)) { c->startup_hold_eta_s = -1; return; }
+	double base_c = isfinite(c->startup_t0_c) ? c->startup_t0_c : c->pit_c;
+	double exit_c = fmax(c->pit_c, base_c + c->cfg.ss_exit_rise_c);
+	if (exit_c >= c->setpoint_c) { c->startup_hold_eta_s = 0; return; }
+	c->startup_hold_eta_s = pf_learning_climb_eta(exit_c, 0.0, exit_c, c->setpoint_c,
+	                                              c->ambient_c, c->ccfg.u_min, c->ccfg.u_max);
+}
+
 static void enter_mode(pf_control *c, pf_mode m, double now)
 {
 	if (m == PF_MODE_STOP) c->recoveries = 0;   /* the cook is over; the next one may be recovered once again */
@@ -415,22 +425,18 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 	c->mode_start = now;
 	c->aim_since = now;
 	c->aim_pit_c = c->pit_valid ? c->pit_c : NAN;
-	c->eta_s = -1;
-	if (m == PF_MODE_STARTUP && c->next_mode == PF_MODE_HOLD) {
+	bool from_su_to_hold = (m == PF_MODE_HOLD && prev == PF_MODE_STARTUP);
+	if (!from_su_to_hold) c->eta_s = -1;
+	c->startup_pred_s = -1;
+	c->startup_hold_eta_s = -1;
+	if (m == PF_MODE_HOLD) {
+		/* Stage 2 always starts its own fresh clock from the actual Hold entry temperature,
+		 * completely decoupled from how long Startup ignition took. */
 		c->climb_start_t = now;
 		c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
-		c->climb_from_startup = true;
 		c->climb_dirty = false;
-	} else if (m == PF_MODE_HOLD) {
-		if (!(prev == PF_MODE_STARTUP && c->climb_from_startup && c->climb_start_t > 0)) {
-			c->climb_start_t = now;
-			c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
-			c->climb_from_startup = false;
-			c->climb_dirty = false;
-		}
 	} else {
 		c->climb_start_t = 0;
-		c->climb_from_startup = false;
 		c->climb_dirty = false;
 	}
 	{
@@ -497,6 +503,9 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 			if (c->cfg.clear_history_on_startup && prev == PF_MODE_STOP) pf_history_clear();
 			if (!c->ambient_from_probe) ambient_provisional(c);   /* refined by the cold-start baseline */
 			learn_rise_begin(c, now);
+			c->startup_t0_c = c->pit_valid ? c->pit_c : NAN;
+			c->startup_pred_s = pf_learning_startup_eta(c->startup_t0_c, c->ambient_c, 240.0);
+			if (c->next_mode == PF_MODE_HOLD) freeze_startup_hold_eta(c);
 		}
 		pf_outputs_set(PF_OUT_POWER, true);
 		fan_on(c, c->cfg.dc_fan ? c->cfg.startup_pwm_duty : 100);
@@ -680,10 +689,13 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 			c->target_reached = false;
 			c->aim_since = now;
 			c->aim_pit_c = c->pit_valid ? c->pit_c : NAN;
-			c->climb_start_t = now;
-			c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
-			c->climb_from_startup = false;
-			c->climb_dirty = false;
+			if (c->mode == PF_MODE_STARTUP) {
+				freeze_startup_hold_eta(c);
+			} else {
+				c->climb_start_t = now;
+				c->climb_t0_c = c->pit_valid ? c->pit_c : NAN;
+				c->climb_dirty = false;
+			}
 			c->eta_s = -1;
 			learn_reset_window(c, now);
 			if (c->mode == PF_MODE_HOLD) c->ctrl_reset_needed = true;
@@ -2344,14 +2356,26 @@ static void run_hold_cycle(pf_control *c, double now)
 		};
 		if (c->ctrl_reset_needed) { c->cops->reset(c->cinst, &in); c->ctrl_reset_needed = false; }
 		u = c->cops->update(c->cinst, &in, &c->dbg);
-		if (isnan(u) || isinf(u) || u < -5 || u > 5) {
+		if (!isfinite(u)) {
+			/* Self-heal a transient NaN/Inf glitch without crashing or starving the fire:
+			 * hold the last safe duty and reset the controller state for the next cycle. */
+			double hold_u = (isfinite(c->u_applied) && c->u_applied >= c->cfg.u_min)
+			              ? c->u_applied : (c->learn.u_ff > 0 ? c->learn.u_ff : c->cfg.u_min);
+			c->ctrl_reset_needed = true;
+			LOGW(TAG, "controller '%s' returned non-finite output; holding %.2f and resetting state (%d/3)",
+			     c->cops->id, hold_u, c->safety.ctrl_fault_count + 1);
 			if (++c->safety.ctrl_fault_count >= 3 && strcmp(c->cops->id, "pid")) {
-				pf_safety_set_error(c, "E06_CONTROLLER_FAULT", "Controller '%s' produced invalid output repeatedly; switched to builtin PID", c->cops->id);
-				event(PF_LVL_ERROR, "E06_CONTROLLER_FAULT", c->safety.error_msg);
+				LOGW(TAG, "controller '%s' faulted repeatedly; switching to builtin PID without stopping cook", c->cops->id);
+				pf_events_emit("W06_CONTROLLER_FALLBACK", "Controller Fallback",
+				               "Controller '%s' had repeated math errors; switched to builtin PID to keep your cook running.", c->cops->id);
 				controller_load(c, "pid");
 			}
-			u = c->cfg.u_min;
-		} else c->safety.ctrl_fault_count = 0;
+			u = hold_u;
+		} else {
+			c->safety.ctrl_fault_count = 0;
+			/* Finite saturated demand is normal on large setpoint jumps; clamp cleanly, never fault. */
+			u = pf_clamp(u, -1.0, 2.0);
+		}
 	}
 	c->u_raw = u;
 	pf_cycle_begin(&c->cycle, &c->ccfg, now, u);
@@ -2445,16 +2469,27 @@ static void setpoint_countdown(pf_control *c, double now)
 	double dt = c->eta_last_t > 0 ? fmax(0, now - c->eta_last_t) : 0.1;
 	c->eta_last_t = now;
 	double raw = -1;
-	bool climbing = (c->mode == PF_MODE_HOLD || (c->mode == PF_MODE_STARTUP && c->next_mode == PF_MODE_HOLD)) &&
-	                c->pit_valid && c->setpoint_c > c->pit_c && !c->target_reached;
-	if (climbing) {
+	if (c->mode == PF_MODE_STARTUP && c->next_mode == PF_MODE_HOLD && c->pit_valid && c->setpoint_c > c->pit_c) {
+		/* Stage 1 (Startup remaining) + frozen Stage 2 (Startup-exit to target).
+		 * Stage 2 stays fixed during Startup so ignition time never distorts the Hold climb estimate. */
+		if (c->startup_pred_s < 0) {
+			c->startup_t0_c = c->pit_c;
+			c->startup_pred_s = pf_learning_startup_eta(c->startup_t0_c, c->ambient_c, 240.0);
+		}
+		if (c->startup_hold_eta_s < 0) freeze_startup_hold_eta(c);
+		if (c->startup_hold_eta_s >= 0) {
+			double su_rem = fmax(0.0, c->startup_pred_s - (now - c->mode_start));
+			raw = su_rem + c->startup_hold_eta_s;
+		}
+	} else if (c->mode == PF_MODE_HOLD && c->pit_valid && c->setpoint_c > c->pit_c && !c->target_reached) {
+		/* Stage 2 only: fresh clock started at Startup exit (or setpoint change). */
 		double t0 = (c->climb_start_t > 0 && isfinite(c->climb_t0_c)) ? c->climb_t0_c : c->aim_pit_c;
 		double el = c->climb_start_t > 0 ? (now - c->climb_start_t) : (now - c->aim_since);
-		raw = pf_learning_climb_eta_ex(t0, el, c->pit_c, c->setpoint_c, c->ambient_c, c->ccfg.u_min, c->ccfg.u_max, c->climb_from_startup);
+		raw = pf_learning_climb_eta(t0, el, c->pit_c, c->setpoint_c, c->ambient_c, c->ccfg.u_min, c->ccfg.u_max);
 	}
 	if (raw < 0) { c->eta_s = -1; return; }
 	if (c->eta_s < 0) { c->eta_s = raw; return; }
-	double a = fmin(1.0, dt / 20.0);
+	double a = c->mode == PF_MODE_STARTUP ? 1.0 : fmin(1.0, dt / 45.0);
 	c->eta_s += a * (raw - c->eta_s);
 }
 
@@ -2507,7 +2542,7 @@ static void run_mode(pf_control *c, double now)
 	if (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE) {
 		if (c->mode == PF_MODE_HOLD && !c->safety.stepdown_armed && c->pit_c >= c->setpoint_c) {
 			if (!c->target_reached && !c->climb_dirty && c->climb_start_t > 0 && isfinite(c->climb_t0_c)) {
-				pf_learning_record_climb(c->climb_t0_c, c->setpoint_c, c->ambient_c, now - c->climb_start_t, c->climb_from_startup);
+				pf_learning_record_climb(c->climb_t0_c, c->setpoint_c, c->ambient_c, now - c->climb_start_t, false);
 				c->climb_start_t = 0;
 			}
 			c->target_reached = true;
@@ -2628,6 +2663,8 @@ static void run_mode(pf_control *c, double now)
 	case PF_MODE_REIGNITE: {
 		/* Smart Start decides: ignition proven, and the exit rise made (or its time up) */
 		if (pf_safety_startup_done(c, now)) {
+			if (c->mode == PF_MODE_STARTUP && isfinite(c->startup_t0_c))
+				pf_learning_record_startup(c->startup_t0_c, c->ambient_c, now - c->mode_start);
 			pf_safety_on_startup_exit(c, now);
 			pf_mode nm = c->mode == PF_MODE_REIGNITE ? c->safety.reignite_last : c->next_mode;
 			if (nm != PF_MODE_SMOKE && nm != PF_MODE_HOLD) nm = PF_MODE_SMOKE;
@@ -2709,6 +2746,8 @@ void pf_control_init(pf_control *c, bool sim)
 	memset(c, 0, sizeof *c);
 	c->sim = sim;
 	c->hopper_pct = -1;
+	c->hopper_ref_pct = -1;
+	c->hopper_ref_t = 0;
 	c->ambient_c = NAN;
 	c->pit_c = NAN;
 	controller_fill_defaults();
@@ -3083,6 +3122,43 @@ static void publish(pf_control *c, double now)
 	s.reignite_retries_left = c->safety.reignite_retries_left;
 	s.sensors = c->sensors;
 	s.hopper_pct = c->hopper_pct;
+	s.hopper_eta_s = -1;
+	{
+		bool cooking = c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE ||
+		               c->mode == PF_MODE_SMOKE || c->mode == PF_MODE_HOLD;
+		if (!cooking || c->hopper_pct < 0) {
+			c->hopper_ref_pct = -1;
+			c->hopper_ref_t = 0;
+		} else {
+			/* Track live hopper drop reference; reset if pellets were topped up. */
+			if (c->hopper_ref_pct < 0 || c->hopper_pct > c->hopper_ref_pct + 5) {
+				c->hopper_ref_pct = c->hopper_pct;
+				c->hopper_ref_t = now;
+			}
+			if (c->hopper_pct == 0) {
+				s.hopper_eta_s = 0;
+			} else {
+				/* Physics estimate from auger burn rate + hopper capacity (default 20 lb = 9072 g). */
+				double cap_g = pf_set_num("pelletlevel.capacity_lb", 20.0) * 453.592;
+				double rate_gps = c->cfg.augerrate > 0 ? c->cfg.augerrate : 0.3;
+				double u_est = c->mode == PF_MODE_HOLD && c->learn.u_ff > 0.05 ? c->learn.u_ff
+				             : (c->u_applied > 0.05 ? c->u_applied : 0.25);
+				double burn_gps = u_est * rate_gps;
+				double model_s = burn_gps > 1e-4 ? (cap_g * (c->hopper_pct / 100.0)) / burn_gps : -1;
+				/* Blend with actual observed drop rate once >= 5% dropped over >= 10 min. */
+				double drop = (double)(c->hopper_ref_pct - c->hopper_pct);
+				double el = now - c->hopper_ref_t;
+				if (drop >= 5.0 && el >= 600.0) {
+					double obs_s = (double)c->hopper_pct / (drop / el);
+					double w = pf_clamp((drop - 4.0) / 16.0, 0.2, 0.85);
+					s.hopper_eta_s = model_s > 0 ? (w * obs_s + (1.0 - w) * model_s) : obs_s;
+				} else {
+					s.hopper_eta_s = model_s;
+				}
+				if (s.hopper_eta_s > 99.0 * 3600.0) s.hopper_eta_s = 99.0 * 3600.0;
+			}
+		}
+	}
 	s.sim = c->sim;
 	for (int i = 0; i < c->sensors.n && i < PF_MAX_PROBES; i++) {
 		const pf_notify_probe *p = pf_notify_find(&c->notify, c->sensors.p[i].label);

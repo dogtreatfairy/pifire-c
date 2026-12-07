@@ -99,8 +99,11 @@ static double query_num(const char *query, const char *key, double dflt)
 static bool setpoint_refused(double sp, char *err, size_t errn)
 {
 	double lo = pf_set_num("safety.min_target", 160), hi = pf_set_num("safety.max_target", 550);
-	if (sp >= lo && sp <= hi) return false;
-	snprintf(err, errn, "set point must be %.0f-%.0f°%s", lo, hi, pf_settings_units() == PF_UNITS_C ? "C" : "F");
+	if (isfinite(sp) && sp >= lo && sp <= hi) return false;
+	const char *u = pf_settings_units() == PF_UNITS_C ? "C" : "F";
+	if (!isfinite(sp)) snprintf(err, errn, "Invalid set point (allowed %.0f-%.0f°%s)", lo, hi, u);
+	else if (sp < lo)  snprintf(err, errn, "Set point %.0f°%s is too low (min %.0f°%s)", sp, u, lo, u);
+	else               snprintf(err, errn, "Set point %.0f°%s is too high (max %.0f°%s)", sp, u, hi, u);
 	return true;
 }
 
@@ -471,6 +474,17 @@ void pf_api_dispatch(const pf_api_req *req, pf_api_resp *resp)
 		return;
 	}
 	if (get && !strcmp(p, "/learning")) { reply(resp, 200, pf_learning_json()); return; }
+	if (post && !strcmp(p, "/learning/remove")) {
+		cJSON *body = req->body ? cJSON_Parse(req->body) : NULL;
+		const char *kind = pf_json_str(body, "kind", "");
+		int idx = pf_json_int(body, "index", -1);
+		int rc = !strcmp(kind, "startup") ? pf_learning_remove_startup(idx)
+		       : !strcmp(kind, "climb")   ? pf_learning_remove_climb(idx) : -1;
+		cJSON_Delete(body);
+		if (rc != 0) { reply_err(resp, 404, "entry not found"); return; }
+		reply_ok(resp);
+		return;
+	}
 	/* Both go through the control thread: it owns the controller instance, which holds its own copy
 	 * of what it has learned and been told, and clearing the stored copy alone would leave that
 	 * running. Two different things can be wrong, so they are two different requests: forget what

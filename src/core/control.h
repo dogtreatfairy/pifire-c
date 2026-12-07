@@ -104,7 +104,8 @@ typedef struct {
 	/* the pit when the aim was given, and the smoothed countdown to it: see setpoint_countdown() */
 	double aim_pit_c, eta_s, eta_last_t;
 	double climb_t0_c, climb_start_t;
-	bool   climb_from_startup, climb_dirty;
+	double startup_t0_c, startup_pred_s, startup_hold_eta_s;
+	bool   climb_dirty;
 	/* a checkpoint of the cook, written every few seconds while one is on, for power-loss recovery */
 	char checkpoint_path[512]; double checkpoint_t; bool checkpoint_on_disk;
 	bool req_pending; pf_mode req_mode; double req_setpoint_c; bool req_prime_then_startup;
@@ -232,6 +233,8 @@ typedef struct {
 	/* bookkeeping */
 	double auger_on_since, auger_total_on_s, cook_start_wall, cook_max_pit_c;
 	int hopper_pct;
+	int hopper_ref_pct;
+	double hopper_ref_t;
 	double last_step;
 	bool power_off_requested;
 } pf_control;

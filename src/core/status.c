@@ -136,6 +136,8 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 		cJSON_AddBoolToObject(b, "failed", failed);
 	}
 	cJSON_AddNumberToObject(o, "hopper_pct", s->hopper_pct);
+	if (s->hopper_eta_s >= 0) cJSON_AddNumberToObject(o, "hopper_eta_s", round(s->hopper_eta_s));
+	else cJSON_AddNullToObject(o, "hopper_eta_s");
 	add_num_or_null(o, "ambient", r1(conv(s->ambient_c, units)));
 
 	cJSON *out = cJSON_AddObjectToObject(o, "outputs");

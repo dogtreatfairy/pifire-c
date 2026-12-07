@@ -257,11 +257,13 @@ function probeDetailChart(q, histPts) {
   const goal = isPit ? (holdLike && st.setpoint > 0 ? st.setpoint : 0) : (q.target > 0 ? q.target : 0);
   const has = goal > 0;
   const eta = !has ? 0 : isPit ? (st.setpoint_eta_s > 0 ? st.setpoint_eta_s : 0) : (q.eta_s > 0 ? q.eta_s : 0);
+  const etaMin = eta > 0 ? Math.max(1, Math.round(eta / 60)) : 0;
+  const readyAt = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
   const statusStr = !q.valid ? 'No reading'
     : !has ? (isPit ? `${st.mode || 'Ready'} · 60m` : 'Live · 60m')
     : !isPit && q.temp >= goal ? 'Target reached'
     : isPit && Math.abs(q.temp - goal) <= (PF.units === 'C' ? 4 : 7) ? 'At setpoint'
-    : eta > 0 ? `Est. ${fmtEta(eta)} · ${fmtTime(Date.now() / 1000 + eta)}`
+    : etaMin > 0 ? `~${fmtEta(etaMin * 60)} · ${readyAt}`
     : isPit ? `Holding ${fmtTemp(goal)}${u}` : 'Estimating ETA…';
   box.append(el('div', { class: 'cg-pview-chart-hdr' },
     el('span', {}, has ? `${isPit ? 'CHAMBER' : 'CHART & PREDICTION'} · ${isPit ? 'SETPOINT' : 'GOAL'} ${fmtTemp(goal)}${u}` : 'TEMPERATURE HISTORY'),
@@ -371,9 +373,13 @@ export function probeSheet(label) {
           ? el('span', { style: 'color:var(--accent-ink);font-weight:600' },
               st.mode === 'Hold' ? `Hold ${fmtTemp(st.setpoint)}${u}` : (st.mode || 'Ready'))
           : q.target > 0
-            ? el('span', { style: 'color:var(--accent-ink);font-weight:600' },
-                [q.meat, q.done, `${fmtTemp(q.target)}${u}`].filter(Boolean).join(' · ')
-                + (hit ? ' · Reached' : q.eta_s > 0 ? ` · ${fmtEta(q.eta_s)}` : ''))
+            ? (() => {
+                const pMin = !hit && q.eta_s > 0 ? Math.max(1, Math.round(q.eta_s / 60)) : 0;
+                const pReady = pMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + pMin * 60) : '';
+                return el('span', { style: 'color:var(--accent-ink);font-weight:600' },
+                  [q.meat, q.done, `${fmtTemp(q.target)}${u}`].filter(Boolean).join(' · ')
+                  + (hit ? ' · Reached' : pMin > 0 ? ` · ~${fmtEta(pMin * 60)} · ${pReady}` : ''));
+              })()
             : el('span', {}, q.valid ? 'No target set' : 'Disconnected'),
       ].filter(Boolean);
       headSub.replaceChildren(...subBits);
@@ -418,13 +424,21 @@ export function probeSheet(label) {
           setTimeout(() => { drawBody(); drawChart(); }, 250);
         };
 
-        // Contextual status notice with live countdowns for Startup, Relight, Shutdown, or Error
+        // Contextual status notice with consistent minutes-only ETA + arrival clock
         const modeRem = Math.max(0, Math.round(st.timers?.mode_remaining || 0));
+        const etaSec = holdLike && st.setpoint_eta_s > 0 ? Math.round(st.setpoint_eta_s) : 0;
+        const etaMin = etaSec > 0 ? Math.max(1, Math.round(etaSec / 60)) : 0;
+        const etaLbl = etaSec <= 0 ? '' : etaSec < 60 ? '< 1 min' : etaMin >= 60 ? `~${Math.floor(etaMin / 60)}h ${etaMin % 60}m` : `~${etaMin} min`;
+        const readyAt = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
         if (mode === 'Startup' || mode === 'Relight') {
-          const etaTxt = holdLike && st.setpoint_eta_s > 0 ? ` · Est. ${fmtDur(Math.round(st.setpoint_eta_s))} to ${fmtTemp(curSp)}${u}` : '';
+          const etaTxt = etaMin > 0 ? ` · ${etaLbl} (Est. ${readyAt})` : '';
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
             el('div', {}, el('strong', {}, `${mode === 'Relight' ? 'Relighting' : 'Starting up'}${modeRem > 0 ? ` · ${fmtDur(modeRem)}` : '…'}`),
               el('div', {}, el('span', {}, `${st.smartstart?.proven ? 'Fire lit · warming up' : 'Starting up'}${etaTxt}`)))));
+        } else if (mode === 'Hold' && etaMin > 0 && q.valid && curSp - q.temp > (isC ? 3 : 5)) {
+          bodySlot.append(el('div', { class: 'cg-pview-prompt' },
+            el('div', {}, el('strong', {}, `Heating to ${fmtTemp(curSp)}${u} · ${etaLbl}`),
+              el('div', {}, el('span', {}, `Estimated ready around ${readyAt}`)))));
         } else if (mode === 'Shutdown') {
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
             el('div', {}, el('strong', {}, `Shutting down${modeRem > 0 ? ` · ${fmtDur(modeRem)}` : '…'}`),
@@ -577,9 +591,9 @@ export function probeSheet(label) {
       const st = PF.status || {};
       const m = st.mode || '';
       const rem = (m === 'Startup' || m === 'Relight' || m === 'Shutdown') ? Math.round(st.timers?.mode_remaining || 0) : 0;
-      const eta = (m === 'Startup' || m === 'Hold') ? Math.round((st.setpoint_eta_s || 0) / 15) : 0;
+      const etaMin = (m === 'Startup' || m === 'Hold') && st.setpoint_eta_s > 0 ? Math.max(1, Math.round(st.setpoint_eta_s / 60)) : 0;
       return q?.role === 'Primary'
-        ? `${m}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}|${rem}|${eta}`
+        ? `${m}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}|${rem}|${etaMin}`
         : `${q?.alert || ''}|${q?.target || 0}`;
     };
     if (initQ) { lastStateKey = stateKey(initQ); drawHeader(initQ); drawChart(); drawBody(); }

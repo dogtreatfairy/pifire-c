@@ -1,4 +1,5 @@
 #include "features/learning.h"
+#include "features/weather.h"
 #include "core/db.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -254,6 +255,14 @@ double pf_learning_uff(double setpoint_c, double ambient_c, double u_min, double
 	pthread_mutex_lock(&g_mu);
 	double u = uff_raw(setpoint_c, ambient_c);
 	pthread_mutex_unlock(&g_mu);
+	/* Wind-aware feed-forward: above a light breeze (8 km/h / 5 mph), convective barrel loss
+	 * rises roughly linearly with wind speed (~0.4% per km/h, capped at +18%). */
+	pf_weather w;
+	pf_weather_get(&w);
+	if (w.valid && isfinite(w.wind_kmh) && w.wind_kmh > 8.0) {
+		double wind_boost = 1.0 + pf_clamp((w.wind_kmh - 8.0) * 0.004, 0.0, 0.18);
+		u *= wind_boost;
+	}
 	return pf_clamp(u, u_min, fmax(u_min, u_max - 0.15));
 }
 
@@ -703,10 +712,120 @@ static pf_climb_rec g_climbs[PF_CLIMB_HIST_MAX];
 static int g_nclimbs;
 static bool g_climbs_loaded;
 
+typedef struct {
+	double t0_c;
+	double amb_c;
+	double dur_s;
+	double ts;
+} pf_startup_rec;
+
+static pf_startup_rec g_startups[PF_CLIMB_HIST_MAX];
+static int g_nstartups;
+static bool g_startups_loaded;
+
 static void climbs_invalidate(void)
 {
 	g_nclimbs = 0;
 	g_climbs_loaded = false;
+	g_nstartups = 0;
+	g_startups_loaded = false;
+}
+
+static void startups_load_locked(void)
+{
+	if (g_startups_loaded) return;
+	g_startups_loaded = true;
+	g_nstartups = 0;
+	if (!pf_db_handle()) return;
+	char buf[4096];
+	if (pf_db_kv_get("learning", "startups", buf, sizeof buf) != 0) return;
+	cJSON *arr = cJSON_Parse(buf), *it;
+	if (!cJSON_IsArray(arr)) { cJSON_Delete(arr); return; }
+	cJSON_ArrayForEach(it, arr) {
+		if (g_nstartups >= PF_CLIMB_HIST_MAX) break;
+		pf_startup_rec r = {
+			.t0_c = pf_json_num(it, "t0", NAN),
+			.amb_c = pf_json_num(it, "amb", NAN),
+			.dur_s = pf_json_num(it, "dur", 0),
+			.ts = pf_json_num(it, "ts", 0),
+		};
+		if (isfinite(r.t0_c) && isfinite(r.amb_c) && r.dur_s >= 30.0 && r.dur_s <= 1200.0)
+			g_startups[g_nstartups++] = r;
+	}
+	cJSON_Delete(arr);
+}
+
+static void startups_save_locked(void)
+{
+	if (!pf_db_handle()) return;
+	cJSON *arr = cJSON_CreateArray();
+	for (int i = 0; i < g_nstartups; i++) {
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddNumberToObject(o, "t0", round(g_startups[i].t0_c * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "amb", round(g_startups[i].amb_c * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "dur", round(g_startups[i].dur_s));
+		cJSON_AddNumberToObject(o, "ts", round(g_startups[i].ts));
+		cJSON_AddItemToArray(arr, o);
+	}
+	char *txt = cJSON_PrintUnformatted(arr);
+	cJSON_Delete(arr);
+	if (txt) { pf_db_kv_put("learning", "startups", txt); free(txt); }
+}
+
+void pf_learning_record_startup(double t0_c, double ambient_c, double elapsed_s)
+{
+	if (!isfinite(t0_c) || !isfinite(elapsed_s)) return;
+	if (elapsed_s < 30.0 || elapsed_s > 1200.0) return;
+	double amb = isfinite(ambient_c) ? ambient_c : 20.0;
+	pthread_mutex_lock(&g_mu);
+	startups_load_locked();
+	if (g_nstartups >= PF_CLIMB_HIST_MAX) {
+		memmove(&g_startups[0], &g_startups[1], sizeof g_startups[0] * (PF_CLIMB_HIST_MAX - 1));
+		g_nstartups = PF_CLIMB_HIST_MAX - 1;
+	}
+	g_startups[g_nstartups++] = (pf_startup_rec){
+		.t0_c = t0_c, .amb_c = amb, .dur_s = elapsed_s, .ts = pf_wall(),
+	};
+	startups_save_locked();
+	pthread_mutex_unlock(&g_mu);
+	LOGI(TAG, "recorded startup from %.0f C at ambient %.0f C: %.0f s (%.1f min)",
+	     t0_c, amb, elapsed_s, elapsed_s / 60.0);
+}
+
+double pf_learning_startup_eta(double t0_c, double ambient_c, double fallback_s)
+{
+	double fb = fallback_s > 0 ? fallback_s : 240.0;
+	if (!isfinite(t0_c)) return fb;
+	double amb = isfinite(ambient_c) ? ambient_c : 20.0;
+	pthread_mutex_lock(&g_mu);
+	startups_load_locked();
+	double wsum = 0, vsum = 0;
+	for (int i = 0; i < g_nstartups; i++) {
+		const pf_startup_rec *r = &g_startups[i];
+		double da = (amb - r->amb_c) / 10.0;      /* 10 C ambient similarity */
+		double ds = (t0_c - r->t0_c) / 15.0;      /* 15 C starting pit temp similarity */
+		double w = exp(-0.5 * (da * da + ds * ds));
+		w *= 0.7 + 0.3 * ((double)(i + 1) / (double)g_nstartups);
+		if (w < 0.05) continue;
+		wsum += w;
+		vsum += w * r->dur_s;
+	}
+	pthread_mutex_unlock(&g_mu);
+	if (wsum < 0.15) return fb;
+	return vsum / wsum;
+}
+
+int pf_learning_remove_startup(int index)
+{
+	pthread_mutex_lock(&g_mu);
+	startups_load_locked();
+	if (index < 0 || index >= g_nstartups) { pthread_mutex_unlock(&g_mu); return -1; }
+	if (index < g_nstartups - 1)
+		memmove(&g_startups[index], &g_startups[index + 1], sizeof g_startups[0] * (g_nstartups - 1 - index));
+	g_nstartups--;
+	startups_save_locked();
+	pthread_mutex_unlock(&g_mu);
+	return 0;
 }
 
 static void climbs_load_locked(void)
@@ -754,6 +873,19 @@ static void climbs_save_locked(void)
 	if (txt) { pf_db_kv_put("learning", "climbs", txt); free(txt); }
 }
 
+int pf_learning_remove_climb(int index)
+{
+	pthread_mutex_lock(&g_mu);
+	climbs_load_locked();
+	if (index < 0 || index >= g_nclimbs) { pthread_mutex_unlock(&g_mu); return -1; }
+	if (index < g_nclimbs - 1)
+		memmove(&g_climbs[index], &g_climbs[index + 1], sizeof g_climbs[0] * (g_nclimbs - 1 - index));
+	g_nclimbs--;
+	climbs_save_locked();
+	pthread_mutex_unlock(&g_mu);
+	return 0;
+}
+
 void pf_learning_record_climb(double t0_c, double to_c, double ambient_c, double elapsed_s, bool from_startup)
 {
 	if (!isfinite(t0_c) || !isfinite(to_c) || !isfinite(elapsed_s)) return;
@@ -792,7 +924,11 @@ static double learned_climb_total(double t0_c, double to_c, double ambient_c, bo
 		double dt = (to_c - r->to_c) / 25.0;      /* 25 C (~45 F) target similarity scale */
 		double ds = (t0_c - r->t0_c) / 25.0;      /* 25 C (~45 F) start similarity scale */
 		double w = exp(-0.5 * (da * da + dt * dt + ds * ds));
-		if (r->from_startup != from_startup) w *= 0.25;
+		/* Pure Hold climbs (from_startup == false) must never be inflated by legacy combined startup+hold records. */
+		if (r->from_startup != from_startup) {
+			if (!from_startup) continue;
+			w *= 0.25;
+		}
 		/* slight recency boost for newer climbs */
 		w *= 0.7 + 0.3 * ((double)(i + 1) / (double)g_nclimbs);
 		if (w < 0.05) continue;
@@ -870,30 +1006,36 @@ double pf_learning_climb_eta_ex(double t0_c, double elapsed, double now_c, doubl
 	}
 	(void)model_rate;
 	if (t_arrive < 0) return learned_rem;
+	double su_pad = from_startup ? 240.0 : 0.0;
 	if (now_c <= t0_c + 1.0 || t_star < 0) {
 		/* the pit has not moved yet: include startup allowance when starting from cold,
 		 * and blend learned history with modelled arrival so it counts down smoothly */
-		double su_pad = from_startup ? 240.0 : 0.0;
 		double waited = fmin(elapsed, (double)th + su_pad);
 		double m = fmax(0.0, (double)t_arrive + su_pad - waited);
 		if (learned_rem >= 0 && conf > 0) {
-			double b = 0.75 * conf;
+			double b = 0.80 * conf;
 			return b * learned_rem + (1.0 - b) * m;
 		}
 		return m;
 	}
-	double t = (double)(t_arrive - t_star);
+	/* Once the pit is moving, keep any remaining startup allowance smoothly decaying to 0 over
+	 * the first 15 C of rise so Startup -> Hold handoff never jumps upward or downward. */
+	double su_left = from_startup ? fmax(0.0, su_pad - elapsed) * pf_clamp(1.0 - (now_c - t0_c) / 15.0, 0.0, 1.0) : 0.0;
+	double t = (double)(t_arrive - t_star) + su_left;
 	if (learned_rem >= 0 && conf > 0) {
-		double b = 0.65 * conf;
+		double b = 0.80 * conf;
 		t = b * learned_rem + (1.0 - b) * t;
 	}
-	if (now_c > t0_c + 5.0 && t_star > th && elapsed > th) {
-		t *= pf_clamp(elapsed / (double)t_star, 0.5, 3.0);
-		double moving = fmax(30.0, elapsed - theta);
-		double avg = (now_c - t0_c) / moving;                 /* C per second since the pit started to move */
+	/* Only blend in live climb rate after the pit has climbed substantially (> 20 C / 36 F)
+	 * so the flat ignition period of Startup never poisons the Hold climb rate. */
+	double min_rise = from_startup ? 20.0 : 8.0;
+	double move_offset = from_startup ? fmin(elapsed * 0.5, 240.0) : theta;
+	if (now_c > t0_c + min_rise && elapsed > move_offset + 90.0) {
+		double moving = fmax(90.0, elapsed - move_offset);
+		double avg = (now_c - t0_c) / moving;                 /* C per second since the fire caught */
 		double by_rate = avg > 1e-4 ? (to_c - now_c) / avg : t;
-		double w = pf_clamp((now_c - t0_c) / (to_c - t0_c), 0, 1);   /* how far along the climb is */
-		t = (1 - w) * t + w * by_rate;
+		double frac = pf_clamp(((now_c - t0_c) - min_rise) / fmax(10.0, (to_c - t0_c) - min_rise), 0.0, 0.80);
+		t = (1.0 - frac) * t + frac * by_rate;
 	}
 	return t > 0 ? t : 0;
 }
@@ -965,7 +1107,10 @@ void pf_learning_forget(void)
 	 * per-temperature corrections it has settled on. The tuning library is a measurement -- someone
 	 * lit the grill and it oscillated the loop deliberately to get it -- so it stays. */
 	pf_db_exec("DELETE FROM observations");
-	if (pf_db_handle()) pf_db_kv_put("learning", "climbs", "[]");
+	if (pf_db_handle()) {
+		pf_db_kv_put("learning", "climbs", "[]");
+		pf_db_kv_put("learning", "startups", "[]");
+	}
 	pthread_mutex_lock(&g_mu);
 	g_fit_dirty = true;
 	climbs_invalidate();
@@ -1055,6 +1200,33 @@ cJSON *pf_learning_json(void)
 		}
 		sqlite3_finalize(st);
 	}
+	/* learned startups & climbs (newest first, with original index for pruning) */
+	pthread_mutex_lock(&g_mu);
+	startups_load_locked();
+	climbs_load_locked();
+	cJSON *su_arr = cJSON_AddArrayToObject(o, "startups");
+	for (int i = g_nstartups - 1; i >= 0; i--) {
+		cJSON *e = cJSON_CreateObject();
+		cJSON_AddNumberToObject(e, "index", i);
+		cJSON_AddNumberToObject(e, "from", round(pf_from_c(g_startups[i].t0_c, u)));
+		cJSON_AddNumberToObject(e, "ambient", round(pf_from_c(g_startups[i].amb_c, u)));
+		cJSON_AddNumberToObject(e, "dur_s", round(g_startups[i].dur_s));
+		cJSON_AddNumberToObject(e, "ts", round(g_startups[i].ts));
+		cJSON_AddItemToArray(su_arr, e);
+	}
+	cJSON *cl_arr = cJSON_AddArrayToObject(o, "climbs");
+	for (int i = g_nclimbs - 1; i >= 0; i--) {
+		cJSON *e = cJSON_CreateObject();
+		cJSON_AddNumberToObject(e, "index", i);
+		cJSON_AddNumberToObject(e, "from", round(pf_from_c(g_climbs[i].t0_c, u)));
+		cJSON_AddNumberToObject(e, "to", round(pf_from_c(g_climbs[i].to_c, u)));
+		cJSON_AddNumberToObject(e, "ambient", round(pf_from_c(g_climbs[i].amb_c, u)));
+		cJSON_AddNumberToObject(e, "dur_s", round(g_climbs[i].dur_s));
+		cJSON_AddNumberToObject(e, "ts", round(g_climbs[i].ts));
+		if (g_climbs[i].from_startup) cJSON_AddBoolToObject(e, "legacy_startup", true);
+		cJSON_AddItemToArray(cl_arr, e);
+	}
+	pthread_mutex_unlock(&g_mu);
 	return o;
 }
 

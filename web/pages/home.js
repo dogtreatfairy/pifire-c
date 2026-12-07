@@ -142,7 +142,9 @@ function updateProbeCard(c, p) {
   setText(c.tempVal, p.valid ? fmtTemp(p.temp) : '—');
   setText(c.tempUnit, p.valid ? degUnit() : '');
 
-  const etaText = !has ? '' : hit ? 'Done' : p.eta_s > 0 ? fmtEta(p.eta_s).replace('< 1 min', '<1m').replace(' min', 'm') : '';
+  const etaMin = !has || hit || !(p.eta_s > 0) ? 0 : Math.max(1, Math.round(p.eta_s / 60));
+  const readyAt = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
+  const etaText = !has ? '' : hit ? 'Done' : etaMin > 0 ? `~${fmtEta(etaMin * 60)} · ${readyAt}` : '';
   setText(c.eta, etaText);
   c.eta.hidden = !etaText;
 
@@ -461,7 +463,10 @@ export function renderHome(view) {
     phaseFoot.hidden = !showPhase;
     if (showPhase) {
       const etaSec = climbingToSp ? Math.max(1, Math.round(s.setpoint_eta_s)) : 0;
-      const pk = `${s.mode}|${modeRem}|${etaSec}|${sp}|${t != null ? Math.round(t) : ''}`;
+      const etaMin = etaSec > 0 ? Math.max(1, Math.round(etaSec / 60)) : 0;
+      const etaTxt = etaSec <= 0 ? '' : etaSec < 60 ? '< 1 min' : etaMin >= 60 ? `~${Math.floor(etaMin / 60)}h ${etaMin % 60}m` : `~${etaMin} min`;
+      const readyAt = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
+      const pk = `${s.mode}|${isSu || isSd ? modeRem : 0}|${etaMin}|${sp}|${t != null ? Math.round(t / 2) : ''}`;
       if (pk !== lastPhaseKey) {
         lastPhaseKey = pk;
         phaseFoot.className = `cg-phase-foot${isSd ? ' cool' : ''}`;
@@ -473,8 +478,8 @@ export function renderHome(view) {
             el('div', { class: 'cg-pf-left' },
               el('div', { class: 'cg-pf-status' }, lbl, modeRem > 0 ? el('span', {}, fmtDur(modeRem)) : null),
               el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))),
-            etaSec > 0 ? el('div', { class: 'cg-pf-right' },
-              el('div', { class: 'cg-pf-kv' }, el('small', {}, `Est. ${fmtTemp(sp)}°`), el('strong', {}, fmtDur(etaSec)))) : null,
+            etaMin > 0 ? el('div', { class: 'cg-pf-right' },
+              el('div', { class: 'cg-pf-kv' }, el('small', {}, `Ready ${readyAt}`), el('strong', {}, etaTxt))) : null,
           ].filter(Boolean));
         } else if (isSd) {
           const total = Math.max(1, s.timers?.shutdown_duration || 240);
@@ -484,15 +489,15 @@ export function renderHome(view) {
               el('div', { class: 'cg-pf-status' }, 'Shutting down', modeRem > 0 ? el('span', {}, fmtDur(modeRem)) : null),
               el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))));
         } else {
-          // Hold climbing to a new setpoint
+          // Hold climbing to a new setpoint — smooth minutes-only ETA + arrival clock
           const base = climbStartTemp != null ? climbStartTemp : (isC ? 20 : 70);
           const pct = Math.max(6, Math.min(98, ((t - base) / Math.max(1, sp - base)) * 100));
           phaseFoot.replaceChildren(
             el('div', { class: 'cg-pf-left' },
-              el('div', { class: 'cg-pf-status' }, `Heating to ${fmtTemp(sp)}°`, el('span', {}, fmtDur(etaSec))),
+              el('div', { class: 'cg-pf-status' }, `Heating to ${fmtTemp(sp)}°`, el('span', {}, etaTxt)),
               el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))),
             el('div', { class: 'cg-pf-right' },
-              el('div', { class: 'cg-pf-kv' }, el('small', {}, 'Est. Ready'), el('strong', {}, fmtTime(Date.now() / 1000 + etaSec)))));
+              el('div', { class: 'cg-pf-kv' }, el('small', {}, 'Est. Ready'), el('strong', {}, readyAt))));
         }
       }
     } else lastPhaseKey = '';
@@ -546,9 +551,15 @@ export function renderHome(view) {
       const pct = Math.max(0, Math.min(100, s.hopper_pct));
       const lvl = pct <= 10 ? 'crit' : pct <= 25 ? 'low' : 'ok';
       sHop.item.className = `cg-tstat hopper ${lvl}`;
-      setText(sHop.val, `${pct}%`);
+      let etaTag = '';
+      if (s.hopper_eta_s > 0) {
+        const hrs = s.hopper_eta_s / 3600;
+        etaTag = hrs >= 1 ? ` · ~${Math.round(hrs)}h` : ` · ~${Math.max(1, Math.round(s.hopper_eta_s / 60))}m`;
+      }
+      setText(sHop.val, `${pct}%${etaTag}`);
       sHop.fill.style.width = `${pct}%`;
-      sHop.item.title = pelletBrand ? `Hopper · ${pelletBrand}` : 'Hopper';
+      const etaTip = s.hopper_eta_s > 0 ? ` · est. ${fmtEta(Math.max(60, Math.round(s.hopper_eta_s / 60) * 60))} left` : '';
+      sHop.item.title = `${pelletBrand ? `Hopper · ${pelletBrand}` : 'Hopper'}${etaTip}`;
     }
 
     // Dedicated interactive Manual Output controls ONLY in Monitor mode

@@ -620,13 +620,14 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 		if (on) pf_gfx_rrect(g, x - 4, ly - 2, w + 8, g_sp_h, 5, sel_plate(g));
 		pf_gfx_text(g, B, sz, x, ly, line, on ? sel_ink(g) : g->th.accent);
 		ly += pf_gfx_line_height(B, sz) + 2;
-		if (valid && !strcmp(mode, "Hold")) {
+		if (valid && (!strcmp(mode, "Hold") || (!strcmp(mode, "Startup") && !strcmp(pf_json_str((cJSON *)s, "next_mode", ""), "Hold")))) {
 			double eta = pf_json_num((cJSON *)s, "setpoint_eta_s", -1);
 			double tight = units[0] == 'C' ? 4 : 7;
 			if (eta > 0 && sp - pit > tight) {
-				char et[16];
-				fmt_clock(et, sizeof et, eta);
-				snprintf(line, sizeof line, "ETA %s", et);
+				int m = (int)(eta / 60.0 + 0.5);
+				if (m < 1) m = 1;
+				if (m >= 60) snprintf(line, sizeof line, "~%dh%02dm", (m / 60) % 100, m % 60);
+				else snprintf(line, sizeof line, "~%dm", m);
 				pf_gfx_text(g, B, p3, x, ly, line, g->th.muted);
 				ly += l3 + 2;
 			}

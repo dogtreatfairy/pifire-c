@@ -67,6 +67,7 @@ void setUp(void)
 	pf_settings_force_sim();
 	pf_settings_patch("startup", "{\"start_to_mode\":{\"after_startup_mode\":\"Smoke\",\"primary_setpoint\":165}}", NULL, 0);
 	TEST_ASSERT_EQUAL_INT(0, pf_db_open(db_path));
+	pf_learning_init();
 	pf_controllers_init(NULL);
 	pf_probe_drivers_init(NULL);
 	pf_env env; pf_env_init(&env, "platform");

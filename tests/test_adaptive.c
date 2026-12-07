@@ -460,6 +460,79 @@ static void test_a_cook_that_settles_high_is_corrected_and_the_next_one_starts_b
 	ops->destroy(c);
 }
 
+/* When a windy/cold day causes the pit to stall ~12 C below target during climb (rate < 0.015 C/s
+ * for > 60 s), the integrator engages instead of staying pinned at 0. */
+static void test_stalled_climb_engages_integrator(void)
+{
+	g_kv[0] = 0;
+	const pf_controller_ops *ops = pf_controller_find("adaptive");
+	void *c = ops->create("{\"_units\":\"C\",\"PB\":30,\"Ti\":300,\"Td\":20}", &env);
+	double t = 1000;
+	pf_ctrl_in in = { .now_s = t, .pit_c = 95, .setpoint_c = 107, .ambient_c = 7,
+	                  .u_prev_applied = 0.25, .u_ff = 0.25, .cycle_time_s = 20, .u_min = 0.1, .u_max = 0.9 };
+	ops->reset(c, &in);
+	pf_ctrl_dbg dbg = { 0 };
+	/* Stall flat at 95 C (12 C below 107 C, outside IBAND_C = 8.5 C) for 100 s */
+	for (int k = 0; k < 6; k++) {
+		t += 20;
+		in.now_s = t;
+		ops->update(c, &in, &dbg);
+	}
+	TEST_ASSERT_TRUE_MESSAGE(dbg.i > 0.01, "stalled climb below IBAND_C must engage integrator");
+	ops->destroy(c);
+}
+
+/* After a lid-open drop, closing the lid gives a soft, measured nudge (<= +0.04 duty) that shuts off within 3 C of target. */
+static void test_post_lid_recovery_nudge_is_soft(void)
+{
+	g_kv[0] = 0;
+	const pf_controller_ops *ops = pf_controller_find("adaptive");
+	void *a = ops->create("{\"_units\":\"C\",\"PB\":40,\"Ti\":300,\"Td\":20}", &env);
+	void *b = ops->create("{\"_units\":\"C\",\"PB\":40,\"Ti\":300,\"Td\":20}", &env);
+	double t = 1000;
+	pf_ctrl_in in = { .now_s = t, .pit_c = 107, .setpoint_c = 107, .ambient_c = 15,
+	                  .u_prev_applied = 0.30, .u_ff = 0.30, .cycle_time_s = 20, .u_min = 0.1, .u_max = 0.9 };
+	ops->reset(a, &in); ops->reset(b, &in);
+	t += 20; in.now_s = t; in.pit_c = 97;
+	pf_ctrl_in in_lid = in; in_lid.lid = true;
+	ops->update(a, &in_lid, NULL);
+	ops->update(b, &in, NULL);
+	t += 20; in.now_s = t;
+	double ua = ops->update(a, &in, NULL);
+	double ub = ops->update(b, &in, NULL);
+	TEST_ASSERT_TRUE_MESSAGE(ua > ub + 0.01, "soft post-lid nudge should gently lift output");
+	TEST_ASSERT_TRUE_MESSAGE(ua <= ub + 0.045, "soft post-lid nudge must stay <= +0.04 duty");
+	/* Within 3 C of target (-2 C), nudge must be off */
+	t += 20; in.now_s = t; in.pit_c = 105;
+	ua = ops->update(a, &in, NULL);
+	ub = ops->update(b, &in, NULL);
+	TEST_ASSERT_DOUBLE_WITHIN(0.015, ub, ua);
+	ops->destroy(a); ops->destroy(b);
+}
+
+/* Any setpoint across the full safe range (160 F to 550 F), including extreme jumps, must always
+ * produce a finite, bounded output without faulting. */
+static void test_full_safe_temp_range_never_faults(void)
+{
+	g_kv[0] = 0;
+	const pf_controller_ops *ops = pf_controller_find("adaptive");
+	void *c = ops->create("{\"_units\":\"C\",\"PB\":15,\"Ti\":120,\"Td\":30}", &env);
+	double t = 1000;
+	double sps_f[] = { 160, 225, 350, 450, 550, 160, 500, 180 };
+	for (size_t i = 0; i < sizeof sps_f / sizeof sps_f[0]; i++) {
+		double sp_c = (sps_f[i] - 32.0) * 5.0 / 9.0;
+		for (int k = 0; k < 5; k++) {
+			t += 20;
+			pf_ctrl_in in = { .now_s = t, .pit_c = 25.0 + 40.0 * k, .setpoint_c = sp_c, .ambient_c = 10.0,
+			                  .u_prev_applied = 0.35, .u_ff = 0.30, .cycle_time_s = 20, .u_min = 0.1, .u_max = 0.9 };
+			double u = ops->update(c, &in, NULL);
+			TEST_ASSERT_TRUE_MESSAGE(isfinite(u), "controller output must always be finite");
+			TEST_ASSERT_TRUE_MESSAGE(u >= -1.0 && u <= 2.0, "controller output must stay bounded");
+		}
+	}
+	ops->destroy(c);
+}
+
 int main(void)
 {
 	pf_controllers_init(NULL);
@@ -475,5 +548,8 @@ int main(void)
 	RUN_TEST(test_integrator_seed_and_no_opposition);
 	RUN_TEST(test_a_hot_set_point_far_off_saturates_instead_of_faulting);
 	RUN_TEST(test_a_tune_at_one_temperature_keeps_what_was_learned_at_another);
+	RUN_TEST(test_stalled_climb_engages_integrator);
+	RUN_TEST(test_post_lid_recovery_nudge_is_soft);
+	RUN_TEST(test_full_safe_temp_range_never_faults);
 	return UNITY_END();
 }

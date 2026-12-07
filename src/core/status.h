@@ -67,6 +67,7 @@ typedef struct {
 	struct { bool active, waiting, needs_lid; char name[64]; int step, nsteps, stage, stages; pf_mode step_mode; double remaining_s; double clock_s; bool at_temp; int id; unsigned char flags[16]; char message[128]; } recipe;
 	bool autotune_active; int autotune_crossings; double u_ff;
 	int hopper_pct;           /* -1 unknown */
+	double hopper_eta_s;      /* estimated seconds until hopper empty while cooking, -1 unknown/idle */
 	bool sim;
 } pf_status;
 

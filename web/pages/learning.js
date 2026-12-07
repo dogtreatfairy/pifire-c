@@ -21,6 +21,7 @@ const PRESETS_C = [80, 95, 105, 120, 135, 150, 175, 205, 230];
 export function renderLearning(view, slots = {}) {
   const tuneWrap = el('div', { class: 'cg-tune-wrap' });
   const ffCard = el('div', { class: 'card' });
+  const warmupCard = el('div', { class: 'card' });
   const recent = el('div', { class: 'list' });
   const note = el('div', { class: 'card', id: 'learned-note' }, el('div', { class: 'muted' }, 'Loading…'));
   const tuningInto = slots.tuning || view;
@@ -31,6 +32,7 @@ export function renderLearning(view, slots = {}) {
   tuningInto.append(tuneWrap);
   if (!slots.learning) learningInto.append(el('h2', {}, 'Feed-Forward Model'));
   learningInto.append(ffCard,
+    el('h3', { class: 'subhead' }, 'Warm-Up & Climb History'), warmupCard,
     el('h3', { class: 'subhead' }, 'Recent Observations'), el('div', { class: 'card' }, recent));
 
   let data = null;
@@ -384,6 +386,46 @@ export function renderLearning(view, slots = {}) {
         el('p', { class: 'help' },
           s?.mode === 'Hold' ? `Active · Hold ${s.setpoint}${degUnit()}` : 'Applies at next Hold.'));
     }
+
+    warmupCard.innerHTML = '';
+    const suList = data.startups || [];
+    const clList = (data.climbs || []).filter((c) => !c.legacy_startup);
+    const avgSu = suList.length ? Math.round(suList.reduce((a, b) => a + b.dur_s, 0) / suList.length / 60) : 0;
+    const warmBits = [];
+    if (suList.length) {
+      warmBits.push(el('p', { class: 'help' }, `Learned startup: ~${Math.max(1, avgSu)} min avg across ${suList.length} start${suList.length === 1 ? '' : 's'}.`));
+      const ul = el('div', { class: 'list' });
+      for (const su of suList.slice(0, 6)) {
+        const mins = Math.max(1, Math.round(su.dur_s / 60));
+        ul.append(el('div', { class: 'item', style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' },
+          el('div', {},
+            el('div', {}, `Startup ~${mins} min · from ${su.from}${degUnit()} (ambient ${su.ambient}${degUnit()})`),
+            el('div', { class: 'meta' }, su.ts ? new Date(su.ts * 1000).toLocaleString() : '')),
+          iconBtn('trash-2', 'Remove startup outlier', { class: 'danger', onclick: async () => {
+            if (!await confirmDialog('Remove Startup Entry?', 'Removes this outlier from startup time predictions.', 'Remove', true)) return;
+            try { await api('/learning/remove', { body: { kind: 'startup', index: su.index } }); toast('Removed'); load(); } catch (e) { toast(e.message, true); }
+          } })));
+      }
+      warmBits.push(ul);
+    }
+    if (clList.length) {
+      warmBits.push(el('p', { class: 'help', style: suList.length ? 'margin-top:10px' : '' }, `Recorded Hold climbs (${clList.length}):`));
+      const ul = el('div', { class: 'list' });
+      for (const cl of clList.slice(0, 8)) {
+        const mins = Math.max(1, Math.round(cl.dur_s / 60));
+        ul.append(el('div', { class: 'item', style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' },
+          el('div', {},
+            el('div', {}, `${cl.from}${degUnit()} → ${cl.to}${degUnit()} in ~${mins} min · ambient ${cl.ambient}${degUnit()}`),
+            el('div', { class: 'meta' }, cl.ts ? new Date(cl.ts * 1000).toLocaleString() : '')),
+          iconBtn('trash-2', 'Remove climb outlier', { class: 'danger', onclick: async () => {
+            if (!await confirmDialog('Remove Climb Entry?', 'Removes this outlier from climb ETA predictions.', 'Remove', true)) return;
+            try { await api('/learning/remove', { body: { kind: 'climb', index: cl.index } }); toast('Removed'); load(); } catch (e) { toast(e.message, true); }
+          } })));
+      }
+      warmBits.push(ul);
+    }
+    if (!warmBits.length) warmBits.push(el('div', { class: 'muted' }, 'Recorded automatically after each Startup and Hold climb.'));
+    warmupCard.append(...warmBits);
 
     recent.innerHTML = '';
     for (const o of data.recent) recent.append(el('div', { class: 'item' }, el('div', {}, el('div', {}, `Hold ${o.setpoint}${degUnit()} · ambient ${o.ambient}${degUnit()} · feed ${(o.u * 100).toFixed(0)}%`), el('div', { class: 'meta' }, `${o.controller} · ${new Date(o.ts * 1000).toLocaleString()}`))));

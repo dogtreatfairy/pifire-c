@@ -96,6 +96,11 @@ double pf_learning_time_to(double from_c, double to_c, double ambient_c, double 
 double pf_learning_climb_eta(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max);
 double pf_learning_climb_eta_ex(double t0_c, double elapsed, double now_c, double to_c, double ambient_c, double u_min, double u_max, bool from_startup);
 void   pf_learning_record_climb(double t0_c, double to_c, double ambient_c, double elapsed_s, bool from_startup);
+/* Stage 1 (Startup duration) prediction and recording, kept strictly separate from Hold climbs. */
+double pf_learning_startup_eta(double t0_c, double ambient_c, double fallback_s);
+void   pf_learning_record_startup(double t0_c, double ambient_c, double elapsed_s);
+int    pf_learning_remove_startup(int index);
+int    pf_learning_remove_climb(int index);
 int  pf_learning_anchor_list(pf_tune_anchor *out, int max);
 /* The load measured at this set point (within 5 C), or 0 when it has never been measured. */
 double pf_learning_anchor_load(double setpoint_c);

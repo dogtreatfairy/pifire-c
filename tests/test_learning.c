@@ -763,6 +763,53 @@ static void test_early_pull_carryover_learns(void)
 	TEST_ASSERT_TRUE_MESSAGE(k1 > 1.5, "carryover multiplier should increase after higher actual rest rise");
 }
 
+/* Across the Startup -> Hold handoff (pit just rose ~9 C after 4 min of lighting), the ETA must
+ * NOT double or jump wildly. */
+static void test_startup_to_hold_eta_has_no_jump(void)
+{
+	pf_learning_store_fopdt(378.0, 1100.0, 20.0);
+	double t0 = pf_f_to_c(50), to = pf_f_to_c(225), amb = pf_f_to_c(45);
+	double eta_start = pf_learning_climb_eta_ex(t0, 0, t0, to, amb, 0.1, 0.9, true);
+	double eta_end_su = pf_learning_climb_eta_ex(t0, 240.0, t0 + 9.0, to, amb, 0.1, 0.9, true);
+	TEST_ASSERT_TRUE(eta_start > 600.0);
+	/* After 4 minutes of startup, remaining time must be LESS than initial ETA (never doubled!) */
+	TEST_ASSERT_TRUE_MESSAGE(eta_end_su < eta_start, "ETA must decrease across Startup -> Hold, not jump up");
+	TEST_ASSERT_DOUBLE_WITHIN(180.0, eta_start - 240.0, eta_end_su);
+}
+
+/* Two-stage prediction: Stage 1 learns startup duration separately and persists it;
+ * Stage 2 (startup-exit -> target) is frozen during Startup and starts fresh at Hold entry,
+ * so Startup duration never distorts the Hold climb estimate (and legacy combined records don't pollute Hold). */
+static void test_two_stage_startup_and_hold_eta(void)
+{
+	pf_learning_store_fopdt(378.0, 1100.0, 20.0);
+	double t0 = pf_f_to_c(50), exit_c = t0 + pf_delta_to_c(12, PF_UNITS_F), to = pf_f_to_c(225), amb = pf_f_to_c(45);
+
+	/* Stage 1: falls back before any startup recorded, then learns and persists */
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 240.0, pf_learning_startup_eta(t0, amb, 240.0));
+	pf_learning_record_startup(t0, amb, 260.0);
+	TEST_ASSERT_DOUBLE_WITHIN(5.0, 260.0, pf_learning_startup_eta(t0, amb, 240.0));
+	pf_learning_init();
+	TEST_ASSERT_DOUBLE_WITHIN(5.0, 260.0, pf_learning_startup_eta(t0, amb, 240.0));
+
+	/* Stage 2 frozen during Startup == Stage 2 at Hold entry (zero discontinuity) */
+	double stage2_frozen = pf_learning_climb_eta(exit_c, 0.0, exit_c, to, amb, 0.1, 0.9);
+	double total_at_su0 = pf_learning_startup_eta(t0, amb, 240.0) + stage2_frozen;
+	double total_at_su_end = 0.0 + stage2_frozen;
+	double hold_entry = pf_learning_climb_eta(exit_c, 0.0, exit_c, to, amb, 0.1, 0.9);
+	TEST_ASSERT_DOUBLE_WITHIN(0.01, total_at_su_end, hold_entry);
+	TEST_ASSERT_DOUBLE_WITHIN(5.0, 260.0, total_at_su0 - hold_entry);
+
+	/* Legacy combined su:true record (e.g. 25 min) must NOT inflate a pure Hold climb */
+	pf_learning_record_climb(t0, to, amb, 25.0 * 60.0, true);
+	double hold_after_legacy = pf_learning_climb_eta(exit_c, 0.0, exit_c, to, amb, 0.1, 0.9);
+	TEST_ASSERT_DOUBLE_WITHIN(1.0, hold_entry, hold_after_legacy);
+
+	/* Pruning an outlier startup restores fallback */
+	TEST_ASSERT_EQUAL_INT(0, pf_learning_remove_startup(0));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 240.0, pf_learning_startup_eta(t0, amb, 240.0));
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_ERROR);
@@ -790,5 +837,7 @@ int main(void)
 	RUN_TEST(test_a_hold_on_one_day_teaches_every_other_day);
 	RUN_TEST(test_climb_history_learns_cold_startup_eta);
 	RUN_TEST(test_early_pull_carryover_learns);
+	RUN_TEST(test_startup_to_hold_eta_has_no_jump);
+	RUN_TEST(test_two_stage_startup_and_hold_eta);
 	return UNITY_END();
 }

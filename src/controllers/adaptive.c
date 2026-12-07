@@ -125,6 +125,9 @@ typedef struct {
 	int ring_n, ring_head;
 	double surplus;         /* C of committed rise the pit has not shown yet */
 	bool in_band;
+	double stall_s;         /* seconds pit has been stalled below IBAND_C during climb */
+	bool prev_lid;          /* lid state on previous tick, for gentle post-lid nudge */
+	double lid_recov_until; /* monotonic time until soft post-lid recovery nudge expires */
 } ad_t;
 
 /* No learning switch here. Whether the grill learns is one decision, made once, in the Learning
@@ -321,6 +324,8 @@ static void reset(void *self, const pf_ctrl_in *in)
 		s->inter = seed / s->ki;
 	}
 	s->in_band = fabs(s->last_err) <= IBAND_C;
+	s->stall_s = 0;
+	s->lid_recov_until = 0;
 }
 
 /* Use the lesson learning settled on for this temperature range, so recompute() and the published
@@ -623,7 +628,17 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 	if (fabs(e_true) > IBAND_C) {
 		bool helping = (e_true < 0 && s->inter < 0) || (e_true > 0 && s->inter > 0);
 		bool settled_short = s->arrived && !s->step_open;
-		if (helping && !settled_short) s->inter = 0;
+		/* If the pit stalls during climb on a windy/cold day (< 0.015 C/s for >= 60 s while
+		 * between IBAND_C and 20 C below target), allow the integrator to close the deficit
+		 * instead of crawling for 10+ minutes. Normal brisk climbs keep s->stall_s == 0. */
+		if (!s->arrived && !in->lid && !in->tuning && e_true < -IBAND_C && e_true > -20.0 && s->derv_f < 0.015)
+			s->stall_s += dt;
+		else
+			s->stall_s = 0;
+		bool climb_stalled = s->stall_s >= 60.0;
+		if (helping && !settled_short && !climb_stalled) s->inter = 0;
+	} else {
+		s->stall_s = 0;
 	}
 	s->i = s->ki * s->inter;
 	double lim = 0.5;
@@ -642,7 +657,16 @@ static double update(void *self, const pf_ctrl_in *in, pf_ctrl_dbg *dbg)
 		if (isfinite(derv)) s->derv_f += (derv - s->derv_f) * dt / (tf + dt);
 	}
 	s->d = s->kd * s->derv_f;
-	s->u = clampd(s->ff + s->p + s->i + s->d, -1.0, 2.0);
+	/* Soft, measured post-lid recovery nudge: when the lid closes after a drop > 4 C (~7 F),
+	 * add a small proportional nudge (capped at +0.04 duty, max 90 s, shutting off within 3 C
+	 * of target) so recovery is steady without overheating the deflector on low-and-slow cooks. */
+	if (s->prev_lid && !in->lid && !in->tuning && e_true < -4.0)
+		s->lid_recov_until = in->now_s + 90.0;
+	s->prev_lid = in->lid;
+	if (in->lid || in->tuning || e_true >= -3.0) s->lid_recov_until = 0;
+	double lid_boost = (in->now_s < s->lid_recov_until && e_true < -3.0)
+	                 ? clampd((-e_true) * 0.003, 0.0, 0.04) : 0.0;
+	s->u = clampd(s->ff + s->p + s->i + s->d + lid_boost, -1.0, 2.0);
 	/* On the way up to a set point it has not yet reached, the grill is never fed less than what
 	 * holds the pit where it is now. Below that the pit can only fall, and a pit that falls before
 	 * it has ever arrived is the ten-degree sag this grill showed at 250 F: the derivative braked

@@ -142,9 +142,53 @@ export function renderHistory(view) {
       el('div', { class: 'sheet-body' }, listWrap));
   }, { title: 'Cook Files', back: 'Charts' });
 
+  function renderCookSummary(cook) {
+    const h = cook?.history || {};
+    const m = cook?.metrics || {};
+    const u = degUnit();
+    const ts = Array.isArray(h.t) ? h.t : [];
+    const sp = Array.isArray(h.setpoint) ? h.setpoint : [];
+    const probes = Array.isArray(h.probes) ? h.probes : Object.entries(h.probes || {}).map(([label, v]) => ({ label, ...v }));
+    const pit = probes.find((p) => p.role === 'Primary') || probes[0];
+    const pitArr = pit?.temp || [];
+    const durS = m.duration_s || (ts.length > 1 ? ts[ts.length - 1] - ts[0] : 0);
+    const tol = PF.units === 'C' ? 1.5 : 3.0;
+    let reachedIdx = -1;
+    for (let i = 0; i < ts.length; i++) {
+      if (sp[i] > 0 && typeof pitArr[i] === 'number' && pitArr[i] >= sp[i] - tol) { reachedIdx = i; break; }
+    }
+    const tttS = reachedIdx > 0 ? Math.max(0, ts[reachedIdx] - ts[0]) : 0;
+    let errSum = 0, errN = 0;
+    if (reachedIdx >= 0) {
+      for (let i = reachedIdx; i < ts.length; i++) {
+        if (sp[i] > 0 && typeof pitArr[i] === 'number') {
+          const e = Math.abs(pitArr[i] - sp[i]);
+          if (e < (PF.units === 'C' ? 25 : 45)) { errSum += e; errN++; }
+        }
+      }
+    }
+    const mae = errN >= 5 ? (errSum / errN) : null;
+    const peaks = [];
+    for (const p of probes) {
+      const arr = p.temp || [];
+      let mx = -Infinity;
+      for (const v of arr) if (typeof v === 'number' && v > mx && v < (PF.units === 'C' ? 500 : 900)) mx = v;
+      if (mx > -Infinity) peaks.push(`${p.name || p.label} ${Math.round(mx)}${u}`);
+    }
+    const card = el('div', { class: 'card', style: 'grid-column:1 / -1;padding:12px 14px' },
+      el('div', { style: 'font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:8px' }, 'Cook Summary'),
+      el('div', { class: 'kv' },
+        el('div', {}, 'Total Time'), el('div', {}, durS > 0 ? fmtEta(Math.round(durS / 60) * 60) : '—'),
+        ...(tttS > 0 ? [el('div', {}, 'Time to Temp'), el('div', {}, `~${fmtEta(Math.max(60, Math.round(tttS / 60) * 60))}`)] : []),
+        ...(mae != null ? [el('div', {}, 'Pit Stability'), el('div', {}, `±${mae.toFixed(1)}${u}`)] : []),
+        ...(m.pellets_g > 0 ? [el('div', {}, 'Est. Pellets'), el('div', {}, PF.units === 'C' ? `≈${(m.pellets_g / 1000).toFixed(2)} kg` : `≈${(m.pellets_g / 453.6).toFixed(1)} lb`)] : []),
+        ...(peaks.length ? [el('div', {}, 'Peak Temps'), el('div', {}, peaks.join(' · '))] : [])));
+    predStrip.append(card);
+  }
+
   function updatePredictions(h) {
     predStrip.innerHTML = '';
-    if (viewing) return;
+    if (viewing) { renderCookSummary(viewing); return; }
     const s = PF.status;
     if (!s) return;
     const u = degUnit();
@@ -164,8 +208,9 @@ export function renderHistory(view) {
       const col = colorOf(p.label);
       const hit = p.target > 0 && p.valid && p.temp >= p.target;
       const eta = estimateEta(p, h);
-      const clock = eta > 0 ? fmtTime(Date.now() / 1000 + eta) : '';
-      const etaLabel = hit ? 'Target reached' : eta > 0 ? `${fmtEta(eta)} · ${clock}` : p.target > 0 ? 'Estimating…' : 'No target';
+      const etaMin = eta > 0 ? Math.max(1, Math.round(eta / 60)) : 0;
+      const clock = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
+      const etaLabel = hit ? 'Target reached' : etaMin > 0 ? `~${fmtEta(etaMin * 60)} · ${clock}` : p.target > 0 ? 'Estimating…' : 'No target';
       predStrip.append(el('button', {
         class: 'cg-pred-card', type: 'button', style: 'text-align:left;cursor:pointer',
         onclick: () => openProbe(p.label),
