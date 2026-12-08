@@ -1389,6 +1389,83 @@ static void test_empirical_carryover_across_meats_and_counter_ignore(void)
 	TEST_ASSERT_TRUE(brisket_250 < 4.0);
 }
 
+/* Validates the 1D radial finite-volume + wet-bulb model across explicit cut thicknesses, sear
+ * vs low-and-slow heat regimes, open-board vs foil/cooler resting, steam boundary-layer sensor
+ * fusion, USDA FSIS Appendix A pasteurization floors, and BBQ evaporative stall ETA continuity. */
+static void test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors(void)
+{
+	/* 1. Thickness & heat regime monotonicity from 1D radial PDE */
+	double thin_sear = pf_carryover_physics_c(pf_f_to_c(122), pf_f_to_c(425), pf_f_to_c(425), 0, "Beef", "Rare", 12.7, false) * 9.0 / 5.0;
+	double flank_sear = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 0, "Beef", "Rare", 21.6, false) * 9.0 / 5.0;
+	double flank_foil = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 0, "Beef", "Rare", 21.6, true) * 9.0 / 5.0;
+	double ribeye_sear = pf_carryover_physics_c(pf_f_to_c(122), pf_f_to_c(425), pf_f_to_c(425), 0, "Beef", "Medium rare", 38.1, false) * 9.0 / 5.0;
+	double ribeye_smoke = pf_carryover_physics_c(pf_f_to_c(132), pf_f_to_c(225), pf_f_to_c(225), 0, "Beef", "Medium rare", 38.1, false) * 9.0 / 5.0;
+	double roast_325 = pf_carryover_physics_c(pf_f_to_c(120), pf_f_to_c(325), pf_f_to_c(325), 0, "Beef", "Medium rare", 101.6, false) * 9.0 / 5.0;
+	double brisket_225 = pf_carryover_physics_c(pf_f_to_c(203), pf_f_to_c(225), pf_f_to_c(225), 0, "Brisket", "Probe tender", 82.0, false) * 9.0 / 5.0;
+
+	printf("1D physics carryover (F): 0.5in=%.1f, 0.85in=%.1f (foil=%.1f), 1.5in@425=%.1f, 1.5in@225=%.1f, 4in_roast@325=%.1f, brisket@225=%.1f\n",
+	       thin_sear, flank_sear, flank_foil, ribeye_sear, ribeye_smoke, roast_325, brisket_225);
+
+	TEST_ASSERT_TRUE_MESSAGE(thin_sear < flank_sear && flank_sear < ribeye_sear, "thicker steak carries more heat inward than thin steak");
+	TEST_ASSERT_TRUE_MESSAGE(ribeye_smoke < 5.0 && ribeye_sear > 10.0, "hot sear (>350 F) carries far more than 225 F reverse sear");
+	TEST_ASSERT_TRUE_MESSAGE(flank_foil > flank_sear + 3.0, "foil/cooler rest traps heat and increases carryover vs open board");
+	TEST_ASSERT_TRUE_MESSAGE(roast_325 >= 11.0 && roast_325 <= 20.0, "4in prime rib at 325 F carries ~12-16 F");
+	TEST_ASSERT_TRUE_MESSAGE(brisket_225 < 2.0, "203 F brisket in 225 F smoker barely moves on rest");
+
+	/* 2. With KNOWN cut thickness (0.85"), faster measured climb rate (intense sear flux) must INCREASE carryover, not decrease it */
+	double flank_gentle = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 6.0 * 5.0 / 9.0 / 60.0, "Beef", "Rare", 21.6, false);
+	double flank_intense = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 16.0 * 5.0 / 9.0 / 60.0, "Beef", "Rare", 21.6, false);
+	TEST_ASSERT_TRUE_MESSAGE(flank_intense > flank_gentle, "with cut thickness known, faster climb rate means higher surface heat flux -> greater carryover");
+
+	/* 3. USDA FSIS Appendix A pasteurization pull floors */
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 150.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Chicken", "Juicy breast", pf_f_to_c(155))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 155.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Chicken", "Classic breast", pf_f_to_c(165))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 155.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Turkey", "Whole bird", pf_f_to_c(165))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 152.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Sausage", "Cooked through", pf_f_to_c(160))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 135.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Pork", "Chops and loin", pf_f_to_c(145))));
+
+	/* 4. Wireless companion ambient depressed by evaporative steam (230 F) while pit RTD is 385 F:
+	 * sensor fusion must still predict ~113-116 F pull for a 0.85" Rare flank steak, never 124 F! */
+	pf_notify nt; pf_notify_init(&nt);
+	nt.pit_temp_c = pf_f_to_c(385.0);
+	nt.cook_temp_c = pf_f_to_c(385.0);
+	pf_sensors s; memset(&s, 0, sizeof s);
+	s.n = 2; s.primary = -1;
+	strcpy(s.p[0].label, "BT1"); strcpy(s.p[0].name, "BT1"); s.p[0].valid = true; s.p[0].companion = 1;
+	strcpy(s.p[1].label, "BT1_amb"); s.p[1].valid = true; s.p[1].companion = -1;
+	pf_notify_sync(&nt, &s);
+	pf_notify_set_rest(&nt, "BT1", pf_f_to_c(125), PF_AFTER_NONE);
+	pf_notify_set_target_note(&nt, "BT1", "Beef", "Rare", pf_f_to_c(125));
+	pf_notify_set_target_opts(&nt, "BT1", 21.6, false);   /* 0.85 in flank steak */
+
+	double t = 2000;
+	s.p[1].temp_c = pf_f_to_c(230.0);   /* steam-cooled wireless ambient tip */
+	for (int i = 0; i < 60; i++) {
+		t += 3;
+		s.p[0].temp_c = pf_f_to_c(65.0 + 11.5 * (i * 3.0 / 60.0));
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	const pf_notify_probe *np = pf_notify_find(&nt, "BT1");
+	double pull_steam_f = pf_c_to_f(np->target_c);
+	printf("0.85in flank steak with 385 F pit & 230 F steam-depressed BT_amb: pull at %.1f F\n", pull_steam_f);
+	TEST_ASSERT_TRUE_MESSAGE(pull_steam_f >= 111.5 && pull_steam_f <= 117.5, "pit+ambient fusion prevents steam boundary layer from ruining pull prediction");
+
+	/* 5. BBQ evaporative stall ETA continuity: brisket flatlined at 163 F in a 225 F smoker still reports a positive wet-bulb ETA */
+	pf_notify_set_target(&nt, "BT1", pf_f_to_c(203), PF_AFTER_NONE);
+	pf_notify_set_target_note(&nt, "BT1", "Brisket", "Probe tender", 0);
+	pf_notify_set_target_opts(&nt, "BT1", 82.0, false);
+	nt.pit_temp_c = pf_f_to_c(225.0);
+	nt.cook_temp_c = pf_f_to_c(225.0);
+	s.p[1].temp_c = pf_f_to_c(225.0);
+	for (int i = 0; i < 30; i++) {
+		t += 3;
+		s.p[0].temp_c = pf_f_to_c(163.0);   /* zero slope inside the BBQ stall */
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	printf("brisket stalled at 163 F heading to 203 F in 225 F pit: ETA %.0f min\n", np->eta_s / 60.0);
+	TEST_ASSERT_TRUE_MESSAGE(np->eta_s > 1800.0, "wet-bulb PDE keeps a realistic multi-hour ETA alive during the 163 F BBQ stall");
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_WARN);
@@ -1444,5 +1521,6 @@ int main(void)
 	RUN_TEST(test_hot_start_350f_to_higher_450f_unlearned);
 	RUN_TEST(test_lid_open_mid_climb_and_in_smoke);
 	RUN_TEST(test_empirical_carryover_across_meats_and_counter_ignore);
+	RUN_TEST(test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors);
 	return UNITY_END();
 }

@@ -220,6 +220,26 @@ static void open_pmode(tft_t *t)
 	pf_nav_push(&t->ui, PF_SCR_TEMP, 0);
 }
 
+static void open_thickness(tft_t *t, double default_mm)
+{
+	bool cel = false;
+	temp_step(t, &cel);
+	const cJSON *p = cJSON_GetArrayItem(cJSON_GetObjectItem(t->status, "probes"), t->ui.probe_idx);
+	double cur = p ? pf_json_num((cJSON *)p, "thickness", 0) : 0;
+	double val = cur > 0 ? cur : (cel ? round((default_mm / 10.0) * 2.0) / 2.0 : round((default_mm / 25.4) * 4.0) / 4.0);
+	double lo = cel ? 1.0 : 0.5, hi = cel ? 15.0 : 6.0;
+	if (val < lo) val = lo;
+	if (val > hi) val = hi;
+	t->ui.temp_value = val;
+	t->ui.temp_action = PF_ACT_PROBE_THICK;
+	t->ui.temp_kind = 3;
+	t->ui.temp_focus = 0;
+	t->ui.temp_editing = true;
+	pf_strlcpy(t->ui.temp_title, "CUT THICKNESS", sizeof t->ui.temp_title);
+	pf_strlcpy(t->ui.temp_button, "Set", sizeof t->ui.temp_button);
+	pf_nav_push(&t->ui, PF_SCR_TEMP, 0);
+}
+
 static void open_confirm(tft_t *t, pf_action act, const char *text, const char *yes, bool danger)
 {
 	t->ui.confirm_action = act;
@@ -238,6 +258,14 @@ static void spin_temp(tft_t *t, int dir, double now)
 		t->ui.temp_value += dir;
 		if (t->ui.temp_value < 0) t->ui.temp_value = 0;
 		if (t->ui.temp_value > 9) t->ui.temp_value = 9;
+		return;
+	}
+	if (t->ui.temp_kind == 3) {   /* Cut thickness: 0.25 in or 0.5 cm steps, clamped */
+		double th_step = c ? 0.5 : 0.25, th_lo = c ? 1.0 : 0.5, th_hi = c ? 15.0 : 6.0;
+		t->ui.temp_value += dir * th_step;
+		if (t->ui.temp_value < th_lo) t->ui.temp_value = th_lo;
+		if (t->ui.temp_value > th_hi) t->ui.temp_value = th_hi;
+		t->ui.temp_value = round(t->ui.temp_value / th_step) * th_step;
 		return;
 	}
 	if (t->ui.temp_kind == 1) { step = 1; lo = 1; hi = 600; }   /* minutes: one a click, faster when spun */
@@ -519,40 +547,8 @@ static void do_action(tft_t *t, pf_action act, int arg)
 	case PF_ACT_DONE: {
 		int m = t->ui.meat_idx >= 0 && t->ui.meat_idx < PF_MEAT_COUNT ? t->ui.meat_idx : 0;
 		if (arg < 0 || arg >= PF_MEATS[m].n) return;
-		bool cel = false;
-		temp_step(t, &cel);
-		double pull_f = PF_MEATS[m].d[arg].to_f - PF_MEATS[m].d[arg].carry_f;
-		c.type = PF_CMD_NOTIFY_TARGET; c.num = cel ? round((pull_f - 32) * 5 / 9) : pull_f;
-		if (PF_MEATS[m].d[arg].carry_f > 0) {
-			/* comes off early: a rest-to target, so the take-off follows the climb */
-			double to_f = PF_MEATS[m].d[arg].to_f;
-			c.num = cel ? round((to_f - 32) * 5 / 9) : to_f;
-			c.flag = true;
-		}
-		pf_strlcpy(c.str, t->ui.temp_probe, sizeof c.str);
-		pf_strlcpy(c.meat, PF_MEATS[m].name, sizeof c.meat);
-		pf_strlcpy(c.done, PF_MEATS[m].d[arg].name, sizeof c.done);
-		{ double to_f = PF_MEATS[m].d[arg].to_f; c.num2 = PF_MEATS[m].d[arg].carry_f > 0 ? (cel ? round((to_f - 32) * 5 / 9) : to_f) : 0; }
-		pf_cmdq_push(&c);
-		{
-			/* and its step alerts replace the probe's, as on the phone */
-			cJSON *patch = cJSON_CreateObject(), *ps = cJSON_AddObjectToObject(patch, "probe_steps"), *arr = cJSON_AddArrayToObject(ps, t->ui.temp_probe);
-			for (int k = 0; k < 3 && PF_MEATS[m].d[arg].step[k]; k++) {
-				cJSON *st = cJSON_CreateObject();
-				double f = PF_MEATS[m].d[arg].step_f[k];
-				cJSON_AddStringToObject(st, "name", PF_MEATS[m].d[arg].step[k]);
-				cJSON_AddNumberToObject(st, "temp", cel ? round((f - 32) * 5 / 9) : f);
-				cJSON_AddItemToArray(arr, st);
-			}
-			char *txt = cJSON_PrintUnformatted(patch);
-			char err[120];
-			if (txt && pf_settings_patch("notify", txt, err, sizeof err)) LOGW(TAG, "could not set the step alerts: %s", err);
-			free(txt);
-			cJSON_Delete(patch);
-		}
-		char msg[64];
-		snprintf(msg, sizeof msg, "%s %s: %.0f\xC2\xB0", PF_MEATS[m].name, PF_MEATS[m].d[arg].name, c.num);
-		show_message(t, msg, 2);
+		t->ui.done_idx = arg;
+		open_thickness(t, PF_MEATS[m].d[arg].thick_mm > 0 ? PF_MEATS[m].d[arg].thick_mm : 32.0);
 		return;
 	}
 	case PF_ACT_TIMER:
@@ -651,6 +647,43 @@ static void temp_confirm(tft_t *t)
 		pf_strlcpy(c.str, t->ui.temp_probe, sizeof c.str);
 		pf_cmdq_push(&c);
 		break;
+	case PF_ACT_PROBE_THICK: {
+		int m = t->ui.meat_idx >= 0 && t->ui.meat_idx < PF_MEAT_COUNT ? t->ui.meat_idx : 0;
+		int arg = t->ui.done_idx >= 0 && t->ui.done_idx < PF_MEATS[m].n ? t->ui.done_idx : 0;
+		bool cel = false;
+		temp_step(t, &cel);
+		double to_f = PF_MEATS[m].d[arg].to_f;
+		double target_u = cel ? round((to_f - 32) * 5 / 9) : to_f;
+		c.type = PF_CMD_NOTIFY_TARGET;
+		c.num = target_u;
+		c.flag = PF_MEATS[m].d[arg].carry_f > 0;
+		c.thickness = t->ui.temp_value;
+		c.num2 = PF_MEATS[m].d[arg].carry_f > 0 ? target_u : 0;
+		pf_strlcpy(c.str, t->ui.temp_probe, sizeof c.str);
+		pf_strlcpy(c.meat, PF_MEATS[m].name, sizeof c.meat);
+		pf_strlcpy(c.done, PF_MEATS[m].d[arg].name, sizeof c.done);
+		pf_cmdq_push(&c);
+		{
+			cJSON *patch = cJSON_CreateObject(), *ps = cJSON_AddObjectToObject(patch, "probe_steps"), *arr = cJSON_AddArrayToObject(ps, t->ui.temp_probe);
+			for (int k = 0; k < 3 && PF_MEATS[m].d[arg].step[k]; k++) {
+				cJSON *st = cJSON_CreateObject();
+				double f = PF_MEATS[m].d[arg].step_f[k];
+				cJSON_AddStringToObject(st, "name", PF_MEATS[m].d[arg].step[k]);
+				cJSON_AddNumberToObject(st, "temp", cel ? round((f - 32) * 5 / 9) : f);
+				cJSON_AddItemToArray(arr, st);
+			}
+			char *txt = cJSON_PrintUnformatted(patch);
+			char err[120];
+			if (txt && pf_settings_patch("notify", txt, err, sizeof err)) LOGW(TAG, "could not set the step alerts: %s", err);
+			free(txt);
+			cJSON_Delete(patch);
+		}
+		char msg[64];
+		snprintf(msg, sizeof msg, "%s %s: %.0f\xC2\xB0", PF_MEATS[m].name, PF_MEATS[m].d[arg].name, c.num);
+		show_message(t, msg, 2);
+		pf_nav_reset(&t->ui);
+		return;
+	}
 	case PF_ACT_TIMER:
 		c.type = PF_CMD_TIMER_START; c.num = t->ui.temp_value * 60; c.aux = 0;
 		pf_cmdq_push(&c);

@@ -22,6 +22,7 @@ export function renderLearning(view, slots = {}) {
   const tuneWrap = el('div', { class: 'cg-tune-wrap' });
   const ffCard = el('div', { class: 'card' });
   const warmupCard = el('div', { class: 'card' });
+  const carryCard = el('div', { class: 'card' });
   const recent = el('div', { class: 'list' });
   const note = el('div', { class: 'card', id: 'learned-note' }, el('div', { class: 'muted' }, 'Loading…'));
   const tuningInto = slots.tuning || view;
@@ -33,6 +34,7 @@ export function renderLearning(view, slots = {}) {
   if (!slots.learning) learningInto.append(el('h2', {}, 'Feed-Forward Model'));
   learningInto.append(ffCard,
     el('h3', { class: 'subhead' }, 'Warm-Up & Climb History'), warmupCard,
+    el('h3', { class: 'subhead' }, 'Food Probe Carryover'), carryCard,
     el('h3', { class: 'subhead' }, 'Recent Observations'), el('div', { class: 'card' }, recent));
 
   let data = null;
@@ -426,6 +428,27 @@ export function renderLearning(view, slots = {}) {
     }
     if (!warmBits.length) warmBits.push(el('div', { class: 'muted' }, 'Recorded automatically after each Startup and Hold climb.'));
     warmupCard.append(...warmBits);
+
+    carryCard.innerHTML = '';
+    const carryList = data.carryover || [];
+    if (carryList.length) {
+      const ul = el('div', { class: 'list' });
+      for (const c of carryList) {
+        const label = String(c.scope || 'Custom').replace(/:/g, ' · ');
+        const pct = Math.round((c.k - 1) * 100);
+        const adj = pct === 0 ? 'On model (×1.00)' : `${pct > 0 ? '+' : ''}${pct}% (×${Number(c.k).toFixed(2)})`;
+        ul.append(el('div', { class: 'item', style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' },
+          el('div', {},
+            el('div', {}, label),
+            el('div', { class: 'meta' }, `${c.rests} recorded rest${c.rests === 1 ? '' : 's'}`)),
+          el('div', { style: 'font-weight:600;color:var(--accent-ink)' }, adj)));
+      }
+      carryCard.append(
+        el('p', { class: 'help' }, 'Refines the 1D heat-transfer carryover model by meat, cut thickness class, and heat regime.'),
+        ul);
+    } else {
+      carryCard.append(el('div', { class: 'muted' }, 'Calibrated automatically from resting peak temperatures after food comes off the heat.'));
+    }
 
     recent.innerHTML = '';
     for (const o of data.recent) recent.append(el('div', { class: 'item' }, el('div', {}, el('div', {}, `Hold ${o.setpoint}${degUnit()} · ambient ${o.ambient}${degUnit()} · feed ${(o.u * 100).toFixed(0)}%`), el('div', { class: 'meta' }, `${o.controller} · ${new Date(o.ts * 1000).toLocaleString()}`))));

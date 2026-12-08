@@ -42,6 +42,17 @@ typedef struct {
 	 * grill's air towards the room's. amb_on follows the ambient while on the heat; `removed` is
 	 * set when it has fallen well below that, and cleared if it climbs back. */
 	double amb_on; bool removed; int removed_n;
+	double thickness_mm;     /* full cut thickness in mm (0 = smart preset default) */
+	bool rest_insulated;     /* true = foil/cooler insulated rest, false = open board */
+	/* 8-node 1D radial finite-volume transient heat + wet-bulb moisture observer */
+	double pde_T[8];
+	double pde_w;
+	double flux_gain;
+	double pde_last_t;
+	bool pde_init;
+	double pull_cook_c;
+	double pull_thick_mm;
+	double max_rate_c_s;
 	pf_notify_step steps[PF_MAX_STEPS];
 	int nsteps;
 	int after;              /* PF_AFTER_* */
@@ -75,7 +86,8 @@ typedef struct {
 	pf_timer timer;
 	double last_eta_t;
 	int pending_action;     /* PF_AFTER_* requested by a fired trigger; consumed by control */
-	double cook_temp_c;     /* the grill's set point, when it has one, for probes with no ambient sensor of their own */
+	double cook_temp_c;     /* the grill's set point, when it has one, for sear-intent & fallback */
+	double pit_temp_c;      /* live primary chamber reading (C), NAN when unavailable */
 } pf_notify;
 
 void pf_notify_init(pf_notify *n);
@@ -86,6 +98,11 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 int  pf_notify_set_target(pf_notify *n, const char *label, double target_c, int after);
 /* the words behind the target; either may be empty. Cleared when the target is. */
 void pf_notify_set_target_note(pf_notify *n, const char *label, const char *meat, const char *done, double finish_c);
+/* Optional cut thickness in mm (0 = smart preset default) and resting style (true = foil/cooler). */
+void pf_notify_set_target_opts(pf_notify *n, const char *label, double thickness_mm, bool rest_insulated);
+double pf_notify_default_thickness_mm(const char *meat, const char *done);
+/* USDA FSIS Appendix A minimum safe pull temperature (C) for poultry, ground/comminuted meats & pork. */
+double pf_notify_safe_pull_floor_c(const char *meat, const char *done, double rest_c);
 /* Aim at a rested temperature instead of a take-off one (see rest_c). Sets the target too. */
 /* how far above the rest asked for a rest-to target aims, so the actual rest lands on it:
  * notify.rest_margin in the user's units, 2 F by default */
@@ -171,6 +188,13 @@ double pf_carryover_model_c(double rate_c_s, double centre_c, double cook_c);
  * kept per meat, recency-weighted. The cap widens to 8 C (about 15 F) once a meat has shown it
  * carries more than the base allows, which is where thick roasts off a hot grill land. */
 double pf_carryover_learned_c(double rate_c_s, double centre_c, double cook_c, const char *meat);
-/* the learned correction for a meat, 1 when nothing has been learned; and one observation of it */
+/* 1D radial finite-volume transient heat + wet-bulb carryover prediction with cut geometry & rest mode. */
+double pf_carryover_physics_c(double centre_c, double cook_c, double setpoint_c, double rate_c_s,
+                              const char *meat, const char *done, double thickness_mm, bool rest_insulated);
+/* the learned correction for a meat (and hierarchical cut/heat regime), 1 when nothing has been learned */
 double pf_carryover_k(const char *meat);
+double pf_carryover_k_ex(const char *meat, double thickness_mm, double cook_c);
 void   pf_carryover_learn(const char *meat, double predicted_c, double actual_c);
+void   pf_carryover_learn_ex(const char *meat, double thickness_mm, double cook_c, double predicted_c, double actual_c);
+void   pf_carryover_forget(void);
+cJSON *pf_carryover_learned_json(void);

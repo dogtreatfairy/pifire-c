@@ -758,15 +758,23 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 	case PF_CMD_CLEAR_ERROR:
 		if (c->mode == PF_MODE_ERROR) enter_mode(c, PF_MODE_STOP, now);
 		break;
-	case PF_CMD_NOTIFY_TARGET:
+	case PF_CMD_NOTIFY_TARGET: {
 		pf_notify_sync(&c->notify, &c->sensors);
+		double thick_mm = cmd->thickness > 0 ? (u == PF_UNITS_C ? cmd->thickness * 10.0 : cmd->thickness * 25.4) : 0;
 		if (cmd->flag && cmd->num > 0) {
 			if (pf_notify_set_rest(&c->notify, cmd->str, pf_to_c(cmd->num, u), cmd->aux)) LOGW(TAG, "notify target: unknown probe '%s'", cmd->str);
-			else pf_notify_set_target_note(&c->notify, cmd->str, cmd->meat, cmd->done, pf_to_c(cmd->num, u));
-		} else if (pf_notify_set_target(&c->notify, cmd->str, cmd->num > 0 ? pf_to_c(cmd->num, u) : 0, cmd->aux))
+			else {
+				pf_notify_set_target_note(&c->notify, cmd->str, cmd->meat, cmd->done, pf_to_c(cmd->num, u));
+				pf_notify_set_target_opts(&c->notify, cmd->str, thick_mm, cmd->rest_insulated);
+			}
+		} else if (pf_notify_set_target(&c->notify, cmd->str, cmd->num > 0 ? pf_to_c(cmd->num, u) : 0, cmd->aux)) {
 			LOGW(TAG, "notify target: unknown probe '%s'", cmd->str);
-		else pf_notify_set_target_note(&c->notify, cmd->str, cmd->meat, cmd->done, cmd->num2 > 0 ? pf_to_c(cmd->num2, u) : 0);
+		} else if (cmd->num > 0) {
+			pf_notify_set_target_note(&c->notify, cmd->str, cmd->meat, cmd->done, cmd->num2 > 0 ? pf_to_c(cmd->num2, u) : 0);
+			pf_notify_set_target_opts(&c->notify, cmd->str, thick_mm, cmd->rest_insulated);
+		}
 		break;
+	}
 	case PF_CMD_NOTIFY_LIMITS:
 		pf_notify_sync(&c->notify, &c->sensors);
 		pf_notify_set_limits(&c->notify, cmd->str, cmd->num > 0 ? pf_to_c(cmd->num, u) : 0, cmd->num2 > 0 ? pf_to_c(cmd->num2, u) : 0);
@@ -1283,6 +1291,7 @@ static void run_notify(pf_control *c, double now)
 {
 	pf_notify_sync(&c->notify, &c->sensors);
 	c->notify.cook_temp_c = (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_REIGNITE || c->mode == PF_MODE_STARTUP) && c->setpoint_c > 0 ? c->setpoint_c : 0;
+	c->notify.pit_temp_c = c->pit_valid ? c->pit_c : NAN;
 	pf_notify_tick(&c->notify, &c->sensors, c->mode, now, c->cfg.units);
 	int act = c->notify.pending_action;
 	c->notify.pending_action = PF_AFTER_NONE;
@@ -2881,6 +2890,8 @@ char *pf_control_resume_json(const pf_control *c, double now)
 		if (p->done[0]) cJSON_AddStringToObject(po, "done", p->done);
 		if (p->finish_c > 0) cJSON_AddNumberToObject(po, "finish_c", p->finish_c);
 		if (p->rest_c > 0) cJSON_AddNumberToObject(po, "rest_c", p->rest_c);
+		if (p->thickness_mm > 0) cJSON_AddNumberToObject(po, "thickness_mm", p->thickness_mm);
+		if (p->rest_insulated) cJSON_AddBoolToObject(po, "rest_insulated", true);
 		cJSON_AddNumberToObject(po, "limit_high_c", p->limit_high_c);
 		cJSON_AddNumberToObject(po, "limit_low_c", p->limit_low_c);
 		cJSON_AddItemToArray(pr, po);
@@ -2952,6 +2963,7 @@ static void restore_targets(pf_control *c, cJSON *o, double now)
 		if (pf_json_num(po, "rest_c", 0) > 0) pf_notify_set_rest(&c->notify, label, pf_json_num(po, "rest_c", 0), (int)pf_json_num(po, "after", 0));
 		else pf_notify_set_target(&c->notify, label, pf_json_num(po, "target_c", 0), (int)pf_json_num(po, "after", 0));
 		pf_notify_set_target_note(&c->notify, label, pf_json_str(po, "meat", ""), pf_json_str(po, "done", ""), pf_json_num(po, "finish_c", 0));
+		pf_notify_set_target_opts(&c->notify, label, pf_json_num(po, "thickness_mm", 0), pf_json_bool(po, "rest_insulated", false));
 		pf_notify_set_limits(&c->notify, label, pf_json_num(po, "limit_high_c", 0), pf_json_num(po, "limit_low_c", 0));
 	}
 	cJSON *t = cJSON_GetObjectItem(o, "timer");
@@ -3189,6 +3201,8 @@ static void publish(pf_control *c, double now)
 		pf_strlcpy(s.notify[i].done, p ? p->done : "", sizeof s.notify[i].done);
 		s.notify[i].finish_c = p ? p->finish_c : 0;
 		s.notify[i].rest_c = p ? p->rest_c : 0;
+		s.notify[i].thickness_mm = p ? p->thickness_mm : 0;
+		s.notify[i].rest_insulated = p ? p->rest_insulated : false;
 		s.notify[i].resting = p && p->removed && p->rest_watch;
 		s.notify[i].rest_peak_c = p ? p->rest_peak_c : 0;
 		s.notify[i].limit_high_c = p ? p->limit_high_c : 0;

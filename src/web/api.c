@@ -152,6 +152,8 @@ int pf_api_command_json(const char *json, char *err, size_t errn)
 		c.aux = pf_json_int(j, "after", 0);
 		pf_strlcpy(c.meat, pf_json_str(j, "meat", ""), sizeof c.meat);
 		pf_strlcpy(c.done, pf_json_str(j, "done", ""), sizeof c.done);
+		c.thickness = pf_json_num(j, "thickness", 0);
+		c.rest_insulated = pf_json_bool(j, "rest_insulated", false);
 		c.num2 = pf_json_num(j, "finish", 0);   /* what it rests up to, user units */
 		/* a rest-to target: `rest` is the temperature wanted after resting, and the daemon works
 		 * out when it comes off; `target` is then ignored */

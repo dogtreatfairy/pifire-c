@@ -17,52 +17,51 @@ import { buildDock } from './home.js';
  * few degrees, a whole bird more. Cuts taken to tenderness rather than to a temperature, like
  * brisket and ribs, carry nothing worth naming, because you are pulling them when they feel right
  * and then resting them for an hour anyway. */
-/* `to` is the doneness -- the temperature the meat is at when it is ready, shown large on each row.
- * `carry` is how many degrees early it comes off the heat: five for beef, a few for pork and lamb,
- * none for poultry, sausage, fish, brisket and ribs, which have to reach the number itself (and a
- * brisket pulled at 200 does not reliably climb to 205). `coast` is how far a pull at the number
- * still climbs, said but not relied on: a 155 breast comes off at 155 and coasts to about 160.
- * `steps` are the things to do on the way, in degrees F, and replace the probe's step alerts. */
+/* `to` is the rested doneness (or BBQ tenderness milestone), shown large on each row.
+ * `carry` > 0 enables dynamic 1D radial heat-transfer + wet-bulb carryover removal prediction
+ * (with USDA FSIS Appendix A pasteurization pull floors on poultry, sausage, and pork);
+ * `carry === 0` is a direct on-grill pull target for BBQ collagen-render cuts (Brisket, Pulled Pork,
+ * Ribs, Crispy Wings). `thick` is the default full cut thickness in inches for the thickness prompt. */
 const PRESETS = {
   Beef: [
-    { name: 'Rare', desc: 'Cool red center', to: 125, carry: 5, steps: [['Flip', 100]] },
-    { name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 5, steps: [['Flip', 110]] },
-    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 5, steps: [['Flip', 120]] },
-    { name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 5, steps: [['Flip', 130]] },
-    { name: 'Well done', desc: 'Cooked through', to: 165, carry: 5, steps: [['Flip', 140]] },
+    { name: 'Rare', desc: 'Cool red center', to: 125, carry: 10, thick: 1.0, steps: [['Flip', 100]] },
+    { name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 10, thick: 1.25, steps: [['Flip', 110]] },
+    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 9, thick: 1.25, steps: [['Flip', 120]] },
+    { name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 8, thick: 1.25, steps: [['Flip', 130]] },
+    { name: 'Well done', desc: 'Cooked through', to: 165, carry: 7, thick: 1.25, steps: [['Flip', 140]] },
   ],
   Brisket: [
-    { name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, steps: [['Spritz', 150]] },
-    { name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, thick: 3.25, steps: [['Spritz', 150]] },
+    { name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, thick: 3.25, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Pork: [
-    { name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 4, steps: [['Flip', 120]] },
-    { name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 6, thick: 1.25, steps: [['Flip', 120]] },
+    { name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, thick: 4.5, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Ribs: [
-    { name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
-    { name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
+    { name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Chicken: [
-    { name: 'Juicy breast', desc: 'Coasts to 160°F', to: 155, carry: 0, coast: 5, steps: [['Flip', 135]] },
-    { name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 0, coast: 5, steps: [['Flip', 145]] },
-    { name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 0, coast: 5, steps: [['Flip', 155]] },
-    { name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, steps: [['Flip', 155]] },
+    { name: 'Juicy breast', desc: 'Pasteurized juicy rest', to: 155, carry: 4, thick: 1.25, steps: [['Flip', 135]] },
+    { name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 5, thick: 1.25, steps: [['Flip', 145]] },
+    { name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 5, thick: 1.0, steps: [['Flip', 155]] },
+    { name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, thick: 0.75, steps: [['Flip', 155]] },
   ],
   Turkey: [
-    { name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 0, coast: 5, steps: [['Baste', 140]] },
-    { name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 0, coast: 5, steps: [['Baste', 145]] },
+    { name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 6, thick: 2.5, steps: [['Baste', 140]] },
+    { name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 8, thick: 3.0, steps: [['Baste', 145]] },
   ],
   Lamb: [
-    { name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 4, steps: [['Flip', 110]] },
-    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 4, steps: [['Flip', 120]] },
+    { name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 7, thick: 1.25, steps: [['Flip', 110]] },
+    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 7, thick: 1.25, steps: [['Flip', 120]] },
   ],
   Fish: [
-    { name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 0, steps: [] },
-    { name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 0, steps: [] },
+    { name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 6, thick: 1.0, steps: [] },
+    { name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 5, thick: 1.0, steps: [] },
   ],
   Sausage: [
-    { name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 0, steps: [['Flip', 140]] },
+    { name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 6, thick: 1.25, steps: [['Flip', 140]] },
   ],
 };
 const DONENESS_SWATCH = {
@@ -75,6 +74,92 @@ const DONENESS_SWATCH = {
 const AFTER = [[0, 'Notify Only'], [1, 'Keep Warm'], [2, 'Shutdown']];
 const toUser = (f) => (PF.units === 'C' ? Math.round((f - 32) * 5 / 9) : f);
 const deltaUser = (f) => (PF.units === 'C' ? Math.round(f * 5 / 9) : f);
+const thickUnit = () => (PF.units === 'C' ? 'cm' : 'in');
+const toUserThick = (inVal) => (PF.units === 'C' ? Math.round(inVal * 2.54 * 2) / 2 : inVal);
+const fmtThick = (v) => (PF.units === 'C' ? `${Number(v.toFixed(1))} cm` : `${Number(v.toFixed(2))}"`);
+
+/* Prompts for Cut Thickness (and optional Open Board vs Foil/Cooler resting method) so the 1D
+ * radial heat-transfer & wet-bulb model knows exact cut geometry from the very first second. */
+export async function promptCutOptions(q, { title, defaultIn = 1.25, isRest = true } = {}) {
+  return dialog((close) => {
+    const isC = PF.units === 'C';
+    const tu = thickUnit();
+    const step = isC ? 0.5 : 0.25;
+    const minT = isC ? 1.0 : 0.25;
+    const maxT = isC ? 18.0 : 7.0;
+    const initVal = q?.thickness > 0 ? q.thickness : toUserThick(defaultIn);
+    let restKind = q?.rest_insulated ? 'foil' : 'board';
+
+    const st = PF.status || {};
+    const pitP = (st.probes || []).find((x) => x.role === 'Primary' && x.valid);
+    const holdLike = st.mode === 'Hold' || ((st.mode === 'Startup' || st.mode === 'Relight') && st.next_mode === 'Hold');
+    const sp = holdLike && st.setpoint > 0 ? st.setpoint : 0;
+    const amb = q?.ambient?.valid ? q.ambient.temp : 0;
+    const effCook = Math.max(sp, pitP ? pitP.temp : 0, amb || 0);
+    const searThresh = isC ? 177 : 350;
+    const heatNote = effCook >= searThresh
+      ? `Sear heat (>${searThresh}${degUnit()}) · Steep outer gradient & larger carryover`
+      : effCook > 0
+        ? `Grill ~${Math.round(effCook)}${degUnit()} · Dynamic 1D heat & wet-bulb model`
+        : 'Dynamic 1D heat & wet-bulb carryover model';
+
+    const tv = el('input', { type: 'text', inputmode: 'decimal', value: String(initVal), 'aria-label': `Cut thickness (${tu})` });
+    const chipsWrap = el('div', { class: 'presets', style: 'margin:8px 0 4px' });
+    const presets = isC
+      ? [[1.5, '1.5 cm'], [2.0, '2 cm'], [2.5, '2.5 cm'], [3.0, '3 cm'], [4.0, '4 cm'], [5.0, '5 cm'], [7.5, '7.5 cm'], [11.5, '11.5 cm']]
+      : [[0.5, '0.5" Thin'], [0.75, '0.75" Flank'], [1.0, '1"'], [1.25, '1.25"'], [1.5, '1.5"'], [2.0, '2"'], [3.0, '3" Roast'], [4.5, '4.5" Large']];
+
+    const syncChips = () => {
+      const cur = parseFloat(tv.value);
+      chipsWrap.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('primary', Math.abs(parseFloat(b.dataset.v) - cur) < 0.04);
+      });
+    };
+    for (const [val, lbl] of presets) {
+      chipsWrap.append(el('button', {
+        class: 'btn sm', type: 'button', 'data-v': String(val),
+        onclick: () => { tv.value = String(val); syncChips(); },
+      }, lbl));
+    }
+    tv.addEventListener('input', syncChips);
+    const bump = (dir) => {
+      const cur = parseFloat(tv.value) || initVal;
+      const next = Math.min(maxT, Math.max(minT, Math.round((cur + dir * step) * 100) / 100));
+      tv.value = String(next);
+      syncChips();
+    };
+    syncChips();
+
+    return el('form', {
+      class: 'sheet',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const v = parseFloat(tv.value);
+        if (Number.isNaN(v) || v <= 0) { tv.focus(); return; }
+        close({ thickness: Math.min(maxT, Math.max(minT, v)), rest_insulated: isRest && restKind === 'foil' });
+      },
+    },
+      el('div', { class: 'sheet-head' },
+        el('div', {},
+          el('h3', {}, title || 'Cut Thickness'),
+          el('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, heatNote))),
+      el('div', { class: 'field', style: 'border-top:0;padding-top:4px' },
+        el('label', {}, `Cut Thickness (${tu})`),
+        el('div', { class: 'num-input', style: 'margin-top:6px' },
+          el('button', { class: 'btn', type: 'button', onclick: () => bump(-1) }, '−'),
+          tv,
+          el('span', { class: 'muted' }, tu),
+          el('button', { class: 'btn', type: 'button', onclick: () => bump(+1) }, '+')),
+        chipsWrap),
+      isRest ? el('div', { class: 'field' },
+        el('label', {}, 'Resting Environment'),
+        segmented([['board', 'Open Board'], ['foil', 'Foil / Cooler']], restKind, (v) => (restKind = v)),
+        el('div', { class: 'help', style: 'margin-top:6px' }, 'Open board vents steam; foil or cooler traps heat and pulls earlier.')) : null,
+      el('div', { class: 'btnrow' },
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => close(null) }, 'Cancel'),
+        el('button', { class: 'btn primary', type: 'submit' }, 'Set Target')));
+  });
+}
 
 /* The target picker opens on Custom -- a temperature typed, with whatever step alerts it wants, and
  * the presets saved from it -- and a meat is one tap away. Picking a doneness sets the target to the
@@ -121,12 +206,20 @@ export async function targetDialog(p) {
           } }, '+ Custom')));
     };
 
-    /* `restTo` set: the daemon works out when it comes off from how fast it is climbing */
-    const pick = async (target, m, done, rest, steps, restTo = 0) => {
+    /* `restTo` set: the daemon works out when it comes off from its 1D heat-transfer model */
+    const pick = async (target, m, done, rest, steps, restTo = 0, defaultIn = 1.25) => {
+      const opts = await promptCutOptions(p, {
+        title: [m, done, `${restTo || target}${u}`].filter(Boolean).join(' · '),
+        defaultIn,
+        isRest: restTo > 0,
+      });
+      if (!opts) return;
       cur.length = 0;
       for (const [n, t] of steps) cur.push({ name: n, temp: t });
       await saveProbeSteps(p.label, cur);
-      close(restTo ? { rest: restTo, after, meat: m, done } : { target, after, meat: m, done, finish: rest || 0 });
+      close(restTo
+        ? { rest: restTo, after, meat: m, done, ...opts }
+        : { target, after, meat: m, done, finish: rest || 0, ...opts });
     };
 
     /* The one-off target is always first: type a number, add its alerts, Set. Naming it saves it
@@ -141,10 +234,18 @@ export async function targetDialog(p) {
       const read = () => { const v = parseFloat(tv.value); if (Number.isNaN(v) || v <= 0) { tv.focus(); return null; } return v; };
       /* the name labels the probe on its own -- no meat in front of it -- and is only kept in the
          list when Save is pressed; Set Target uses it once */
-      const setIt = () => {
+      const setIt = async () => {
         const v = read(); if (v == null) return;
         const name = nm.value.trim();
-        close(kind === 'rest' ? { rest: v, after, meat: '', done: name } : { target: v, after, meat: '', done: name, finish: 0 });
+        const opts = await promptCutOptions(p, {
+          title: [name || 'Custom', `${v}${u}`].join(' · '),
+          defaultIn: 1.25,
+          isRest: kind === 'rest',
+        });
+        if (!opts) return;
+        close(kind === 'rest'
+          ? { rest: v, after, meat: '', done: name, ...opts }
+          : { target: v, after, meat: '', done: name, finish: 0, ...opts });
       };
       const saveIt = async () => {
         const v = read(); if (v == null) return;
@@ -195,7 +296,7 @@ export async function targetDialog(p) {
         const rest = d.carry > 0 ? done : coast;
         const steps = d.steps.map(([n, t]) => [n, toUser(t)]);
         const sw = SWATCH[d.name] || '#FF7A00';
-        list.append(el('button', { class: 'done', type: 'button', onclick: () => pick(pull, m, d.name, rest, steps, d.carry > 0 ? done : 0) },
+        list.append(el('button', { class: 'done', type: 'button', onclick: () => pick(pull, m, d.name, rest, steps, d.carry > 0 ? done : 0, d.thick || 1.25) },
           el('span', { class: 'done-swatch', style: `background:radial-gradient(circle at 35% 35%, ${sw}, color-mix(in oklab, ${sw} 45%, #120B08))` }),
           el('div', { class: 'done-main' },
             el('div', { class: 'done-name' }, d.name),
@@ -391,11 +492,18 @@ export function probeSheet(label) {
       chartSlot.replaceChildren(probeDetailChart(q, histPts));
     };
 
-    const applyPreset = async (q, pull, meat, done, rest, steps, restTo = 0) => {
+    const applyPreset = async (q, pull, meat, done, rest, steps, restTo = 0, defaultIn = 1.25) => {
+      const opts = await promptCutOptions(q, {
+        title: [meat, done || 'Custom', `${restTo || pull}${degUnit()}`].filter(Boolean).join(' · '),
+        defaultIn,
+        isRest: restTo > 0,
+      });
+      if (!opts) return;
       const curSteps = steps.map(([n, t]) => ({ name: n, temp: t }));
       await saveProbeSteps(q.label, curSteps);
       await cmd({
         cmd: 'target', label: q.label,
+        ...opts,
         ...(restTo ? { rest: restTo, after, meat, done } : { target: pull, after, meat, done, finish: rest || 0 }),
       });
       toast(`${q.name} → ${done || `${pull}${degUnit()}`}`);
@@ -484,10 +592,15 @@ export function probeSheet(label) {
         bodySlot.append(el('div', { class: 'cg-pview-prompt' },
           el('div', {}, el('strong', {}, 'Set a target for this probe?'), el('div', {}, el('span', {}, 'Pick a cut and doneness below to track progress & ETA.')))));
       } else {
+        const cutBits = [
+          q.rest > 0 ? `Pull at ${fmtTemp(q.target)}${u}, rests to ${fmtTemp(q.rest)}${u}` : `Alert at ${fmtTemp(q.target)}${u}`,
+          q.thickness > 0 ? `${fmtThick(q.thickness)} cut` : null,
+          q.rest > 0 && q.rest_insulated ? 'Foil/cooler' : null,
+        ].filter(Boolean).join(' · ');
         bodySlot.append(el('div', { class: 'cg-pview-prompt' },
           el('div', {},
             el('strong', {}, `${[q.meat, q.done].filter(Boolean).join(' · ') || 'Target'} · ${fmtTemp(q.target)}${u}`),
-            el('div', {}, el('span', {}, q.rest > 0 ? `Pull at ${fmtTemp(q.target)}${u}, rests to ${fmtTemp(q.rest)}${u}` : `Alert at ${fmtTemp(q.target)}${u}`))),
+            el('div', {}, el('span', {}, cutBits))),
           el('div', { style: 'display:flex;gap:6px;flex:none' },
             el('button', { class: 'btn sm', type: 'button', onclick: () => { showPicker = !showPicker; drawBody(); } }, showPicker ? 'Hide' : 'Change'),
             iconBtn('trash-2', 'Clear Target', { class: 'danger', onclick: async () => {
@@ -547,7 +660,7 @@ export function probeSheet(label) {
             const sub = [d.desc, steps.length ? steps.map(([n, t]) => `${n} ${t}°`).join(' · ') : null].filter(Boolean).join(' · ');
             list.append(el('button', {
               class: `cg-target-card${isSel ? ' selected' : ''}`, type: 'button',
-              onclick: () => applyPreset(q, pull, m, d.name, rest, steps, d.carry > 0 ? done : 0),
+              onclick: () => applyPreset(q, pull, m, d.name, rest, steps, d.carry > 0 ? done : 0, d.thick || 1.25),
             },
               el('span', { class: 'done-swatch', style: `background:radial-gradient(circle at 35% 35%, ${sw}, color-mix(in oklab, ${sw} 45%, #120B08))` }),
               el('div', { class: 'done-main' },
@@ -594,7 +707,7 @@ export function probeSheet(label) {
       const etaMin = (m === 'Startup' || m === 'Hold') && st.setpoint_eta_s > 0 ? Math.max(1, Math.round(st.setpoint_eta_s / 60)) : 0;
       return q?.role === 'Primary'
         ? `${m}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}|${rem}|${etaMin}`
-        : `${q?.alert || ''}|${q?.target || 0}`;
+        : `${q?.alert || ''}|${q?.target || 0}|${q?.rest || 0}|${q?.thickness || 0}|${q?.rest_insulated ? 1 : 0}`;
     };
     if (initQ) { lastStateKey = stateKey(initQ); drawHeader(initQ); drawChart(); drawBody(); }
     loadHist();

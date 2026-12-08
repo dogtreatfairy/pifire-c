@@ -58,6 +58,8 @@ typedef struct {
 		char meat[24], done[24];   /* what the target was chosen for */
 		double finish_c;           /* what it rests up to off the heat, 0 = not said */
 		double rest_c;             /* a rest-to target: the rest wanted; target is then the moving take-off */
+		double thickness_mm;       /* full cut thickness in mm (0 = default) */
+		bool rest_insulated;       /* true = foil/cooler insulated rest */
 		bool resting;              /* off the heat, by its ambient sensor, and being watched through the rest */
 		double rest_peak_c;
 		/* the named temperatures on the way to the target, and what each has already said */

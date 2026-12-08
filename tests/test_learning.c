@@ -810,6 +810,49 @@ static void test_two_stage_startup_and_hold_eta(void)
 	TEST_ASSERT_DOUBLE_WITHIN(0.1, 240.0, pf_learning_startup_eta(t0, amb, 240.0));
 }
 
+/* Verifies:
+ * 1) Hierarchical Empirical-Bayes carryover learning separates thin hot-seared steaks from thick
+ *    low-and-slow roasts under the same species, exports in pf_learning_json(), and clears cleanly
+ *    on pf_learning_forget().
+ * 2) Stefan-Boltzmann T^4 barrel radiation normalization lets 225 F holds accurately extrapolate
+ *    high-temp 425 F holding fuel without starving the grill or altering local 225 F holds. */
+static void test_hierarchical_carryover_and_high_temp_radiation_ff(void)
+{
+	pf_learning_forget();
+	TEST_ASSERT_DOUBLE_WITHIN(0.001, 1.0, pf_carryover_k_ex("Beef", 20.0, pf_f_to_c(400)));
+
+	/* Three thin seared flank steaks carry 40% further than baseline, while roasts have 2 on-model rests */
+	for (int i = 0; i < 3; i++)
+		pf_carryover_learn_ex("Beef", 20.0, pf_f_to_c(400), 4.0, 5.6);
+	for (int i = 0; i < 2; i++)
+		pf_carryover_learn_ex("Beef", 95.0, pf_f_to_c(225), 5.0, 4.8);
+
+	double k_thin_sear = pf_carryover_k_ex("Beef", 20.0, pf_f_to_c(400));
+	double k_roast_smoke = pf_carryover_k_ex("Beef", 95.0, pf_f_to_c(225));
+	printf("hierarchical Beef k: thin_sear=%.2f vs roast_smoke=%.2f\n", k_thin_sear, k_roast_smoke);
+	TEST_ASSERT_TRUE_MESSAGE(k_thin_sear > k_roast_smoke + 0.12, "thin seared steak bucket and low-smoke roast bucket learn distinct corrections");
+
+	cJSON *lj = pf_learning_json();
+	cJSON *ca = cJSON_GetObjectItem(lj, "carryover");
+	TEST_ASSERT_TRUE(cJSON_IsArray(ca) && cJSON_GetArraySize(ca) >= 3);
+	cJSON_Delete(lj);
+
+	/* Forget clears all carryover calibrations too */
+	pf_learning_forget();
+	TEST_ASSERT_DOUBLE_WITHIN(0.001, 1.0, pf_carryover_k("Beef"));
+	TEST_ASSERT_DOUBLE_WITHIN(0.001, 1.0, pf_carryover_k_ex("Beef", 20.0, pf_f_to_c(400)));
+
+	/* High-temp radiation feed-forward extrapolation from 225 F holds */
+	for (int i = 0; i < 6; i++) hold_at(225, 60, 0.00230);
+	double u225 = uff_f(225, 60);
+	double u425 = uff_f(425, 60);
+	double g225 = u225 / (pf_f_to_c(225) - pf_f_to_c(60));
+	double g425 = u425 / (pf_f_to_c(425) - pf_f_to_c(60));
+	printf("radiation-aware u_ff: 225F=%.3f (g=%.5f) -> 425F=%.3f (g=%.5f, +%.0f%%)\n",
+	       u225, g225, u425, g425, (g425 / g225 - 1.0) * 100.0);
+	TEST_ASSERT_TRUE_MESSAGE(g425 > g225 * 1.22, "425 F extrapolated conductance accounts for Stefan-Boltzmann T^4 barrel radiation");
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_ERROR);
@@ -839,5 +882,6 @@ int main(void)
 	RUN_TEST(test_early_pull_carryover_learns);
 	RUN_TEST(test_startup_to_hold_eta_has_no_jump);
 	RUN_TEST(test_two_stage_startup_and_hold_eta);
+	RUN_TEST(test_hierarchical_carryover_and_high_temp_radiation_ff);
 	return UNITY_END();
 }

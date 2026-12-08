@@ -105,17 +105,47 @@ int pf_bt_devices(const cJSON *status, pf_bt_device *out, int max)
 	return n;
 }
 
-/* the same table the phone's picker offers: the doneness, how early it comes off, the step alerts */
-static const pf_doneness D_BEEF[] = { { "Rare", 125, 5, { "Flip" }, { 100 } }, { "Medium rare", 135, 5, { "Flip" }, { 110 } }, { "Medium", 145, 5, { "Flip" }, { 120 } },
-                                      { "Medium well", 155, 5, { "Flip" }, { 130 } }, { "Well done", 165, 5, { "Flip" }, { 140 } } };
-static const pf_doneness D_BRISKET[] = { { "Probe tender", 203, 0, { "Spritz", "Wrap" }, { 150, 165 } } };
-static const pf_doneness D_PORK[] = { { "Chops and loin", 145, 4, { "Flip" }, { 120 } }, { "Pulled pork", 203, 0, { "Spritz", "Wrap" }, { 150, 165 } } };
-static const pf_doneness D_RIBS[] = { { "Bend test", 195, 0, { "Spritz", "Wrap", "Unwrap" }, { 150, 165, 185 } } };
-static const pf_doneness D_CHICKEN[] = { { "Breast 155", 155, 0, { "Flip" }, { 135 } }, { "Breast 165", 165, 0, { "Flip" }, { 145 } }, { "Thighs", 175, 0, { "Flip" }, { 155 } } };
-static const pf_doneness D_TURKEY[] = { { "Whole bird", 165, 0, { "Baste" }, { 145 } } };
-static const pf_doneness D_FISH[] = { { "Flaky", 145, 0, { 0 }, { 0 } } };
-static const pf_doneness D_LAMB[] = { { "Medium rare", 135, 4, { "Flip" }, { 110 } }, { "Medium", 145, 4, { "Flip" }, { 120 } } };
-static const pf_doneness D_SAUSAGE[] = { { "Cooked through", 160, 0, { "Flip" }, { 140 } } };
+/* the same table the phone's picker offers: doneness, dynamic carryover indicator, default thickness (mm), step alerts */
+static const pf_doneness D_BEEF[] = {
+	{ "Rare", 125, 10, 25, { "Flip" }, { 100 } },
+	{ "Medium rare", 135, 10, 32, { "Flip" }, { 110 } },
+	{ "Medium", 145, 9, 32, { "Flip" }, { 120 } },
+	{ "Medium well", 155, 8, 32, { "Flip" }, { 130 } },
+	{ "Well done", 165, 7, 32, { "Flip" }, { 140 } },
+};
+static const pf_doneness D_BRISKET[] = {
+	{ "Wrap point", 165, 0, 82, { "Spritz" }, { 150 } },
+	{ "Probe tender", 203, 0, 82, { "Spritz", "Wrap" }, { 150, 165 } },
+};
+static const pf_doneness D_PORK[] = {
+	{ "Chops and loin", 145, 6, 32, { "Flip" }, { 120 } },
+	{ "Pulled pork", 203, 0, 114, { "Spritz", "Wrap" }, { 150, 165 } },
+};
+static const pf_doneness D_RIBS[] = {
+	{ "Bend test", 195, 0, 32, { "Spritz", "Wrap", "Unwrap" }, { 150, 165, 185 } },
+	{ "Fall-off-bone", 203, 0, 32, { "Spritz", "Wrap" }, { 150, 165 } },
+};
+static const pf_doneness D_CHICKEN[] = {
+	{ "Juicy breast", 155, 4, 32, { "Flip" }, { 135 } },
+	{ "Classic breast", 165, 5, 32, { "Flip" }, { 145 } },
+	{ "Thighs", 175, 5, 25, { "Flip" }, { 155 } },
+	{ "Crispy wings", 185, 0, 20, { "Flip" }, { 155 } },
+};
+static const pf_doneness D_TURKEY[] = {
+	{ "Breast", 160, 6, 60, { "Baste" }, { 140 } },
+	{ "Whole bird", 165, 8, 70, { "Baste" }, { 145 } },
+};
+static const pf_doneness D_FISH[] = {
+	{ "Salmon", 125, 6, 25, { 0 }, { 0 } },
+	{ "Flaky", 145, 5, 25, { 0 }, { 0 } },
+};
+static const pf_doneness D_LAMB[] = {
+	{ "Medium rare", 135, 7, 32, { "Flip" }, { 110 } },
+	{ "Medium", 145, 7, 32, { "Flip" }, { 120 } },
+};
+static const pf_doneness D_SAUSAGE[] = {
+	{ "Cooked through", 160, 6, 32, { "Flip" }, { 140 } },
+};
 #define MEAT(n, d) { n, d, (int)(sizeof d / sizeof d[0]) }
 const pf_meat PF_MEATS[] = { MEAT("Beef", D_BEEF), MEAT("Brisket", D_BRISKET), MEAT("Pork", D_PORK), MEAT("Ribs", D_RIBS), MEAT("Chicken", D_CHICKEN),
                              MEAT("Turkey", D_TURKEY), MEAT("Fish", D_FISH), MEAT("Lamb", D_LAMB), MEAT("Sausage", D_SAUSAGE) };
@@ -263,7 +293,7 @@ static pf_icon icon_for(pf_action act, int arg)
 	case PF_ACT_END_COOK: return PF_ICON_FLAG;
 	case PF_ACT_RESTART: case PF_ACT_POWEROFF: return PF_ICON_POWER;
 	case PF_ACT_TIMER: case PF_ACT_TIMER_CANCEL: case PF_ACT_TIMER_CHANGE: return PF_ICON_TIMER;
-	case PF_ACT_PROBE_TARGET: case PF_ACT_PROBE_PICK: case PF_ACT_PROBE_CUSTOM: case PF_ACT_PROBE_CLEAR: case PF_ACT_DONE: return PF_ICON_PROBE;
+	case PF_ACT_PROBE_TARGET: case PF_ACT_PROBE_PICK: case PF_ACT_PROBE_CUSTOM: case PF_ACT_PROBE_CLEAR: case PF_ACT_DONE: case PF_ACT_PROBE_THICK: return PF_ICON_PROBE;
 	case PF_ACT_MEAT: return arg >= 0 && arg < 9 ? (pf_icon)(PF_ICON_STEAK + arg) : PF_ICON_PROBE;
 	case PF_ACT_MARGINS: case PF_ACT_THEME: case PF_ACT_COLOUR: return PF_ICON_GEAR;
 	case PF_ACT_NETINFO: return PF_ICON_WIFI;
@@ -953,6 +983,11 @@ static void render_temp(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 		unit[0] = 0;
 		snprintf(pause, sizeof pause, "Feed %ds, pause %ds",
 		         pf_set_int("cycle_data.SmokeOnCycleTime", 15) % 1000, (pf_set_int("cycle_data.SmokeOffCycleTime", 45) + 10 * (int)ui->temp_value) % 10000);
+	} else if (ui->temp_kind == 3) {
+		bool cel = units[0] == 'C';
+		snprintf(v, sizeof v, cel ? "%.1f" : "%.2f", ui->temp_value);
+		snprintf(unit, sizeof unit, "%s", cel ? "CM" : "IN");
+		snprintf(pause, sizeof pause, "%s", "Cut thickness");
 	}
 	int bh = H - 34 - 46;
 	int big = W >= 320 ? 96 : 76;

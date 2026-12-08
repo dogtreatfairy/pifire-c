@@ -72,7 +72,8 @@ typedef enum {
 	PF_ACT_PROBE_CUSTOM,  /* open the temperature selector for ui->probe_idx */
 	PF_ACT_PROBE_CLEAR,   /* clear ui->probe_idx's target */
 	PF_ACT_MEAT,          /* arg = index into PF_MEATS: open its doneness list */
-	PF_ACT_DONE,          /* arg = index into that meat's doneness: set the target */
+	PF_ACT_DONE,          /* arg = index into that meat's doneness: prompt for cut thickness */
+	PF_ACT_PROBE_THICK,   /* confirm cut thickness and set the probe target */
 	PF_ACT_TIMER,         /* open the minutes selector; confirmed, starts the timer */
 	PF_ACT_TIMER_CANCEL,
 	PF_ACT_RECIPE_NEXT,   /* continue past a step that is waiting */
@@ -110,7 +111,7 @@ typedef struct {
 enum { PF_EDGE_TOP = 0, PF_EDGE_RIGHT, PF_EDGE_BOTTOM, PF_EDGE_LEFT };
 
 #define PF_MENU_MAX 12   /* the meat list: nine meats, Custom, Back */
-#define PF_NAV_MAX 5
+#define PF_NAV_MAX 8
 #define PF_BT_MAX 6
 
 /* makes of Bluetooth probe the panel can pair, matching the probe modules in the manifest */
@@ -130,7 +131,7 @@ typedef struct { pf_screen screen; int list; int index; } pf_nav;
 /* What is on the probe and how done, the same table the phone's picker offers. `to_f` is where the
  * meat is done and `carry_f` how far it climbs once it is off the heat; the target set is the
  * difference, so the alarm fires while there is still time to pull it. */
-typedef struct { const char *name; int to_f, carry_f; const char *step[3]; int step_f[3]; } pf_doneness;   /* steps: flip, spritz, wrap... in F */
+typedef struct { const char *name; int to_f, carry_f, thick_mm; const char *step[3]; int step_f[3]; } pf_doneness;   /* steps: flip, spritz, wrap... in F */
 typedef struct { const char *name; const pf_doneness *d; int n; } pf_meat;
 extern const pf_meat PF_MEATS[];
 extern const int PF_MEAT_COUNT;
@@ -153,7 +154,7 @@ typedef struct {
 	int temp_focus;            /* 0 = the value, 1 = the action button, 2 = Back */
 	bool temp_editing;         /* a press on the value toggles this */
 	pf_action temp_action;     /* what the action button does once pressed */
-	int temp_kind;             /* 0 = a temperature, 1 = minutes (the timer), 2 = Smoke's P-mode */
+	int temp_kind;             /* 0 = a temperature, 1 = minutes (the timer), 2 = Smoke's P-mode, 3 = cut thickness */
 	char temp_title[20], temp_button[12], temp_probe[32];
 
 	/* confirmation */
@@ -180,8 +181,8 @@ typedef struct {
 	/* main screen: what the knob has picked out, and until when it stays picked out */
 	int main_focus;
 	double main_focus_until;
-	/* the probe and meat a target is being chosen for (status index, PF_MEATS index) */
-	int probe_idx, meat_idx;
+	/* the probe, meat and doneness a target is being chosen for */
+	int probe_idx, meat_idx, done_idx;
 
 	/* the word the daemon wants flashed until somebody acknowledges it: TIMER, a probe's name */
 	char attention[64];   /* "ACTION\nProbe 165°", or one word */

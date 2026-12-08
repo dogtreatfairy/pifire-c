@@ -1,5 +1,6 @@
 #include "features/learning.h"
 #include "features/weather.h"
+#include "core/notify.h"
 #include "core/db.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -37,7 +38,24 @@
 typedef struct { double sp, g, w; } loss_pt;
 static loss_pt g_pts[MAX_OBS + PF_TUNE_ANCHORS];
 static int g_npts;
-static double g_gmean;
+static double g_g0mean;
+static double g_gtotw;
+
+/* Setpoint-dependent convective + Stefan-Boltzmann radiative barrel heat-loss shape factor,
+ * normalized to 1.0 at 250 F (121.1 C) against 20 C reference air. Allows low-temp 225 F holds
+ * to extrapolate high-temp 400-500 F holding fuel accurately before 400 F holds are observed,
+ * without altering local kernel-weighted measurements or ambient scaling at any fixed setpoint. */
+static double barrel_loss_shape(double setpoint_c)
+{
+	const double T_ref = 293.15;
+	const double T_250 = 121.11 + 273.15;
+	const double h_conv = 12.0;
+	const double eps_sig = 0.78 * 5.670374e-8;
+	double TK = pf_clamp(setpoint_c, 50.0, 320.0) + 273.15;
+	double h_rad_0 = eps_sig * (T_250 * T_250 + T_ref * T_ref) * (T_250 + T_ref);
+	double h_rad   = eps_sig * (TK * TK + T_ref * T_ref) * (TK + T_ref);
+	return (h_conv + h_rad) / (h_conv + h_rad_0);
+}
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pf_ff_fit g_fit;
@@ -197,9 +215,13 @@ static void refit(void)
 		double dT = a->setpoint_c - amb;
 		if (dT > 15) g_pts[g_npts++] = (loss_pt){ a->setpoint_c, a->load / dT, ANCHOR_W };
 	}
-	double gw = 0, gs = 0;
-	for (int i = 0; i < g_npts; i++) { gw += g_pts[i].w; gs += g_pts[i].w * g_pts[i].g; }
-	g_gmean = gw > 0 ? gs / gw : PRIOR_B;
+	double gw = 0, gs0 = 0;
+	for (int i = 0; i < g_npts; i++) {
+		gw += g_pts[i].w;
+		gs0 += g_pts[i].w * (g_pts[i].g / barrel_loss_shape(g_pts[i].sp));
+	}
+	g_g0mean = gw > 0 ? gs0 / gw : PRIOR_B;
+	g_gtotw = gw;
 	/* The determinant of a two-by-two normal-equation system, which is the weighted variance of x
 	 * times the total weight. Observations clustered at one set point make it the difference of two
 	 * nearly equal large numbers, so testing it against exactly zero is no test at all: it comes
@@ -236,7 +258,8 @@ pf_ff_fit pf_learning_fit(void)
  * Caller holds the lock and has refitted. */
 static double loss_at(double setpoint_c, double *support)
 {
-	double sw = LOSS_PRIOR_W, s = LOSS_PRIOR_W * (g_npts ? g_gmean : PRIOR_B), sup = 0;
+	double prior_g = (g_npts ? g_g0mean : PRIOR_B) * barrel_loss_shape(setpoint_c);
+	double sw = LOSS_PRIOR_W, s = LOSS_PRIOR_W * prior_g, sup = 0;
 	for (int i = 0; i < g_npts; i++) {
 		double d = (setpoint_c - g_pts[i].sp) / LOSS_BW_C;
 		double w = g_pts[i].w * exp(-0.5 * d * d);
@@ -251,15 +274,11 @@ static double uff_raw(double setpoint_c, double ambient_c)
 {
 	double dT = setpoint_c - ambient_c;
 	if (dT < 0) dT = 0;
-	/* Until anything has been measured on this grill, the prior is a guess about pellet grills in
-	 * general, and on a real one it came out about twice what the grill needed. The two directions
-	 * of error are not equal: feeding too much sends the pit past the target and a grill has no way
-	 * to cool itself, while feeding too little is corrected by the integrator within minutes. So an
-	 * unproven feed-forward errs low, and earns its full weight from the evidence near the set point. */
-	if (!g_npts) return PRIOR_B * dT * 0.85;
+	if (!g_npts) return PRIOR_B * barrel_loss_shape(setpoint_c) * dT * 0.85;
 	double sup;
 	double g = loss_at(setpoint_c, &sup);
-	double trust = sup / (sup + 0.5);
+	double eff_sup = fmax(sup, fmin(2.5, 0.5 * g_gtotw));
+	double trust = eff_sup / (eff_sup + 0.5);
 	return g * dT * (0.85 + 0.15 * trust);
 }
 
@@ -928,7 +947,12 @@ static double learned_climb_total(double t0_c, double to_c, double ambient_c, bo
 		const pf_climb_rec *r = &g_climbs[i];
 		double rspan = r->to_c - r->t0_c;
 		if (rspan < 10.0) continue;
-		double scale = pf_clamp(span / rspan, 0.5, 2.0);
+		/* Asymptotic log-ceiling scaling accounts for slower high-temp climbs approaching T_inf */
+		double t_inf_cur = fmax(to_c + 25.0, amb + 295.0);
+		double t_inf_rec = fmax(r->to_c + 25.0, r->amb_c + 295.0);
+		double l_cur = log((t_inf_cur - t0_c) / (t_inf_cur - to_c));
+		double l_rec = log((t_inf_rec - r->t0_c) / (t_inf_rec - r->to_c));
+		double scale = l_rec > 1e-4 ? pf_clamp(l_cur / l_rec, 0.45, 2.4) : pf_clamp(span / rspan, 0.5, 2.0);
 		double da = (amb - r->amb_c) / 10.0;      /* 10 C (~18 F) ambient similarity scale */
 		double dt = (to_c - r->to_c) / 25.0;      /* 25 C (~45 F) target similarity scale */
 		double ds = (t0_c - r->t0_c) / 25.0;      /* 25 C (~45 F) start similarity scale */
@@ -1120,6 +1144,7 @@ void pf_learning_forget(void)
 		pf_db_kv_put("learning", "climbs", "[]");
 		pf_db_kv_put("learning", "startups", "[]");
 	}
+	pf_carryover_forget();
 	pthread_mutex_lock(&g_mu);
 	g_fit_dirty = true;
 	climbs_invalidate();
@@ -1236,6 +1261,7 @@ cJSON *pf_learning_json(void)
 		cJSON_AddItemToArray(cl_arr, e);
 	}
 	pthread_mutex_unlock(&g_mu);
+	cJSON_AddItemToObject(o, "carryover", pf_carryover_learned_json());
 	return o;
 }
 

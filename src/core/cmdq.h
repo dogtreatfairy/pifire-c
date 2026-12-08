@@ -54,6 +54,8 @@ typedef struct {
 	bool flag;
 	char str[256];         /* room for a list of probe labels */
 	char meat[24], done[24];   /* PF_CMD_NOTIFY_TARGET: what the target is for, e.g. Beef, Medium rare */
+	double thickness;          /* PF_CMD_NOTIFY_TARGET: cut thickness in user units (in for F, cm for C; 0 = preset default) */
+	bool rest_insulated;       /* PF_CMD_NOTIFY_TARGET: true = foil/cooler insulated rest, false = open board */
 } pf_cmd;
 
 void pf_cmdq_init(void);

@@ -5,16 +5,347 @@
 #include "core/log.h"
 #include "core/util.h"
 #include "core/db.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #define ETA_INTERVAL_S 3.0
 #define ETA_RECALC_S   20.0
 
+#define CARRY_MODEL_MAX_C   14.0   /* 25 F: a thick cut off a very hot grill */
+#define CARRY_LEARNED_MAX_C 20.0
+#define CARRY_FADE_RATE_C_S 0.004  /* about 0.4 F a minute */
+#define CARRY_SMOOTH_S      300.0  /* slow decay time constant on brief flip/lid dips */
+#define CARRY_FREEZE_C      3.0    /* within ~5 F of take-off, target may only move earlier */
+
+#define PDE_NODES 8
+
+typedef struct {
+	double k;          /* thermal conductivity, W/(m*K) */
+	double alpha;      /* thermal diffusivity, m^2/s */
+	double m;          /* radial geometry exponent: 0 = slab, 0.6 = roast/loin, 0.85 = link */
+	double evap_mult;  /* surface moisture permeability multiplier (casing < 1, fish > 1) */
+	double contact;    /* fraction of surface contacting resting board/plate */
+} meat_thermo;
+
+static bool contains_icase(const char *hay, const char *needle)
+{
+	if (!hay || !needle || !*needle) return false;
+	size_t nl = strlen(needle);
+	for (const char *p = hay; *p; p++)
+		if (!strncasecmp(p, needle, nl)) return true;
+	return false;
+}
+
+double pf_notify_default_thickness_mm(const char *meat, const char *done)
+{
+	const char *m = meat ? meat : "";
+	const char *d = done ? done : "";
+	if (!strcasecmp(m, "Brisket")) return 82.0;                                    /* ~3.25 in */
+	if (!strcasecmp(m, "Ribs")) return 32.0;                                       /* ~1.25 in */
+	if (!strcasecmp(m, "Pork")) {
+		if (contains_icase(d, "pulled") || contains_icase(d, "butt") || contains_icase(d, "shoulder"))
+			return 114.0;                                                          /* ~4.5 in */
+		if (contains_icase(d, "loin") && !contains_icase(d, "chop")) return 70.0; /* ~2.75 in */
+		return 32.0;                                                               /* ~1.25 in chop */
+	}
+	if (!strcasecmp(m, "Turkey")) {
+		if (contains_icase(d, "whole")) return 70.0;                               /* ~2.75 in breast lobe */
+		return 60.0;                                                               /* ~2.35 in breast */
+	}
+	if (!strcasecmp(m, "Chicken")) {
+		if (contains_icase(d, "wing")) return 20.0;                                /* ~0.8 in */
+		if (contains_icase(d, "thigh")) return 25.4;                               /* ~1.0 in */
+		if (contains_icase(d, "whole")) return 64.0;                               /* ~2.5 in */
+		return 32.0;                                                               /* ~1.25 in breast */
+	}
+	if (!strcasecmp(m, "Fish")) return 25.4;                                       /* ~1.0 in fillet */
+	if (!strcasecmp(m, "Sausage")) return 32.0;                                    /* ~1.25 in link */
+	if (!strcasecmp(m, "Lamb")) {
+		if (contains_icase(d, "leg") || contains_icase(d, "roast")) return 76.0;   /* ~3.0 in */
+		return 32.0;                                                               /* ~1.25 in chop/rack */
+	}
+	if (contains_icase(m, "roast") || contains_icase(d, "roast") || contains_icase(d, "prime"))
+		return 95.0;                                                               /* ~3.75 in roast */
+	return 25.4;                                                                   /* ~1.0 in steak */
+}
+
+/* USDA FSIS Revised Appendix A time-temperature pasteurization floors on pull temperature.
+ * Ensures dynamic carryover never pulls poultry, ground/comminuted sausage, or pork below
+ * temperatures that achieve full 7-log pathogen lethality over the resting dwell curve. */
+double pf_notify_safe_pull_floor_c(const char *meat, const char *done, double rest_c)
+{
+	if (!(rest_c > 0)) return 0;
+	const char *m = meat ? meat : "";
+	const char *d = done ? done : "";
+	double floor_c = 0;
+	if (!strcasecmp(m, "Chicken") || !strcasecmp(m, "Turkey")) {
+		if (rest_c >= pf_f_to_c(170.0) || contains_icase(d, "thigh"))
+			floor_c = pf_f_to_c(162.0);        /* dark meat collagen + instant lethality */
+		else if (rest_c >= pf_f_to_c(164.0))
+			floor_c = pf_f_to_c(155.0);        /* 68.3 C: 7-log Salmonella lethality in ~50 s */
+		else if (rest_c >= pf_f_to_c(159.0))
+			floor_c = pf_f_to_c(152.5);        /* 66.9 C: 7-log lethality in ~90 s */
+		else if (rest_c >= pf_f_to_c(150.0))
+			floor_c = pf_f_to_c(150.0);        /* 65.6 C: 7-log lethality in ~3 min rest */
+	} else if (!strcasecmp(m, "Sausage")) {
+		if (rest_c >= pf_f_to_c(158.0))
+			floor_c = pf_f_to_c(152.0);        /* 66.7 C: <45 s 7-log lethality (Appendix A Table 2) */
+	} else if (!strcasecmp(m, "Pork")) {
+		if (rest_c >= pf_f_to_c(142.0) && rest_c < pf_f_to_c(175.0))
+			floor_c = pf_f_to_c(135.0);        /* whole-muscle pork chops & loin */
+	}
+	return floor_c > rest_c ? rest_c : floor_c;
+}
+
+static meat_thermo thermo_for(const char *meat, const char *done, double thick_mm)
+{
+	const char *m = meat ? meat : "";
+	const char *d = done ? done : "";
+	bool roast_geom = thick_mm >= 55.0 || contains_icase(d, "roast") || contains_icase(d, "whole") ||
+	                  contains_icase(d, "loin") || contains_icase(d, "pulled");
+	if (!strcasecmp(m, "Brisket"))
+		return (meat_thermo){ .k = 0.42, .alpha = 1.15e-7, .m = 0.0, .evap_mult = 1.0, .contact = 0.45 };
+	if (!strcasecmp(m, "Ribs"))
+		return (meat_thermo){ .k = 0.43, .alpha = 1.18e-7, .m = 0.0, .evap_mult = 1.0, .contact = 0.45 };
+	if (!strcasecmp(m, "Pork")) {
+		if (contains_icase(d, "pulled"))
+			return (meat_thermo){ .k = 0.41, .alpha = 1.15e-7, .m = 0.70, .evap_mult = 1.0, .contact = 0.30 };
+		return (meat_thermo){ .k = 0.47, .alpha = 1.28e-7, .m = roast_geom ? 0.60 : 0.0, .evap_mult = 1.0, .contact = roast_geom ? 0.30 : 0.50 };
+	}
+	if (!strcasecmp(m, "Chicken"))
+		return (meat_thermo){ .k = 0.44, .alpha = 1.22e-7, .m = roast_geom ? 0.60 : 0.0, .evap_mult = 1.0, .contact = roast_geom ? 0.30 : 0.50 };
+	if (!strcasecmp(m, "Turkey"))
+		return (meat_thermo){ .k = 0.50, .alpha = 1.26e-7, .m = 0.60, .evap_mult = 1.0, .contact = 0.30 };
+	if (!strcasecmp(m, "Lamb"))
+		return (meat_thermo){ .k = 0.47, .alpha = 1.22e-7, .m = roast_geom ? 0.60 : 0.0, .evap_mult = 1.0, .contact = roast_geom ? 0.30 : 0.50 };
+	if (!strcasecmp(m, "Fish"))
+		return (meat_thermo){ .k = 0.53, .alpha = 1.38e-7, .m = 0.0, .evap_mult = 1.25, .contact = 0.65 };
+	if (!strcasecmp(m, "Sausage"))
+		return (meat_thermo){ .k = 0.43, .alpha = 1.18e-7, .m = 0.85, .evap_mult = 0.40, .contact = 0.30 };
+	/* Beef / Custom */
+	return (meat_thermo){ .k = 0.46, .alpha = 1.25e-7, .m = roast_geom ? 0.65 : 0.0, .evap_mult = 1.0, .contact = roast_geom ? 0.30 : 0.50 };
+}
+
+/* Pellet smoker sear factor: above 350 F (176.7 C) grates & radiant deflector operate in sear mode. */
+static double sear_factor_c(double temp_c)
+{
+	if (!isfinite(temp_c)) return 0.0;
+	double f = pf_c_to_f(temp_c);
+	if (f <= 340.0) return 0.0;
+	if (f < 350.0) return 0.35 * (f - 340.0) / 10.0;
+	return fmin(1.25, 0.35 + (f - 350.0) / 80.0);
+}
+
+/* Probe tip thermistor averages across its ~3.5 mm active sensing length near the center. */
+static double pde_probe_temp(const double T[PDE_NODES], double L_m)
+{
+	double span = fmin(0.55, 0.0035 / fmax(L_m, 0.004));
+	double idx = span * (PDE_NODES - 1);
+	int k = (int)idx;
+	double w_sum = 0, t_sum = 0;
+	for (int i = 0; i < PDE_NODES && i <= k + 1; i++) {
+		double wi = i <= k ? 1.0 : (idx - (double)k);
+		w_sum += wi;
+		t_sum += wi * T[i];
+	}
+	return w_sum > 0 ? t_sum / w_sum : T[0];
+}
+
+/* Unconditionally stable 8-node implicit backward-Euler finite-volume 1D radial heat + wet-bulb step. */
+static void pde_step(double T[PDE_NODES], double *w_surf, double rest_elapsed_s, double dt,
+                     double L_m, const meat_thermo *mt, double env_c, double sear_fac,
+                     double flux_gain, bool is_rest, bool insulated)
+{
+	if (!(dt > 0) || !(L_m > 0.002)) return;
+	const double dr = L_m / (PDE_NODES - 1);
+	const double rho_cp = mt->k / mt->alpha;
+	const double m = mt->m;
+	double V[PDE_NODES], G[PDE_NODES - 1];
+	for (int i = 0; i < PDE_NODES; i++) {
+		double r_in = i == 0 ? 0.0 : ((double)i - 0.5) * dr;
+		double r_out = i == PDE_NODES - 1 ? L_m : ((double)i + 0.5) * dr;
+		V[i] = (pow(r_out, m + 1.0) - pow(r_in, m + 1.0)) / (m + 1.0);
+	}
+	for (int i = 0; i < PDE_NODES - 1; i++) {
+		double r_mid = ((double)i + 0.5) * dr;
+		G[i] = mt->k * pow(r_mid, m) / dr;
+	}
+	double aspect = m < 0.3 ? 1.25 : 1.15;
+	double A_surf = pow(L_m, m) * aspect;
+	double Ts = T[PDE_NODES - 1];
+	double w = *w_surf;
+	double T_bc, h_bc, q_evap = 0.0, dq_dT = 0.0;
+
+	if (is_rest) {
+		T_bc = insulated ? 44.0 : 22.0;
+		double h_plate = insulated ? 10.0 : (165.0 * mt->contact / sqrt(1.0 + fmax(0.0, rest_elapsed_s) / 20.0));
+		double h_air = insulated ? 14.0 : 26.0;
+		h_bc = h_air + h_plate;
+		if (!insulated && Ts > 46.0) {
+			double vp = exp(fmin(3.5, (Ts - 58.0) / 14.0));
+			q_evap = 390.0 * vp * (0.45 + 0.55 * w);
+			dq_dT = q_evap / 14.0;
+		} else if (insulated && Ts > 60.0) {
+			q_evap = 75.0 * (Ts - 60.0) / 16.0;
+			dq_dT = 75.0 / 16.0;
+		}
+	} else {
+		T_bc = env_c;
+		double rad = 0.032 * fmax(0.0, env_c - 90.0);
+		h_bc = (12.0 + rad + 24.0 * sear_fac) * pf_clamp(flux_gain, 0.55, 1.85);
+		double boil_knee = 83.0 + 3.5 * fmin(1.0, sear_fac) + pf_clamp((T[0] - 72.0) * 0.85, 0.0, 12.5);
+		if (Ts > 48.0) {
+			double vp_drive = exp(fmin(4.0, (Ts - 65.0) / 12.5));
+			double q_wet = 400.0 * mt->evap_mult * w * vp_drive;
+			double q_boil = Ts > boil_knee ? 1600.0 * pow((Ts - boil_knee) / 5.0, 1.5) : 0.0;
+			q_evap = q_wet + q_boil;
+			double max_in = fmax(0.0, h_bc * (T_bc - 63.0));
+			if (q_evap > 1.02 * max_in + 260.0) q_evap = 1.02 * max_in + 260.0;
+			if (Ts > boil_knee) dq_dT = 420.0 * fmax(0.2, (Ts - boil_knee) / 5.0);
+			else dq_dT = q_evap / 12.5;
+		}
+		double v_over_a = L_m / (m + 1.0);
+		double res_J_m2 = 2.26e6 * (0.0006 + 0.22 * v_over_a) * (1.0 - 0.55 * fmin(1.0, sear_fac));
+		double dw = (fmin(q_evap, 1800.0) * dt) / fmax(1e4, res_J_m2);
+		*w_surf = fmax(0.008, w - dw);
+	}
+
+	double a[PDE_NODES], b[PDE_NODES], c[PDE_NODES], d[PDE_NODES];
+	double thin_ex = fmax(0.0, 0.0085 - L_m) / 0.0085;
+	double probe_fin = (is_rest && !insulated && thin_ex > 0)
+	                 ? (0.75 / pow(fmax(L_m, 0.004), 1.0 - m)) * pow(thin_ex, 1.5) : 0.0;
+
+	for (int i = 0; i < PDE_NODES; i++) {
+		double Ci_dt = rho_cp * V[i] / dt;
+		double gL = i > 0 ? G[i - 1] : 0.0;
+		double gR = i < PDE_NODES - 1 ? G[i] : 0.0;
+		double boil_damp = (!is_rest && T[i] > 99.0) ? 50.0 * Ci_dt : 0.0;
+		double fin_i = (is_rest && i <= 2) ? probe_fin * A_surf : 0.0;
+		a[i] = -gL;
+		b[i] = Ci_dt + gL + gR + boil_damp + fin_i;
+		c[i] = -gR;
+		d[i] = Ci_dt * T[i] + boil_damp * 99.0 + fin_i * 25.0;
+	}
+	b[PDE_NODES - 1] += A_surf * (h_bc + dq_dT);
+	d[PDE_NODES - 1] += A_surf * (h_bc * T_bc - q_evap + dq_dT * Ts);
+
+	/* Thomas tridiagonal solve */
+	for (int i = 1; i < PDE_NODES; i++) {
+		double f = a[i] / b[i - 1];
+		b[i] -= f * c[i - 1];
+		d[i] -= f * d[i - 1];
+	}
+	T[PDE_NODES - 1] = d[PDE_NODES - 1] / b[PDE_NODES - 1];
+	for (int i = PDE_NODES - 2; i >= 0; i--)
+		T[i] = (d[i] - c[i] * T[i + 1]) / b[i];
+}
+
+/* Forward-simulate rest from a given 8-node state and return peak probe rise above current probe reading. */
+static double simulate_rest_rise_c(const double T_in[PDE_NODES], double w_in, double L_m,
+                                   const meat_thermo *mt, double env_c, double sear_fac,
+                                   double flux_gain, bool insulated)
+{
+	double T[PDE_NODES];
+	memcpy(T, T_in, sizeof T);
+	double w = w_in;
+	double start_c = pde_probe_temp(T, L_m), peak_c = start_c;
+	for (double rt = 0; rt < 45.0 * 60.0; rt += 6.0) {
+		pde_step(T, &w, rt, 6.0, L_m, mt, env_c, sear_fac, flux_gain, true, insulated);
+		double pt = pde_probe_temp(T, L_m);
+		if (pt > peak_c) peak_c = pt;
+		else if (rt >= 30.0 && pt < peak_c - 0.15) break;
+	}
+	return fmax(0.0, peak_c - start_c);
+}
+
+/* Predict carryover at `pull_c` by cooking the live 8-node profile forward to `pull_c` and resting it. */
+static double predict_pde_carryover_at_pull_c(const double T_in[PDE_NODES], double w_in, double L_m,
+                                              const meat_thermo *mt, double env_c, double sear_fac,
+                                              double flux_gain, double pull_c, bool insulated)
+{
+	double T[PDE_NODES];
+	memcpy(T, T_in, sizeof T);
+	double w = w_in;
+	double cur = pde_probe_temp(T, L_m);
+	if (isfinite(env_c) && env_c > pull_c + 1.0 && cur < pull_c) {
+		double dt = L_m < 0.020 ? 6.0 : 15.0;
+		for (double ct = 0; ct < 8.0 * 3600.0 && pde_probe_temp(T, L_m) < pull_c; ct += dt)
+			pde_step(T, &w, 0.0, dt, L_m, mt, env_c, sear_fac, flux_gain, false, insulated);
+	}
+	return simulate_rest_rise_c(T, w, L_m, mt, env_c, sear_fac, flux_gain, insulated);
+}
+
+/* Forward-simulate time remaining on the heat until probe reaches `goal_c` (includes wet-bulb stall!). */
+static double predict_pde_eta_s(const double T_in[PDE_NODES], double w_in, double L_m,
+                                const meat_thermo *mt, double env_c, double sear_fac,
+                                double flux_gain, double goal_c)
+{
+	if (!isfinite(env_c) || !isfinite(goal_c) || env_c <= goal_c + 1.5) return -1;
+	double T[PDE_NODES];
+	memcpy(T, T_in, sizeof T);
+	double w = w_in;
+	double cur = pde_probe_temp(T, L_m);
+	if (goal_c <= cur) return -1;
+	double dt = L_m < 0.020 ? 5.0 : 20.0;
+	double elapsed = 0;
+	while (elapsed < 20.0 * 3600.0) {
+		double prev = pde_probe_temp(T, L_m);
+		pde_step(T, &w, 0.0, dt, L_m, mt, env_c, sear_fac, flux_gain, false, false);
+		double next = pde_probe_temp(T, L_m);
+		if (next >= goal_c) {
+			double frac = next > prev ? (goal_c - prev) / (next - prev) : 1.0;
+			return elapsed + pf_clamp(frac, 0.0, 1.0) * dt;
+		}
+		elapsed += dt;
+	}
+	return -1;
+}
+
+double pf_carryover_physics_c(double centre_c, double cook_c, double setpoint_c, double rate_c_s,
+                              const char *meat, const char *done, double thickness_mm, bool rest_insulated)
+{
+	if (!isfinite(cook_c) || !isfinite(centre_c) || cook_c <= centre_c) return 0;
+	double eff_mm = thickness_mm > 0 ? thickness_mm : pf_notify_default_thickness_mm(meat, done);
+	if (thickness_mm <= 0 && rate_c_s > 1e-4) {
+		double tau = (cook_c - centre_c) / rate_c_s;
+		eff_mm = pf_clamp(2000.0 * sqrt(0.62 * 1.25e-7 * tau), 12.0, 115.0);
+	}
+	double L_m = pf_clamp(eff_mm, 8.0, 180.0) / 2000.0;
+	meat_thermo mt = thermo_for(meat, done, eff_mm);
+	double sear_c = isfinite(setpoint_c) && setpoint_c > cook_c ? setpoint_c : cook_c;
+	double sear = sear_factor_c(sear_c);
+	double T[PDE_NODES];
+	double start_c = fmin(centre_c - 8.0, 12.0);
+	for (int i = 0; i < PDE_NODES; i++) T[i] = start_c;
+	double w = 1.0;
+	double dt = L_m < 0.020 ? 5.0 : 15.0;
+	double prev = pde_probe_temp(T, L_m);
+	for (double ct = 0; ct < 12.0 * 3600.0 && pde_probe_temp(T, L_m) < centre_c; ct += dt) {
+		prev = pde_probe_temp(T, L_m);
+		pde_step(T, &w, 0.0, dt, L_m, &mt, cook_c, sear, 1.0, false, rest_insulated);
+	}
+	double r_pde = (pde_probe_temp(T, L_m) - prev) / dt;
+	double fg = 1.0;
+	if (thickness_mm > 0 && rate_c_s > 0.002 && r_pde > 0.0005) {
+		fg = pf_clamp(rate_c_s / r_pde, 0.60, 1.75);
+		/* Re-integrate the cooking profile under the observed surface heat-flux multiplier `fg`
+		 * so intense direct sear builds its true steeper outer thermal gradient before resting. */
+		for (int i = 0; i < PDE_NODES; i++) T[i] = start_c;
+		w = 1.0;
+		for (double ct = 0; ct < 12.0 * 3600.0 && pde_probe_temp(T, L_m) < centre_c; ct += dt)
+			pde_step(T, &w, 0.0, dt, L_m, &mt, cook_c, sear, fg, false, rest_insulated);
+	}
+	double rise = simulate_rest_rise_c(T, w, L_m, &mt, cook_c, sear, fg, rest_insulated);
+	return pf_clamp(rise, 0.0, CARRY_MODEL_MAX_C);
+}
+
 void pf_notify_init(pf_notify *n)
 {
 	memset(n, 0, sizeof *n);
+	n->pit_temp_c = NAN;
 	for (int i = 0; i < PF_MAX_PROBES; i++) { n->probes[i].eta_s = -1; n->probes[i].eta_step_s = -1; }
 }
 
@@ -54,7 +385,15 @@ int pf_notify_set_target(pf_notify *n, const char *label, double target_c, int a
 	p->target_c = target_c > 0 ? target_c : 0;
 	p->rest_c = 0;   /* a plain target is a take-off; pf_notify_set_rest makes it a rest-to */
 	p->rest_watch = false; p->removed = false; p->removed_n = 0; p->amb_on = 0;
-	if (p->target_c <= 0) { p->meat[0] = p->done[0] = 0; p->finish_c = 0; }
+	p->max_rate_c_s = 0;
+	p->pull_thick_mm = 0;
+	if (p->target_c <= 0) {
+		p->meat[0] = p->done[0] = 0;
+		p->finish_c = 0;
+		p->thickness_mm = 0;
+		p->rest_insulated = false;
+		p->pde_init = false;
+	}
 	p->after = after;
 	p->eta_s = -1;
 	p->eta_step_s = -1;
@@ -70,6 +409,17 @@ void pf_notify_set_target_note(pf_notify *n, const char *label, const char *meat
 	p->finish_c = finish_c > 0 ? finish_c : 0;
 }
 
+void pf_notify_set_target_opts(pf_notify *n, const char *label, double thickness_mm, bool rest_insulated)
+{
+	pf_notify_probe *p = find_mut(n, label);
+	if (!p || p->target_c <= 0) return;
+	double new_mm = thickness_mm > 0 ? pf_clamp(thickness_mm, 6.0, 220.0) : 0;
+	if (fabs(p->thickness_mm - new_mm) > 1.0) p->pde_init = false;
+	p->thickness_mm = new_mm;
+	p->rest_insulated = rest_insulated;
+	p->carry_sm_c = -1;   /* recompute immediately with new geometry/rest option */
+}
+
 double pf_notify_rest_margin_c(void)
 {
 	double v = pf_set_num("notify.rest_margin", 0);
@@ -77,94 +427,192 @@ double pf_notify_rest_margin_c(void)
 	return pf_settings_units() == PF_UNITS_C ? v : v * 5.0 / 9.0;
 }
 
-#define CARRY_MODEL_MAX_C   14.0   /* 25 F: a thick cut off a very hot grill */
-#define CARRY_LEARNED_MAX_C 20.0
-#define CARRY_FADE_RATE_C_S 0.004   /* about 0.4 F a minute */
-#define CARRY_SMOOTH_S      300.0  /* the take-off follows the estimate over five minutes */
-#define CARRY_FREEZE_C      3.0    /* within this of the take-off (about 5 F) it may only come forward */
+/* ---- Hierarchical Empirical-Bayes Carryover Learning ---- */
 
 static void carry_key(char *out, size_t n, const char *meat)
 {
 	snprintf(out, n, "carry:%.20s", meat && meat[0] ? meat : "any");
 }
 
+static void carry_bucket_key(char *out, size_t n, const char *meat, double thickness_mm, double cook_c)
+{
+	const char *sz = thickness_mm < 23.0 ? "thin" : thickness_mm < 52.0 ? "med" : "roast";
+	const char *ht = (isfinite(cook_c) && pf_c_to_f(cook_c) >= 349.0) ? "sear" : "smoke";
+	snprintf(out, n, "carry:%.20s:%s:%s", meat && meat[0] ? meat : "any", sz, ht);
+}
+
+static bool kv_get_kn(const char *key, double *k_out, int *n_out)
+{
+	if (!pf_db_handle()) return false;
+	char buf[128];
+	if (pf_db_kv_get("notify", key, buf, sizeof buf) != 0) return false;
+	cJSON *j = cJSON_Parse(buf);
+	if (!j) return false;
+	double k = pf_json_num(j, "k", 1.0);
+	int n = (int)pf_json_num(j, "n", 0);
+	cJSON_Delete(j);
+	if (!(k > 0.2 && k < 5.0) || n <= 0) return false;
+	if (k_out) *k_out = k;
+	if (n_out) *n_out = n;
+	return true;
+}
+
 double pf_carryover_k(const char *meat)
 {
-	if (!pf_db_handle()) return 1;
-	char key[32], buf[96];
+	char key[64];
 	carry_key(key, sizeof key, meat);
-	if (pf_db_kv_get("notify", key, buf, sizeof buf) != 0) return 1;
-	cJSON *j = cJSON_Parse(buf);
-	double k = pf_json_num(j, "k", 1);
-	cJSON_Delete(j);
-	return k > 0.2 && k < 5 ? k : 1;
+	double k = 1.0;
+	return kv_get_kn(key, &k, NULL) ? k : 1.0;
+}
+
+double pf_carryover_k_ex(const char *meat, double thickness_mm, double cook_c)
+{
+	double k_sp = pf_carryover_k(meat);
+	if (!(thickness_mm > 0) || !isfinite(cook_c)) return k_sp;
+	char bkey[64];
+	carry_bucket_key(bkey, sizeof bkey, meat, thickness_mm, cook_c);
+	double k_b = 1.0;
+	int n_b = 0;
+	if (!kv_get_kn(bkey, &k_b, &n_b)) return k_sp;
+	/* Empirical-Bayes shrinkage toward the species multiplier until the specific cut+heat bucket has multiple rests */
+	double eb = ((double)n_b * k_b + 1.5 * k_sp) / ((double)n_b + 1.5);
+	return pf_clamp(eb, 0.35, 2.8);
+}
+
+static void update_carry_kv(const char *key, double ratio, double prior_k)
+{
+	double k = prior_k;
+	int n = 0;
+	kv_get_kn(key, &k, &n);
+	/* Prior weight of 0.8 virtual rests prevents a single odd rest from swinging 3x while still
+	 * moving ~56% on the first consistent observation and converging over 4-5 rests. */
+	double denom = (n < 4 ? (double)n : 4.0) + 1.8;
+	k += (ratio - k) / denom;
+	k = pf_clamp(k, 0.35, 2.8);
+	char buf[128];
+	snprintf(buf, sizeof buf, "{\"k\":%.3f,\"n\":%d}", k, n + 1);
+	pf_db_kv_put("notify", key, buf);
 }
 
 void pf_carryover_learn(const char *meat, double predicted_c, double actual_c)
 {
 	if (!pf_db_handle() || !(predicted_c > 0.3) || !(actual_c >= 0)) return;
-	char key[32], buf[96];
+	double ratio = pf_clamp(actual_c / predicted_c, 0.40, 2.40);
+	char key[64];
 	carry_key(key, sizeof key, meat);
-	double k = 1; int n = 0;
-	if (pf_db_kv_get("notify", key, buf, sizeof buf) == 0) {
-		cJSON *j = cJSON_Parse(buf);
-		k = pf_json_num(j, "k", 1); n = (int)pf_json_num(j, "n", 0);
-		cJSON_Delete(j);
-	}
-	double ratio = actual_c / predicted_c;
-	if (ratio < 0.3) ratio = 0.3;
-	if (ratio > 3.0) ratio = 3.0;
-	/* recency-weighted: each rest counts a fifth once there are five, so the grill follows a
-	 * change of cut or habit without one odd rest throwing it */
-	int w = n + 1 < 5 ? n + 1 : 5;
-	k += (ratio - k) / w;
-	snprintf(buf, sizeof buf, "{\"k\":%.3f,\"n\":%d}", k, n + 1);
-	pf_db_kv_put("notify", key, buf);
+	update_carry_kv(key, ratio, 1.0);
+	double k = 1.0; int n = 0;
+	kv_get_kn(key, &k, &n);
 	LOGI("notify", "carry-over for %s: predicted %.1f C, rested %.1f C; correction now x%.2f over %d rest%s",
-	     meat && meat[0] ? meat : "custom", predicted_c, actual_c, k, n + 1, n ? "s" : "");
+	     meat && meat[0] ? meat : "custom", predicted_c, actual_c, k, n, n > 1 ? "s" : "");
 }
 
+void pf_carryover_learn_ex(const char *meat, double thickness_mm, double cook_c, double predicted_c, double actual_c)
+{
+	if (!pf_db_handle() || !(predicted_c > 0.3) || !(actual_c >= 0)) return;
+	pf_carryover_learn(meat, predicted_c, actual_c);
+	if (thickness_mm > 0 && isfinite(cook_c)) {
+		double ratio = pf_clamp(actual_c / predicted_c, 0.40, 2.40);
+		double k_sp = pf_carryover_k(meat);
+		char bkey[64];
+		carry_bucket_key(bkey, sizeof bkey, meat, thickness_mm, cook_c);
+		update_carry_kv(bkey, ratio, k_sp);
+	}
+}
+
+void pf_carryover_forget(void)
+{
+	if (!pf_db_handle()) return;
+	pf_db_exec("DELETE FROM kv WHERE ns='notify' AND key LIKE 'carry:%';");
+}
+
+cJSON *pf_carryover_learned_json(void)
+{
+	cJSON *arr = cJSON_CreateArray();
+	if (!pf_db_handle()) return arr;
+	sqlite3_stmt *st = NULL;
+	if (sqlite3_prepare_v2(pf_db_handle(),
+	                       "SELECT key, value FROM kv WHERE ns='notify' AND key LIKE 'carry:%' ORDER BY key ASC",
+	                       -1, &st, NULL) != SQLITE_OK) return arr;
+	while (sqlite3_step(st) == SQLITE_ROW) {
+		const char *kstr = (const char *)sqlite3_column_text(st, 0);
+		const char *vstr = (const char *)sqlite3_column_text(st, 1);
+		if (!kstr || !vstr) continue;
+		cJSON *j = cJSON_Parse(vstr);
+		if (!j) continue;
+		double k = pf_json_num(j, "k", 1.0);
+		int n = (int)pf_json_num(j, "n", 0);
+		cJSON_Delete(j);
+		if (n <= 0) continue;
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddStringToObject(o, "scope", kstr + 6);   /* strip "carry:" */
+		cJSON_AddNumberToObject(o, "k", round(k * 100.0) / 100.0);
+		cJSON_AddNumberToObject(o, "rests", n);
+		cJSON_AddItemToArray(arr, o);
+	}
+	sqlite3_finalize(st);
+	return arr;
+}
+
+/* Stateless Fourier-Biot + Wet-Bulb carryover model for callers without a live 8-node PDE state. */
 double pf_carryover_model_c(double rate_c_s, double centre_c, double cook_c)
 {
 	if (!isfinite(cook_c) || !isfinite(centre_c) || !(rate_c_s > 1e-5)) return pf_carryover_c(rate_c_s);
 	double gap = cook_c - centre_c;
 	if (!(gap > 0)) return 0;
+	double sear = sear_factor_c(cook_c);
 	double tau = gap / rate_c_s;
-	double g = tau / 100000.0;
-	if (g < 0.04) g = 0.04;
-	if (g > 0.08) g = 0.08;
-	double c = g * gap;
-	/* A climb slower than a fifth of a degree F a minute is not a cook storing heat for later; it
-	 * is a stall, or the last of the approach, and the time constant it implies is not the
-	 * thickness. The estimate fades out with the rate rather than cutting off: the cut-off left a
-	 * cliff between "not climbing" (nothing) and "barely climbing" (the full clamped figure) that
-	 * the take-off jumped across, firing the alert because the estimate moved, not the meat. */
+	/* Fundamental 1D slab Fourier eigenvalue: tau = 4 * L^2 / (pi^2 * alpha) => L = sqrt((pi^2/4)*alpha*tau) */
+	double L_hat = pf_clamp(sqrt(2.467 * 1.25e-7 * tau), 0.0045, 0.085);
+	double Bi_rest = (26.0 * L_hat) / 0.46;
+	double retention = Bi_rest / (3.2 + Bi_rest);
+	double wet_factor = 0.0565 + 0.010 * fmin(1.0, sear);
+	if (centre_c > 85.0)
+		wet_factor *= fmax(0.25, 1.0 - (centre_c - 85.0) / 18.0);
+	double c = gap * wet_factor * (0.20 + 1.55 * retention);
 	if (rate_c_s < CARRY_FADE_RATE_C_S) c *= rate_c_s / CARRY_FADE_RATE_C_S;
-	return c > CARRY_MODEL_MAX_C ? CARRY_MODEL_MAX_C : c;
+	return pf_clamp(c, 0.0, CARRY_MODEL_MAX_C);
 }
 
 double pf_carryover_learned_c(double rate_c_s, double centre_c, double cook_c, const char *meat)
 {
 	double c = pf_carryover_model_c(rate_c_s, centre_c, cook_c) * pf_carryover_k(meat);
-	return c > CARRY_LEARNED_MAX_C ? CARRY_LEARNED_MAX_C : c < 0 ? 0 : c;
+	return pf_clamp(c, 0.0, CARRY_LEARNED_MAX_C);
 }
 
 double pf_notify_rest_pull_c(double rest_c, double rate_c_s, double centre_c, double cook_c, const char *meat)
 {
 	double aim = rest_c + PF_REST_MARGIN_C;
 	double pull = aim - pf_carryover_learned_c(rate_c_s, centre_c, cook_c, meat);
+	double floor_c = pf_notify_safe_pull_floor_c(meat, "", rest_c);
+	if (floor_c > 0 && pull < floor_c) pull = floor_c;
 	return pull > rest_c ? rest_c : pull;
 }
 
-/* What this probe's meat is cooking in: its own ambient sensor when it has one that is reading,
- * else the grill's set point, else the pit probe. */
-static double cook_temp_c(const pf_notify *n, const pf_sensors *s, int si)
+/* Effective thermal environment driving heat into probe `si`: fuses live pit temperature, grill
+ * setpoint, and the wireless probe's own companion ambient sensor (which detects local grate hot
+ * spots / sear zones while preventing early cold-meat steam boundary layers from understating pit heat). */
+static double effective_cook_temp_c(const pf_notify *n, const pf_sensors *s, int si, const pf_notify_probe *p)
 {
+	double grill_c = NAN;
+	if (isfinite(n->pit_temp_c) && n->pit_temp_c > 0) grill_c = n->pit_temp_c;
+	else if (n->cook_temp_c > 0) grill_c = n->cook_temp_c;
+	else if (s->primary >= 0 && s->primary < s->n && s->p[s->primary].valid) grill_c = s->p[s->primary].temp_c;
+
 	int a = s->p[si].companion;
-	if (a >= 0 && a < s->n && s->p[a].valid && isfinite(s->p[a].temp_c)) return s->p[a].temp_c;
-	if (n->cook_temp_c > 0) return n->cook_temp_c;
-	if (s->primary >= 0 && s->primary < s->n && s->p[s->primary].valid) return s->p[s->primary].temp_c;
-	return NAN;
+	bool amb_ok = a >= 0 && a < s->n && s->p[a].valid && isfinite(s->p[a].temp_c);
+	double amb = amb_ok ? s->p[a].temp_c : NAN;
+
+	if (amb_ok && isfinite(grill_c)) {
+		if (amb >= grill_c) return 0.70 * amb + 0.30 * grill_c;
+		double blend = 0.50 * amb + 0.50 * grill_c;
+		/* In the first ~2 min on the grate while the probe stem warms up, or inside a wet steam
+		 * boundary layer, never let companion ambient drag effective grill heat >28 C below pit. */
+		double min_env = p && p->hist_len < 40 ? grill_c - 10.0 : grill_c - 28.0;
+		return fmax(blend, min_env);
+	}
+	if (amb_ok) return amb;
+	return grill_c;
 }
 
 int pf_notify_set_rest(pf_notify *n, const char *label, double rest_c, int after)
@@ -172,11 +620,15 @@ int pf_notify_set_rest(pf_notify *n, const char *label, double rest_c, int after
 	if (!(rest_c > 0)) return pf_notify_set_target(n, label, 0, after);
 	double rate = pf_notify_probe_rate(n, label);
 	pf_notify_probe *p0 = find_mut(n, label);
+	double keep_mm = p0 ? p0->thickness_mm : 0;
+	bool keep_ins = p0 ? p0->rest_insulated : false;
 	if (pf_notify_set_target(n, label, pf_notify_rest_pull_c(rest_c, rate, NAN, NAN, p0 ? p0->meat : ""), after)) return -1;
 	pf_notify_probe *p = find_mut(n, label);
 	p->rest_c = rest_c;
-	p->carry_sm_c = -1;   /* unset: the first tick seeds it from the climb */
+	p->carry_sm_c = -1;   /* unset: the first tick seeds it from the 1D thermal model */
 	p->finish_c = rest_c;
+	p->thickness_mm = keep_mm;
+	p->rest_insulated = keep_ins;
 	return 0;
 }
 
@@ -214,9 +666,6 @@ void pf_notify_timer_cancel(pf_notify *n) { memset(&n->timer, 0, sizeof n->timer
 
 /* ---- ETA ---- */
 
-/* The recent climb, in degrees per sample: a five-point moving average, then a line through it
- * weighted towards the latest samples (e-folding every ten, so the last minute or two is what
- * counts). `last` gets the smoothed newest reading. Zero when it is not climbing. */
 static double weighted_slope(const double *temps, int n, double *last)
 {
 	double sm[PF_ETA_SAMPLES], w[PF_ETA_SAMPLES], wsum = 0, xbar = 0, ybar = 0;
@@ -245,18 +694,7 @@ double pf_notify_estimate_eta_to(const double *temps, int n, double target, doub
 	double slope = weighted_slope(temps, n, &last);
 	if (!(slope > 0)) return -1;
 	double rate = slope / interval_s;   /* C per second */
-	/* A stall is no estimate, not a very long one. Flat readings leave a slope of rounding error --
-	 * 6e-30 of a degree a sample -- and that came out as a time to target of 1e31 seconds, shown
-	 * and sent as it stood. Under a twentieth of a degree a minute there is nothing to extrapolate. */
 	if (rate < 0.05 / 60.0) return -1;
-	/* The centre climbs towards the temperature it is cooking in, and more slowly the closer it
-	 * gets: an exponential approach, not a line. The line through the last minute lands early by
-	 * however much the climb slows between here and the target -- a probe at 140 F in a 225 F pit
-	 * heading for 195 says 50 minutes where the approach takes 80, and the figure grows as the
-	 * cook goes on, which is the estimate everybody has learned not to trust. With the cooking
-	 * temperature known the time constant is the gap over the rate, measured, and the time to the
-	 * target follows from the two gaps. The line stands in when the cooking temperature is unknown
-	 * or the target sits at or above it, where the approach would never arrive. */
 	double gap = cook_c - last, to_go = cook_c - target, eta;
 	if (isfinite(cook_c) && gap > 0 && to_go > 2.0 && gap > to_go) eta = gap / rate * log(gap / to_go);
 	else eta = (target - last) / rate;
@@ -268,11 +706,6 @@ double pf_notify_estimate_eta(const double *temps, int n, double target, double 
 	return pf_notify_estimate_eta_to(temps, n, target, interval_s, NAN);
 }
 
-/* How fast a probe is climbing, in C per second, from the same recency-weighted fit the ETA uses.
- *
- * This is what carryover is worked out from: meat coasts on the heat already inside it, and the
- * rate it is climbing at when it comes off is the measure of how much of that there is. A probe
- * that is not climbing coasts nowhere, which is why a stall returns zero rather than an error. */
 double pf_notify_probe_rate(const pf_notify *n, const char *label)
 {
 	const pf_notify_probe *p = pf_notify_find(n, label);
@@ -286,12 +719,8 @@ double pf_notify_probe_rate(const pf_notify *n, const char *label)
 double pf_notify_probe_rate_long(const pf_notify *n, const char *label)
 {
 	const pf_notify_probe *p = pf_notify_find(n, label);
-	if (!p || p->hist_len < 50) return 0;   /* two and a half minutes */
-	int cnt = p->hist_len < 100 ? p->hist_len : 100;   /* at most five */
-	/* a plain least-squares line through the five-point-smoothed readings: every minute counts
-	 * the same, so one odd minute moves the answer a fifth, not all of it. Five minutes, not
-	 * longer: a steak sits for minutes and then climbs 40 F in two, and a window that remembered
-	 * the sitting would still be calling it slow as it came off. */
+	if (!p || p->hist_len < 50) return 0;
+	int cnt = p->hist_len < 100 ? p->hist_len : 100;
 	double xbar = (cnt - 1) / 2.0, ybar = 0, num = 0, den = 0, sm[PF_ETA_SAMPLES];
 	for (int i = 0; i < cnt; i++) {
 		double acc = 0; int k = 0;
@@ -311,30 +740,68 @@ static void push_sample(pf_notify_probe *p, double c)
 	if (p->hist_len < PF_ETA_SAMPLES) p->hist_len++;
 }
 
-static void recalc_eta(pf_notify_probe *p, double cook_c)
+static double active_thickness_mm(pf_notify_probe *p, double r_short, double r_long, double centre_c, double cook_c, double dt)
+{
+	if (p->thickness_mm > 0) return p->thickness_mm;
+	double def_mm = pf_notify_default_thickness_mm(p->meat, p->done);
+	if (!(p->pull_thick_mm > 0)) p->pull_thick_mm = def_mm;
+	/* Use sustained 5-min slope once available, and never interpret a sudden pause/flip
+	 * (r_short << r_long) as the cut growing thicker. */
+	double rate = p->hist_len >= 50 ? r_long : r_short;
+	bool paused = p->hist_len >= 50 && r_long > 1e-4 && r_short < 0.55 * r_long;
+	if (!paused && p->hist_len >= 25 && rate > 0.0025 && isfinite(cook_c) && cook_c > centre_c + 10.0) {
+		double tau = (cook_c - centre_c) / rate;
+		double inf_mm = pf_clamp(2000.0 * sqrt(0.62 * 1.25e-7 * tau), 12.0, 115.0);
+		double t_sm = p->hist_len < 60 ? 30.0 : 240.0;
+		p->pull_thick_mm += (inf_mm - p->pull_thick_mm) * fmin(1.0, fmax(dt, 1.0) / t_sm);
+	}
+	return p->pull_thick_mm;
+}
+
+static double combine_eta(double e_slope, double e_pde, double cur_c)
+{
+	bool in_stall_zone = cur_c >= pf_f_to_c(145.0) && cur_c <= pf_f_to_c(176.0);
+	if (e_slope > 0 && e_pde > 0) {
+		/* When approaching or inside the BBQ evaporative stall, give greater weight to the
+		 * wet-bulb PDE so pre-stall slope doesn't underestimate by hours. */
+		double wp = in_stall_zone ? 0.70 : 0.45;
+		return wp * e_pde + (1.0 - wp) * e_slope;
+	}
+	if (e_slope > 0) return e_slope;
+	/* During an active evaporative stall (slope ~ 0 in 145-176 F) or initial thermal lag (< 90 s),
+	 * keep the wet-bulb PDE countdown active instead of dropping ETA to -1. */
+	if (e_pde > 0 && in_stall_zone) return e_pde;
+	return -1;
+}
+
+static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, double eff_mm)
 {
 	double lin[PF_ETA_SAMPLES];
 	int n = p->hist_len;
 	for (int i = 0; i < n; i++) lin[i] = p->hist[(p->hist_head - n + i + PF_ETA_SAMPLES) % PF_ETA_SAMPLES];
+	double cur_c = n > 0 ? lin[n - 1] : 0;
+	double L_m = pf_clamp(eff_mm, 8.0, 180.0) / 2000.0;
+	meat_thermo mt = thermo_for(p->meat, p->done, eff_mm);
 
-	/* The next step the meat has not reached yet, and how long until it does. The estimator does
-	 * not care what it is aimed at, so a step is the same question as the target asked of a nearer
-	 * number -- which is what lets the grill say "get ready to flip" a minute before the flip
-	 * rather than at the moment it is already due. */
 	p->eta_step_s = -1;
 	p->next_step[0] = 0;
 	const pf_notify_step *next = NULL;
 	for (int k = 0; k < p->nsteps; k++)
 		if (!p->steps[k].fired && (!next || p->steps[k].temp_c < next->temp_c)) next = &p->steps[k];
 	if (next) {
-		double es = pf_notify_estimate_eta_to(lin, n, next->temp_c, ETA_INTERVAL_S, cook_c);
-		if (es >= 0) { p->eta_step_s = es; snprintf(p->next_step, sizeof p->next_step, "%s", next->name); }
-		else snprintf(p->next_step, sizeof p->next_step, "%s", next->name);
+		double es_slope = pf_notify_estimate_eta_to(lin, n, next->temp_c, ETA_INTERVAL_S, cook_c);
+		double es_pde = (p->pde_init && n >= 10) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, next->temp_c) : -1;
+		double es = combine_eta(es_slope, es_pde, cur_c);
+		if (es >= 0) p->eta_step_s = es;
+		snprintf(p->next_step, sizeof p->next_step, "%s", next->name);
 	}
 
-	double e = pf_notify_estimate_eta_to(lin, n, p->target_c, ETA_INTERVAL_S, cook_c);
-	/* blend with the previous estimate (minus the time that passed) so the readout counts down
-	 * smoothly instead of jumping with every re-fit; a stall (no slope) clears it */
+	double e_slope = pf_notify_estimate_eta_to(lin, n, p->target_c, ETA_INTERVAL_S, cook_c);
+	double e_pde = (p->pde_init && n >= 10) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->target_c) : -1;
+	/* Early cook (< 20 samples) when thickness & pit temp are known: provide immediate physics ETA */
+	if (e_slope < 0 && n >= 3 && n < 20 && p->pde_init && p->thickness_mm > 0 && e_pde < 0)
+		e_pde = predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->target_c);
+	double e = (n < 20 && p->thickness_mm > 0 && e_pde > 0) ? e_pde : combine_eta(e_slope, e_pde, cur_c);
 	if (e < 0) { p->eta_s = -1; return; }
 	double prev = p->eta_s > 0 ? p->eta_s - ETA_RECALC_S : -1;
 	p->eta_s = prev > 0 ? 0.6 * e + 0.4 * prev : e;
@@ -347,12 +814,6 @@ static const char *after_text(int after)
 	return after == PF_AFTER_SHUTDOWN ? " · Shutting down" : after == PF_AFTER_KEEPWARM ? " · Keep warm" : "";
 }
 
-/* Steps live in settings (`notify.probe_steps.<label>`), not in the notify state, so they survive a
- * restart part way through a cook -- which is exactly when losing them would matter. What does not
- * survive is whether one has already spoken: that is a latch here, re-seeded whenever the list
- * changes, so editing a step arms it again and a restart mid-cook does not shout twice about a
- * temperature already passed. The daemon holds Celsius; the settings file holds the user's units,
- * which is how every other temperature in it is stored. */
 static void load_steps(pf_notify_probe *p, pf_units units)
 {
 	char path[128];
@@ -370,7 +831,6 @@ static void load_steps(pf_notify_probe *p, pf_units units)
 		pf_notify_step *st = &p->steps[p->nsteps++];
 		pf_strlcpy(st->name, pf_json_str(it, "name", "Step"), sizeof st->name);
 		st->temp_c = pf_to_c(t, units);
-		/* an unchanged step keeps whatever it had already said */
 		st->fired = false;
 		for (int k = 0; k < nkeep; k++)
 			if (fabs(keep[k].temp_c - st->temp_c) < 0.01 && !strcmp(keep[k].name, st->name)) { st->fired = keep[k].fired; break; }
@@ -398,163 +858,216 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			amb_ok = a >= 0 && a < s->n && s->p[a].valid && isfinite(s->p[a].temp_c);
 			amb = amb_ok ? s->p[a].temp_c : NAN;
 		}
-		/* Ignore time while the meat is still sitting on the counter (grill not cooking yet, or
-		 * wireless probe ambient sensor still reading room air < 45 C / 113 F before going on). */
+		/* Ignore counter-sitting time before food goes onto the running grill. */
 		bool on_counter = !cooking || (amb_ok && amb < 45.0 && !p->removed && !(p->amb_on >= 50.0));
 		if (on_counter && !p->rest_watch) {
 			p->hist_len = 0; p->hist_head = 0; p->last_sample_t = 0;
 			p->eta_s = -1; p->eta_step_s = -1;
 			p->carry_sm_c = -1;
 			p->cook_sm_c = 0;
+			p->pde_init = false;
+			p->max_rate_c_s = 0;
+			p->pull_thick_mm = 0;
 			p->last_tick_t = now;
 			continue;
 		}
 
-		/* The history is one reading every three seconds, and everything fitted to it takes that
-		 * spacing on trust. A probe that dropped out for ten minutes came back with the readings
-		 * either side of the gap stored next to each other, which is a step, and a step read as a
-		 * climb: "Almost There" more than an hour early, and a take-off moved by the same phantom
-		 * rate. A gap starts the history again. */
-		if (p->last_sample_t > 0 && now - p->last_sample_t > 5 * ETA_INTERVAL_S) { p->hist_len = 0; p->hist_head = 0; }
+		if (p->last_sample_t > 0 && now - p->last_sample_t > 5 * ETA_INTERVAL_S) {
+			p->hist_len = 0; p->hist_head = 0; p->pde_init = false;
+		}
 		if (now - p->last_sample_t >= ETA_INTERVAL_S) { p->last_sample_t = now; push_sample(p, t); }
 
-		/* The target is not cleared once it is met: the notification rules compare temp against
-		 * target, so both have to stay visible. A latch keeps this from running twice, and the
-		 * after-action (keep warm, shutdown) still fires exactly once. The messages themselves now
-		 * come from the rules in features/rules.c. */
-		/* A rest-to target moves with the climb: the faster the meat is still rising, the more it
-		 * will carry on rising off the heat, so the earlier it has to come off. Until there is a
-		 * rate to go on the take-off sits at the aim itself, which errs on the late side. */
-		double cook_raw = cook_temp_c(n, s, si), rate_now = p->target_c > 0 ? pf_notify_probe_rate(n, p->label) : 0;
+		double cook_raw = effective_cook_temp_c(n, s, si, p);
+		double rate_now = p->target_c > 0 ? pf_notify_probe_rate(n, p->label) : 0;
+		if (cooking && !p->removed && rate_now > p->max_rate_c_s) p->max_rate_c_s = rate_now;
 		double tick_dt = p->last_tick_t > 0 ? now - p->last_tick_t : 0;
-		/* The air round the meat swings with every lid and every fan cycle, and a take-off or a time
-		 * to target that followed each swing would swing with it. Averaged over four minutes: the
-		 * cook changes more slowly than that, the gusts do not. */
 		if (isfinite(cook_raw)) {
 			if (!(p->cook_sm_c > 0)) p->cook_sm_c = cook_raw;
 			else {
-				/* Fast 30 s rise when meat first hits the hot grate; slow 240 s fall on lid opens. */
-				double ctau = cook_raw > p->cook_sm_c ? 30.0 : 240.0;
+				double ctau = cook_raw > p->cook_sm_c ? 25.0 : 240.0;
 				p->cook_sm_c += (cook_raw - p->cook_sm_c) * fmin(1.0, tick_dt / ctau);
 			}
 		}
 		p->last_tick_t = now;
 		double cook_c = isfinite(cook_raw) ? p->cook_sm_c : NAN;
-		/* Off the heat, seen by the probe's own ambient sensor: the air round the meat falls from the
-		 * grill's towards the room's. More than 20 C (36 F) under what it read on the heat, twice
-		 * running, is a removal. That moment -- not the alert -- is where the rest starts: the
-		 * carry-over is measured from it, a rest-to target taken off early or late still teaches,
-		 * and the alert has been answered, since the meat is off. */
+		double sear_intent_c = isfinite(cook_c) ? fmax(cook_c, n->cook_temp_c > 0 ? n->cook_temp_c : cook_c) : NAN;
+		double sear_fac = sear_factor_c(sear_intent_c);
+
+		double r_short = pf_notify_probe_rate(n, p->label);
+		double r_long = p->hist_len >= 50 ? pf_notify_probe_rate_long(n, p->label) : 0;
+		double rate_best = r_short > r_long ? r_short : r_long;
+		double eff_mm = active_thickness_mm(p, r_short, r_long, t, cook_c, tick_dt);
+		double L_m = pf_clamp(eff_mm, 8.0, 180.0) / 2000.0;
+		meat_thermo mt = thermo_for(p->meat, p->done, eff_mm);
+
+		/* Step live 8-node 1D radial finite-volume thermal + wet-bulb observer while on the grill */
+		if (cooking && !p->removed && isfinite(cook_c) && cook_c > t) {
+			if (!p->pde_init) {
+				for (int k = 0; k < PDE_NODES; k++) p->pde_T[k] = t;
+				/* Seed mild initial skin warmup so second-1 forward solver starts smoothly */
+				p->pde_T[PDE_NODES - 1] = t + 0.12 * (cook_c - t);
+				p->pde_w = 1.0;
+				p->flux_gain = 1.0;
+				p->pde_last_t = now;
+				p->pde_init = true;
+			} else if (now > p->pde_last_t) {
+				double pdt = fmin(15.0, now - p->pde_last_t);
+				p->pde_last_t = now;
+				double before_p = pde_probe_temp(p->pde_T, L_m);
+				pde_step(p->pde_T, &p->pde_w, 0.0, pdt, L_m, &mt, cook_c, sear_fac, p->flux_gain, false, p->rest_insulated);
+				double after_p = pde_probe_temp(p->pde_T, L_m);
+				double r_pde = pdt > 0 ? (after_p - before_p) / pdt : 0;
+
+				/* Shift profile to anchor core reading exactly to measured probe temp while preserving outer gradient */
+				double err_c = t - after_p;
+				for (int k = 0; k < PDE_NODES; k++) {
+					double w_shift = k == PDE_NODES - 1 ? 0.35 : 1.0;
+					p->pde_T[k] += err_c * w_shift;
+				}
+				if (p->pde_T[PDE_NODES - 1] < p->pde_T[0]) p->pde_T[PDE_NODES - 1] = p->pde_T[0];
+				if (p->pde_T[PDE_NODES - 1] > cook_c) p->pde_T[PDE_NODES - 1] = cook_c;
+
+				/* When explicit cut thickness is known, adapt surface heat-flux observer gain from
+				 * measured vs predicted climb rate; when thickness is inferred from slope, keep 1.0
+				 * so thickness and flux_gain never double-count the same slope. */
+				if (p->thickness_mm > 0 && p->hist_len >= 20 && rate_best > 0.002 && r_pde > 0.0004) {
+					double want_fg = pf_clamp(rate_best / r_pde, 0.55, 1.85);
+					p->flux_gain += (want_fg - p->flux_gain) * fmin(1.0, pdt / 45.0);
+				} else if (!(p->thickness_mm > 0)) {
+					p->flux_gain = 1.0;
+				}
+			}
+		}
+
+		/* Wireless ambient removal detection (>15 C / 27 F drop below on-grill ambient, twice running). */
 		{
 			if (amb_ok && !p->removed) {
 				if (!(p->amb_on > 0) || amb > p->amb_on) p->amb_on = amb;
-				else if (amb > p->amb_on - 20.0) p->amb_on += (amb - p->amb_on) * 0.02;   /* follows the grill down slowly */
+				else if (amb > p->amb_on - 15.0) p->amb_on += (amb - p->amb_on) * 0.02;
 			}
-			if (amb_ok && p->target_c > 0 && p->amb_on > t + 10.0 && amb < p->amb_on - 20.0) {
+			double drop_thresh = p->amb_on > 110.0 ? 20.0 : 15.0;
+			if (amb_ok && p->target_c > 0 && p->amb_on > t + 8.0 && amb < p->amb_on - drop_thresh) {
 				if (!p->removed && ++p->removed_n >= 2) {
 					p->removed = true;
 					p->rest_watch = true; p->pull_c = t; p->pull_rate = rate_now;
-					p->pull_predicted_c = p->carry_sm_c;
+					p->pull_predicted_c = p->carry_sm_c > 0 ? p->carry_sm_c : 0;
+					p->pull_cook_c = cook_c;
+					p->pull_thick_mm = eff_mm;
 					p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 					char key[96];
 					snprintf(key, sizeof key, "RULE_probe-target:%.32s", p->label);
 					pf_alarms_ack(key);
 					LOGI("notify", "%s came off the heat at %.1f C (ambient %.0f C, was %.0f C)", p->label, t, amb, p->amb_on);
 				}
-			} else if (amb_ok && p->removed && amb > p->amb_on - 10.0) { p->removed = false; p->removed_n = 0; }   /* back on the heat */
-			else if (!p->removed) p->removed_n = 0;
+			} else if (amb_ok && p->removed && amb > p->amb_on - 8.0) {
+				p->removed = false; p->removed_n = 0;
+			} else if (!p->removed) p->removed_n = 0;
 		}
-		/* The take-off for a rest-to target. The carry-over is read from the climb of the last five
-		 * minutes (the cut's thickness, not the moment's), and then the take-off follows that
-		 * estimate over five minutes rather than jumping with it: a take-off that climbed six
-		 * degrees in the last minutes of a steak, because the rate of the moment had dipped, asked
-		 * for the steak four degrees under its rest and had it overcooked. And once the meat is
-		 * within five degrees of the take-off, the take-off may only come forward: later is the
-		 * direction that cannot be undone. */
-		/* Track the smoothed carryover prediction for EVERY targeted probe (not only rest-to targets)
-		 * so pulling early at 120 F when told 125 F still has a valid prediction to learn from. */
+
+		/* Dynamic carryover & take-off calculation for targeted probes */
 		if (p->target_c > 0 && !p->reached && !p->rest_watch) {
-			double r_short = pf_notify_probe_rate(n, p->label);
-			double r_long = p->hist_len >= 50 ? pf_notify_probe_rate_long(n, p->label) : 0;
-			/* Use the faster of short and long climb rates so a fast-cooking steak isn't dragged
-			 * down by its cold first few minutes, while still ignoring noise when flat. */
-			double rate = r_short > r_long ? r_short : r_long;
-			double raw = pf_carryover_model_c(rate, t, cook_c);
-			/* Before a real climb rate develops (first ~60 s on the grate), seed a conservative
-			 * heat-gradient prior from (cook_c - rest_c) so a hot-grill steak shows a realistic
-			 * pull temp (~115 F for 125 F Rare on a 370 F grill) from second 1 instead of 125 F. */
-			if (p->rest_c > 0 && p->hist_len < 20 && isfinite(cook_c) && cook_c > p->rest_c + 15.0) {
-				double prior = 0.04 * (cook_c - p->rest_c);
-				if (prior < 1.5) prior = 1.5;
-				if (prior > 6.0) prior = 6.0;
-				if (prior > raw) raw = prior;
+			double raw = 0;
+			if (p->pde_init && isfinite(cook_c) && cook_c > t + 2.0) {
+				if (p->rest_c > 0) {
+					/* Bisection for exact pull temp where pull + k * pde_carry(pull) == aim */
+					double aim = p->rest_c + PF_REST_MARGIN_C;
+					double k_corr = pf_carryover_k_ex(p->meat, eff_mm, cook_c);
+					double lo = fmax(t - 2.0, p->rest_c - CARRY_LEARNED_MAX_C), hi = p->rest_c;
+					if (lo > hi) lo = hi;
+					double carry_at_pull = 0;
+					for (int it = 0; it < 8; it++) {
+						double mid = 0.5 * (lo + hi);
+						double c_mid = predict_pde_carryover_at_pull_c(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, mid, p->rest_insulated);
+						carry_at_pull = c_mid;
+						if (mid + c_mid * k_corr > aim) hi = mid;
+						else lo = mid;
+					}
+					raw = pf_clamp(carry_at_pull, 0.0, CARRY_MODEL_MAX_C);
+				} else {
+					raw = pf_clamp(simulate_rest_rise_c(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->rest_insulated), 0.0, CARRY_MODEL_MAX_C);
+				}
+				/* When explicit thickness was NOT given and probe is stalled near target, fade carryover gently */
+				if (!(p->thickness_mm > 0) && p->hist_len >= 50 && rate_best < CARRY_FADE_RATE_C_S)
+					raw *= rate_best / CARRY_FADE_RATE_C_S;
+			} else {
+				raw = pf_carryover_model_c(rate_best, t, cook_c);
 			}
+
 			if (!(p->carry_sm_c >= 0) || (p->carry_sm_c < 0.1 && raw > 0.3)) {
 				p->carry_sm_c = raw;
 			} else {
-				/* Asymmetric smoothing: fast 45 s attack as carryover rises (pull earlier promptly),
-				 * slow 300 s decay on brief dips/flips so pull temp doesn't jump later. */
-				double tau = raw > p->carry_sm_c ? 45.0 : CARRY_SMOOTH_S;
+				/* Fast 35 s convergence during initial 3 min on grate; settled 300 s smoothing thereafter */
+				double tau = (raw > p->carry_sm_c && p->hist_len < 60) ? 35.0 : CARRY_SMOOTH_S;
 				p->carry_sm_c += (raw - p->carry_sm_c) * fmin(1.0, tick_dt / tau);
 			}
+
 			if (p->rest_c > 0) {
-				double carry = p->carry_sm_c * pf_carryover_k(p->meat);
-				if (carry > CARRY_LEARNED_MAX_C) carry = CARRY_LEARNED_MAX_C;
+				double k_corr = pf_carryover_k_ex(p->meat, eff_mm, cook_c);
+				double carry = pf_clamp(p->carry_sm_c * k_corr, 0.0, CARRY_LEARNED_MAX_C);
 				double off = p->rest_c + PF_REST_MARGIN_C - carry;
+				double safe_floor = pf_notify_safe_pull_floor_c(p->meat, p->done, p->rest_c);
+				if (safe_floor > 0 && off < safe_floor) off = safe_floor;
 				if (off > p->rest_c) off = p->rest_c;
 				if (p->target_c > 0 && t >= p->target_c - CARRY_FREEZE_C && off > p->target_c) off = p->target_c;
 				p->target_c = off;
 			}
-			/* Wired probes (no ambient sensor): if cooking stops while the meat is close to target
-			 * (e.g. user pulled early at 120 F and shut down), start rest_watch so carryover learns. */
+
+			/* Wired probes (no ambient sensor): if cooking stops while close to target, start rest_watch */
 			if (!amb_ok && !cooking && p->carry_sm_c > 0.3 && t >= p->target_c - 15.0) {
 				p->rest_watch = true; p->pull_c = t; p->pull_rate = rate_now;
 				p->pull_predicted_c = p->carry_sm_c;
+				p->pull_cook_c = cook_c;
+				p->pull_thick_mm = eff_mm;
 				p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 			}
 		}
-		/* the rest after a rest-to alert: a real rest peaks and falls away; a probe still climbing
-		 * after half an hour stayed on the grill, and teaches nothing about resting */
+
+		/* Watch post-removal rest peak and update hierarchical Empirical-Bayes carryover calibration */
 		if (p->rest_watch) {
+			/* For wired probes (no companion ambient) where alarm fired while grill is still running,
+			 * do not count continued full-rate on-grate cooking before removal as resting carryover:
+			 * advance pull_c until grill stops OR climb decelerates sharply below on-grate pace. */
+			if (!amb_ok && cooking && p->max_rate_c_s > 0.004 && rate_now > 0.65 * p->max_rate_c_s && now - p->rest_watch_t < 300.0) {
+				p->pull_c = t;
+				p->rest_peak_c = t;
+				p->rest_peak_t = now;
+			}
 			if (t > p->rest_peak_c) { p->rest_peak_c = t; p->rest_peak_t = now; }
-			/* A probe with an ambient sensor says outright when it is out of the meat: both of its
-			 * tips are then in the same room air and read the same. The test is not that the two
-			 * agree -- the ambient cools from the grill's heat to the room's once the meat is off,
-			 * and passes through the meat's own temperature on the way -- but that the meat tip has
-			 * come down to room air with it: the ambient under 40 C and the tip within 3 C of it.
-			 * Resting meat is never there while the watch is on (it ends at the first fall from
-			 * the peak, minutes in), and a rest in a warm cooler keeps the ambient above that. */
 			if (amb_ok && amb < 40.0 && t <= amb + 3.0) {
 				LOGI("notify", "%s reads the air its ambient sensor reads: the probe is out of the meat, nothing learned", p->label);
 				p->rest_watch = false;
 			} else if (p->rest_peak_c - t >= 1.1) {
-				/* A probe pulled out of the meat reads the air within seconds, and the fall from its
-				 * peak is the probe's, not the meat's. The tell is how fast it fell: a bare tip in
-				 * room air gives up a degree in a second or two, where even a thin flank steak on a
-				 * cold board gives up a few degrees a minute. Faster than six degrees C a minute
-				 * (about eleven F) is air. */
 				if ((p->rest_peak_c - t) / fmax(now - p->rest_peak_t, 1.0) < 0.1) {
 					double predicted = p->pull_predicted_c, actual = p->rest_peak_c - p->pull_c;
-					pf_carryover_learn(p->meat, predicted, actual);
-				} else LOGI("notify", "%s fell straight off its peak: the probe came out, nothing learned", p->label);
+					pf_carryover_learn_ex(p->meat, p->pull_thick_mm, p->pull_cook_c, predicted, actual);
+				} else {
+					LOGI("notify", "%s fell straight off its peak: the probe came out, nothing learned", p->label);
+				}
 				p->rest_watch = false;
-			} else if (now - p->rest_watch_t > 1800) p->rest_watch = false;
+			} else if (now - p->rest_watch_t > 1800) {
+				p->rest_watch = false;
+			}
 		}
+
 		if (p->target_c > 0 && !p->reached) {
 			if (t >= p->target_c) {
-				if (p->rest_c > 0 && !p->removed) {
+				/* Wireless probes start rest_watch on actual ambient drop (removal from heat);
+				 * wired probes (no companion ambient) start rest_watch here with on-grate guard above. */
+				if (p->rest_c > 0 && !p->removed && !amb_ok) {
 					p->rest_watch = true; p->pull_c = t; p->pull_rate = rate_now;
-					p->pull_predicted_c = p->carry_sm_c;   /* before the learned correction: that is what it corrects */
+					p->pull_predicted_c = p->carry_sm_c;
+					p->pull_cook_c = cook_c;
+					p->pull_thick_mm = eff_mm;
 					p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 				}
 				p->reached = true;
 				p->eta_s = -1;
 				if (p->after != PF_AFTER_NONE) { n->pending_action = p->after; p->after = PF_AFTER_NONE; }
-			} else if (do_eta) recalc_eta(p, cook_c);
+			} else if (do_eta) {
+				recalc_eta(p, cook_c, sear_fac, eff_mm);
+			}
 		}
-		/* A step speaks once, going up, and only while there is a cook to speak about. It resets
-		 * when the probe falls back below it by a couple of degrees, so a probe pulled out and put
-		 * back does not re-announce, but a genuinely new cook does. */
+
 		load_steps(p, units);
 		const pf_notify_step *next_st = NULL;
 		for (int k = 0; k < p->nsteps; k++) {
@@ -562,13 +1075,13 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			if (!st->fired && cooking && t >= st->temp_c) {
 				st->fired = true;
 				pf_events_emit("Probe_Step", st->name, "%s: %s · %.0f%s", name, st->name, pf_from_c(t, units), u);
-				/* the panel flashes the step itself -- Flip, Spritz, Wrap -- over the probe and its reading */
 				pf_alarms_flash_probe_code("Probe_Step", p->label, name, st->name);
 			} else if (st->fired && t < st->temp_c - pf_delta_to_c(2, units)) st->fired = false;
 			if (!st->fired && (!next_st || st->temp_c < next_st->temp_c)) next_st = st;
 		}
 		if (next_st) pf_strlcpy(p->next_step, next_st->name, sizeof p->next_step);
 		else { p->next_step[0] = 0; p->eta_step_s = -1; }
+
 		if (p->limit_high_c > 0) {
 			if (t > p->limit_high_c && !p->high_tripped) {
 				p->high_tripped = true;
@@ -589,7 +1102,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		int after = n->timer.after;
 		int mins = (int)(n->timer.duration / 60), secs = (int)n->timer.duration % 60;
 		pf_events_emit("Timer_Expired", "Timer Complete", "%d:%02d%s", mins, secs, after_text(after));
-		pf_alarms_flash_code("Timer_Expired", "TIMER");   /* the panel flashes it until somebody looks */
+		pf_alarms_flash_code("Timer_Expired", "TIMER");
 		pf_notify_timer_cancel(n);
 		if (after != PF_AFTER_NONE) n->pending_action = after;
 	}
