@@ -72,8 +72,8 @@ void pf_notify_set_target_note(pf_notify *n, const char *label, const char *meat
 
 double pf_notify_rest_margin_c(void)
 {
-	double v = pf_set_num("notify.rest_margin", pf_settings_units() == PF_UNITS_C ? 1 : 2);
-	if (!(v >= 0) || v > 20) v = 2;
+	double v = pf_set_num("notify.rest_margin", 0);
+	if (!(v >= 0) || v > 20) v = 0;
 	return pf_settings_units() == PF_UNITS_C ? v : v * 5.0 / 9.0;
 }
 
@@ -152,7 +152,8 @@ double pf_carryover_learned_c(double rate_c_s, double centre_c, double cook_c, c
 double pf_notify_rest_pull_c(double rest_c, double rate_c_s, double centre_c, double cook_c, const char *meat)
 {
 	double aim = rest_c + PF_REST_MARGIN_C;
-	return aim - pf_carryover_learned_c(rate_c_s, centre_c, cook_c, meat);
+	double pull = aim - pf_carryover_learned_c(rate_c_s, centre_c, cook_c, meat);
+	return pull > rest_c ? rest_c : pull;
 }
 
 /* What this probe's meat is cooking in: its own ambient sensor when it has one that is reading,
@@ -390,6 +391,24 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		if (si < 0 || !s->p[si].valid) continue;
 		double t = s->p[si].temp_c;
 		const char *name = s->p[si].name;
+		bool amb_ok = false;
+		double amb = NAN;
+		{
+			int a = s->p[si].companion;
+			amb_ok = a >= 0 && a < s->n && s->p[a].valid && isfinite(s->p[a].temp_c);
+			amb = amb_ok ? s->p[a].temp_c : NAN;
+		}
+		/* Ignore time while the meat is still sitting on the counter (grill not cooking yet, or
+		 * wireless probe ambient sensor still reading room air < 45 C / 113 F before going on). */
+		bool on_counter = !cooking || (amb_ok && amb < 45.0 && !p->removed && !(p->amb_on >= 50.0));
+		if (on_counter && !p->rest_watch) {
+			p->hist_len = 0; p->hist_head = 0; p->last_sample_t = 0;
+			p->eta_s = -1; p->eta_step_s = -1;
+			p->carry_sm_c = -1;
+			p->cook_sm_c = 0;
+			p->last_tick_t = now;
+			continue;
+		}
 
 		/* The history is one reading every three seconds, and everything fitted to it takes that
 		 * spacing on trust. A probe that dropped out for ten minutes came back with the readings
@@ -413,7 +432,11 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		 * cook changes more slowly than that, the gusts do not. */
 		if (isfinite(cook_raw)) {
 			if (!(p->cook_sm_c > 0)) p->cook_sm_c = cook_raw;
-			else p->cook_sm_c += (cook_raw - p->cook_sm_c) * fmin(1.0, tick_dt / 240.0);
+			else {
+				/* Fast 30 s rise when meat first hits the hot grate; slow 240 s fall on lid opens. */
+				double ctau = cook_raw > p->cook_sm_c ? 30.0 : 240.0;
+				p->cook_sm_c += (cook_raw - p->cook_sm_c) * fmin(1.0, tick_dt / ctau);
+			}
 		}
 		p->last_tick_t = now;
 		double cook_c = isfinite(cook_raw) ? p->cook_sm_c : NAN;
@@ -422,12 +445,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		 * running, is a removal. That moment -- not the alert -- is where the rest starts: the
 		 * carry-over is measured from it, a rest-to target taken off early or late still teaches,
 		 * and the alert has been answered, since the meat is off. */
-		bool amb_ok = false;
-		double amb = NAN;
 		{
-			int a = s->p[si].companion;
-			amb_ok = a >= 0 && a < s->n && s->p[a].valid && isfinite(s->p[a].temp_c);
-			amb = amb_ok ? s->p[a].temp_c : NAN;
 			if (amb_ok && !p->removed) {
 				if (!(p->amb_on > 0) || amb > p->amb_on) p->amb_on = amb;
 				else if (amb > p->amb_on - 20.0) p->amb_on += (amb - p->amb_on) * 0.02;   /* follows the grill down slowly */
@@ -456,14 +474,34 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		/* Track the smoothed carryover prediction for EVERY targeted probe (not only rest-to targets)
 		 * so pulling early at 120 F when told 125 F still has a valid prediction to learn from. */
 		if (p->target_c > 0 && !p->reached && !p->rest_watch) {
-			double rate = p->hist_len >= 50 ? pf_notify_probe_rate_long(n, p->label) : pf_notify_probe_rate(n, p->label);
+			double r_short = pf_notify_probe_rate(n, p->label);
+			double r_long = p->hist_len >= 50 ? pf_notify_probe_rate_long(n, p->label) : 0;
+			/* Use the faster of short and long climb rates so a fast-cooking steak isn't dragged
+			 * down by its cold first few minutes, while still ignoring noise when flat. */
+			double rate = r_short > r_long ? r_short : r_long;
 			double raw = pf_carryover_model_c(rate, t, cook_c);
-			if (!(p->carry_sm_c >= 0)) p->carry_sm_c = raw;
-			else p->carry_sm_c += (raw - p->carry_sm_c) * fmin(1.0, tick_dt / CARRY_SMOOTH_S);
+			/* Before a real climb rate develops (first ~60 s on the grate), seed a conservative
+			 * heat-gradient prior from (cook_c - rest_c) so a hot-grill steak shows a realistic
+			 * pull temp (~115 F for 125 F Rare on a 370 F grill) from second 1 instead of 125 F. */
+			if (p->rest_c > 0 && p->hist_len < 20 && isfinite(cook_c) && cook_c > p->rest_c + 15.0) {
+				double prior = 0.04 * (cook_c - p->rest_c);
+				if (prior < 1.5) prior = 1.5;
+				if (prior > 6.0) prior = 6.0;
+				if (prior > raw) raw = prior;
+			}
+			if (!(p->carry_sm_c >= 0) || (p->carry_sm_c < 0.1 && raw > 0.3)) {
+				p->carry_sm_c = raw;
+			} else {
+				/* Asymmetric smoothing: fast 45 s attack as carryover rises (pull earlier promptly),
+				 * slow 300 s decay on brief dips/flips so pull temp doesn't jump later. */
+				double tau = raw > p->carry_sm_c ? 45.0 : CARRY_SMOOTH_S;
+				p->carry_sm_c += (raw - p->carry_sm_c) * fmin(1.0, tick_dt / tau);
+			}
 			if (p->rest_c > 0) {
 				double carry = p->carry_sm_c * pf_carryover_k(p->meat);
 				if (carry > CARRY_LEARNED_MAX_C) carry = CARRY_LEARNED_MAX_C;
 				double off = p->rest_c + PF_REST_MARGIN_C - carry;
+				if (off > p->rest_c) off = p->rest_c;
 				if (p->target_c > 0 && t >= p->target_c - CARRY_FREEZE_C && off > p->target_c) off = p->target_c;
 				p->target_c = off;
 			}

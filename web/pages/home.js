@@ -168,12 +168,8 @@ function updateProbeCard(c, p) {
   c.step.hidden = !stepText;
 }
 
-const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-const inUse = (p) => p.target > 0 || (p.in_use && p.valid);
 function orderProbes(food) {
-  if (PF.settings?.globals?.probe_priority === false) return food;
-  const rank = (p) => (p.alert ? 0 : inUse(p) ? 1 : 2);
-  return [...food].sort((a, b) => rank(a) - rank(b) || byName(a, b));
+  return food;
 }
 
 function renderProbeGrid(grid, cards, s) {

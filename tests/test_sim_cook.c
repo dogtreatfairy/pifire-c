@@ -1020,9 +1020,9 @@ static void test_a_rest_target_comes_off_early_by_the_climb(void)
 	double rest = pf_f_to_c(145);
 	double still = pf_notify_rest_pull_c(rest, 0, NAN, NAN, ""), slow = pf_notify_rest_pull_c(rest, 0.002, NAN, NAN, ""), fast = pf_notify_rest_pull_c(rest, 0.01, NAN, NAN, "");
 	printf("rest to 145 F: take off at %.1f F still, %.1f F slow climb, %.1f F fast climb\n", pf_c_to_f(still), pf_c_to_f(slow), pf_c_to_f(fast));
-	TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.05, 147.0, pf_c_to_f(still), "with no climb it aims 2 F over the rest");
+	TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.05, 145.0, pf_c_to_f(still), "with no climb it aims at the rest target, never above it");
 	TEST_ASSERT_TRUE_MESSAGE(slow < still && fast < slow, "the faster it climbs, the earlier it comes off");
-	TEST_ASSERT_TRUE_MESSAGE(pf_c_to_f(fast) >= 147.0 - 9.0 - 0.01, "and never by more than the carry-over cap");
+	TEST_ASSERT_TRUE_MESSAGE(pf_c_to_f(fast) >= 145.0 - 9.0 - 0.01, "and never by more than the carry-over cap");
 	/* through the command: the status reports the rest and a take-off at or under the aim */
 	pf_cmd c = { .type = PF_CMD_NOTIFY_TARGET, .num = 145, .flag = true };
 	pf_strlcpy(c.str, "Probe1", sizeof c.str);
@@ -1345,6 +1345,50 @@ static void test_lid_open_mid_climb_and_in_smoke(void)
 	TEST_ASSERT_TRUE_MESSAGE(pf_outputs_get(PF_OUT_FAN), "fan stays on during Smoke lid pause");
 }
 
+/* Replays a real flank steak cook (8 min on the counter at 70 F, then onto a 370 F grill climbing
+ * at +12 F/min toward 125 F Rare) and verifies empirical carryover ranges across Beef, Pork, Lamb,
+ * Chicken, Turkey, and Brisket. */
+static void test_empirical_carryover_across_meats_and_counter_ignore(void)
+{
+	pf_notify nt; memset(&nt, 0, sizeof nt);
+	pf_sensors s; memset(&s, 0, sizeof s);
+	s.n = 2; s.primary = -1;
+	strcpy(s.p[0].label, "BT1"); strcpy(s.p[0].name, "BT1"); s.p[0].valid = true; s.p[0].companion = 1;
+	strcpy(s.p[1].label, "BT1_amb"); s.p[1].valid = true; s.p[1].companion = -1;
+	pf_notify_sync(&nt, &s);
+	pf_notify_set_rest(&nt, "BT1", pf_f_to_c(125), PF_AFTER_NONE);
+	pf_notify_set_target_note(&nt, "BT1", "Beef", "Rare", pf_f_to_c(125));
+
+	/* 8 minutes sitting on the kitchen counter (70 F ambient) while grill is heating */
+	double t = 1000;
+	s.p[0].temp_c = pf_f_to_c(69.5);
+	s.p[1].temp_c = pf_f_to_c(70.0);
+	for (int i = 0; i < 160; i++) { t += 3; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	const pf_notify_probe *np = pf_notify_find(&nt, "BT1");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, np->hist_len, "counter-sitting readings must not enter probe history");
+
+	/* Now steak hits the 370 F grill and climbs +12 F/min from 70 F to 112 F (3.5 min) */
+	s.p[1].temp_c = pf_f_to_c(370.0);
+	for (int i = 0; i < 70; i++) {
+		t += 3;
+		s.p[0].temp_c = pf_f_to_c(70.0 + 12.0 * (i * 3.0 / 60.0));
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	double pull_f = pf_c_to_f(np->target_c);
+	printf("flank steak on 370 F grill for 125 F Rare: pull at %.1f F\n", pull_f);
+	TEST_ASSERT_TRUE_MESSAGE(pull_f >= 112.0 && pull_f <= 117.5, "flank steak for 125 F Rare should pull around 115 F, not 124-127 F");
+
+	/* Empirical cross-meat carryover checks (ThermoWorks / Serious Eats ranges) */
+	double pork_350 = pf_carryover_model_c(3.0 * 5.0 / 9.0 / 60.0, pf_f_to_c(145), pf_f_to_c(350)) * 9.0 / 5.0;
+	double lamb_375 = pf_carryover_model_c(4.0 * 5.0 / 9.0 / 60.0, pf_f_to_c(135), pf_f_to_c(375)) * 9.0 / 5.0;
+	double turkey_325 = pf_carryover_model_c(0.7 * 5.0 / 9.0 / 60.0, pf_f_to_c(165), pf_f_to_c(325)) * 9.0 / 5.0;
+	double brisket_250 = pf_carryover_model_c(0.3 * 5.0 / 9.0 / 60.0, pf_f_to_c(200), pf_f_to_c(250)) * 9.0 / 5.0;
+	TEST_ASSERT_TRUE(pork_350 >= 5.0 && pork_350 <= 11.0);
+	TEST_ASSERT_TRUE(lamb_375 >= 6.0 && lamb_375 <= 12.0);
+	TEST_ASSERT_TRUE(turkey_325 >= 9.0 && turkey_325 <= 16.0);
+	TEST_ASSERT_TRUE(brisket_250 < 4.0);
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_WARN);
@@ -1399,5 +1443,6 @@ int main(void)
 	RUN_TEST(test_hot_start_500f_to_smoke);
 	RUN_TEST(test_hot_start_350f_to_higher_450f_unlearned);
 	RUN_TEST(test_lid_open_mid_climb_and_in_smoke);
+	RUN_TEST(test_empirical_carryover_across_meats_and_counter_ignore);
 	return UNITY_END();
 }
