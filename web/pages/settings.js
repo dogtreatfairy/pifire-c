@@ -765,7 +765,8 @@ export function renderSettings(view, rest) {
     if (pg.after) parts.push(Promise.resolve(pg.after(view)));
     return Promise.all(parts).then((ts) => () => ts.forEach((t) => typeof t === 'function' && t())).catch((e) => { toast(e.message, true); });
   }
-  // index: iOS-style grouped lists, one row per page
+  // index: iOS-style grouped lists, one row per page (2-column dashboard grid on tablet/desktop)
+  const grid = el('div', { class: 'settings-grid' });
   for (const sec of SECTIONS) {
     /* Cooking reads in the order a cook happens rather than the order the pages were written:
        light it, hold it or smoke it, the things that happen during, and what is left afterwards.
@@ -775,6 +776,7 @@ export function renderSettings(view, rest) {
     const rows = pages.filter((p) => p.section === sec).sort((a, b) => rank(a) - rank(b))
       .map((p) => ({ href: `#/settings/${p.key}`, icon: p.icon, brand: p.brand, color: p.color, title: p.title, sub: p.sub }));
     for (const l of LINKS[sec] || []) rows.push(l);
-    if (rows.length) view.append(listGroup(sec, rows));
+    if (rows.length) grid.append(listGroup(sec, rows));
   }
+  view.append(grid);
 }

@@ -190,7 +190,10 @@ function renderProbeGrid(grid, cards, s) {
 }
 
 function drawPitSparkline(svgBox, pts, setpoint, curTemp) {
-  const W = 340, H = 46, padX = 4, padY = 5;
+  const wide = window.innerWidth >= 768;
+  const W = Math.max(260, Math.round(svgBox.clientWidth) || 340);
+  const H = wide ? 82 : 46;
+  const padX = 6, padY = wide ? 8 : 5;
   const data = pts.length >= 2 ? pts : (curTemp != null ? [curTemp, curTemp] : []);
   if (!data.length) {
     svgBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><line x1="${padX}" y1="${H / 2}" x2="${W - padX}" y2="${H / 2}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3"/></svg>`;
@@ -211,10 +214,10 @@ function drawPitSparkline(svgBox, pts, setpoint, curTemp) {
       <stop offset="0%" stop-color="#FF7A00" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#FF7A00" stop-opacity="0"/>
     </linearGradient></defs>
-    ${spY != null ? `<line x1="${padX}" y1="${spY}" x2="${W - padX}" y2="${spY}" stroke="rgba(255,122,0,0.42)" stroke-dasharray="3 3" stroke-width="1"/>` : ''}
+    ${spY != null ? `<line x1="${padX}" y1="${spY}" x2="${W - padX}" y2="${spY}" stroke="rgba(255,122,0,0.42)" stroke-dasharray="4 3" stroke-width="1.1"/>` : ''}
     <path d="${area}" fill="url(#pitGrad)"/>
-    <path d="${line}" fill="none" stroke="#FF7A00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${lastX}" cy="${lastY}" r="3" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>
+    <path d="${line}" fill="none" stroke="#FF7A00" stroke-width="${wide ? 2.1 : 1.8}" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${lastX}" cy="${lastY}" r="${wide ? 3.6 : 3}" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>
   </svg>`;
 }
 
@@ -352,15 +355,16 @@ export function renderHome(view) {
   let lastTimerKey = '';
 
   // Probes Grid
-  const probesHdr = el('div', { class: 'cg-sec-hdr' }, el('span', {}, 'Food Probes'));
+  const probesHdr = el('div', { class: 'cg-sec-hdr' }, el('span', {}, 'Food Probes'), el('a', { href: '#/probes' }, 'Manage'));
   const probeGrid = el('div', { class: 'cg-probe-grid' });
+  const probesPanel = el('div', { class: 'cg-probes-panel' }, probesHdr, probeGrid);
   const cards = new Map();
 
   // Pinned Bottom Action Dock
   const dock = el('div', { class: 'cg-dock' });
 
   view.append(el('div', { class: 'cg-home' },
-    telemetryBar, chamberCard, statusStrip, timerBar, probesHdr, probeGrid,
+    telemetryBar, chamberCard, statusStrip, timerBar, probesPanel,
     el('div', { class: 'cg-home-foot' }, manualBox, dock)));
 
   let pelletBrand = '';
@@ -380,6 +384,15 @@ export function renderHome(view) {
   };
   fetchSpark();
   const sparkTimer = setInterval(() => { if (!document.hidden) fetchSpark(); }, 15000);
+  let lastSparkW = 0;
+  const sparkRo = new ResizeObserver(() => {
+    const w = Math.round(sparkSvg.clientWidth);
+    if (w > 0 && Math.abs(w - lastSparkW) > 4) {
+      lastSparkW = w;
+      drawPitSparkline(sparkSvg, sparkPts, lastSetpoint, lastPrimaryTemp);
+    }
+  });
+  sparkRo.observe(sparkSvg);
 
   let lastDockKey = '';
   let lastFanSliderKey = '';
@@ -652,6 +665,7 @@ export function renderHome(view) {
     // Food Probes Grid
     renderProbeGrid(probeGrid, cards, s);
     probesHdr.hidden = probeGrid.hidden;
+    probesPanel.hidden = probeGrid.hidden;
 
     // Pinned Bottom Action Dock
     const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${s.mode === 'Shutdown' ? modeRem : 0}`;
@@ -663,5 +677,5 @@ export function renderHome(view) {
 
   update(PF.status);
   const offStatus = onStatus(update);
-  return () => { offStatus(); clearInterval(sparkTimer); };
+  return () => { offStatus(); clearInterval(sparkTimer); sparkRo.disconnect(); };
 }

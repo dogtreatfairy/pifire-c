@@ -973,6 +973,8 @@ export function applyTheme() {
   const t = PF.settings?.globals?.theme || 'dark';
   document.documentElement.dataset.theme = t === 'auto' ? '' : t;
   document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#F5F3F0' : '#0D0B0A';
+  const gn = document.getElementById('nav-grill-name');
+  if (gn) gn.textContent = PF.settings?.globals?.grill_name || 'PiFire';
 }
 
 // ---------- router ----------
@@ -1239,6 +1241,8 @@ onStatus((s) => {
     rdRun.hidden = !showRun;
   }
   readout.dataset.mode = tuning ? 'Tuning' : rc?.active && rc.waiting ? 'Waiting' : s.mode;
+  const navSub = document.getElementById('nav-grill-sub');
+  if (navSub) navSub.textContent = !PF.connected ? 'Offline' : modeName === 'Stop' ? 'Ready' : `${modeName}${value && value !== '—' && s.mode !== 'Stop' ? ' · ' + value : ''}`;
 
   if (PF.lost && PF.updating) { b.hidden = false; b.className = 'banner warn'; b.textContent = 'Restarting After Update…'; return; }
   if (PF.lost) { b.hidden = false; b.className = 'banner warn'; b.textContent = 'Offline · Reconnecting…'; return; }
@@ -1275,6 +1279,7 @@ setTimeout(fitViewport, 500);
   updateBadge();
   setTimeout(announceInstall, 900);
   document.getElementById('bell')?.addEventListener('click', openNotifications);
+  document.getElementById('nav-brand')?.addEventListener('click', () => { location.hash = '#/home'; });
   document.getElementById('ind-timer')?.addEventListener('click', (e) => headerPanel(e.currentTarget, timerPanel));
   setTimeout(installHint, 2500);
   refreshAlarms();

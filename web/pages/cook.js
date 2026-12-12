@@ -373,7 +373,6 @@ function probeDetailChart(q, histPts) {
   const svgWrap = el('div', {});
   box.append(svgWrap);
 
-  const W = 340, H = 132, padL = 32, padR = 36, padT = 12, padB = 20;
   const nowTs = Date.now() / 1000;
   const hist = histPts.length ? histPts : (q.valid ? [{ t: nowTs - 300, v: q.temp }, { t: nowTs, v: q.temp }] : []);
   if (!hist.length) {
@@ -396,37 +395,53 @@ function probeDetailChart(q, histPts) {
   const minV = Math.floor((rawMinV - 10) / 10) * 10;
   const maxV = Math.ceil((rawMaxV + 10) / 10) * 10;
   const spanV = Math.max(20, maxV - minV);
-  const X = (ts) => padL + ((ts - minT) / (maxT - minT)) * (W - padL - padR);
-  const Y = (v) => padT + (1 - (v - minV) / spanV) * (H - padT - padB);
-  const pathOf = (arr) => arr.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
-
   const midV = Math.round((minV + maxV) / 2);
   const yTicks = [minV, midV, maxV];
   const xTicks = [minT, (minT + maxT) / 2, maxT];
-  const xNow = X(hist[hist.length - 1].t).toFixed(1);
-  const yNow = Y(hist[hist.length - 1].v).toFixed(1);
-  const yGoal = has ? Y(goal).toFixed(1) : null;
   const endPt = fut.length ? fut[fut.length - 1] : null;
   const lineCol = isPit ? '#FF7A00' : '#38BDF8';
-  const area = `${pathOf(hist)} L${xNow},${H - padB} L${X(hist[0].t).toFixed(1)},${H - padB} Z`;
 
-  svgWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Probe temperature chart">
-    <defs><linearGradient id="prbGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="${lineCol}" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="${lineCol}" stop-opacity="0"/>
-    </linearGradient></defs>
-    ${yTicks.map((v) => `<line x1="${padL}" y1="${Y(v).toFixed(1)}" x2="${W - padR}" y2="${Y(v).toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
-      <text x="${padL - 5}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end" fill="#8F8882" font-size="9">${v}°</text>`).join('')}
-    ${xTicks.map((ts) => `<text x="${X(ts).toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="#8F8882" font-size="9">${fmtTime(ts)}</text>`).join('')}
-    ${yGoal != null ? `<line x1="${padL}" y1="${yGoal}" x2="${W - padR}" y2="${yGoal}" stroke="rgba(255,122,0,0.45)" stroke-dasharray="4 3" stroke-width="1.2"/>
-      <text x="${W - padR + 4}" y="${(Number(yGoal) + 3).toFixed(1)}" fill="#FF8A1F" font-size="9.5" font-weight="700">${fmtTemp(goal)}°</text>` : ''}
-    ${fut.length ? `<line x1="${xNow}" y1="${padT}" x2="${xNow}" y2="${H - padB}" stroke="rgba(255,122,0,0.3)" stroke-dasharray="3 3" stroke-width="1"/>` : ''}
-    <path d="${area}" fill="url(#prbGrad)"/>
-    <path d="${pathOf(hist)}" fill="none" stroke="${lineCol}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    ${fut.length ? `<path d="${pathOf(fut)}" fill="none" stroke="#FF7A00" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round"/>` : ''}
-    <circle cx="${xNow}" cy="${yNow}" r="3.8" fill="${lineCol}" stroke="#181513" stroke-width="1.5"/>
-    ${endPt ? `<circle cx="${X(endPt.t).toFixed(1)}" cy="${Y(endPt.v).toFixed(1)}" r="4.2" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>` : ''}
-  </svg>`;
+  const paintSvg = () => {
+    const wide = window.innerWidth >= 768;
+    const W = Math.max(260, Math.round(svgWrap.clientWidth || box.clientWidth) || 340);
+    const H = wide ? 204 : 132;
+    const padL = wide ? 38 : 32, padR = wide ? 44 : 36, padT = wide ? 16 : 12, padB = wide ? 24 : 20;
+    const fs = wide ? 10.5 : 9;
+    const X = (ts) => padL + ((ts - minT) / (maxT - minT)) * (W - padL - padR);
+    const Y = (v) => padT + (1 - (v - minV) / spanV) * (H - padT - padB);
+    const pathOf = (arr) => arr.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
+    const xNow = X(hist[hist.length - 1].t).toFixed(1);
+    const yNow = Y(hist[hist.length - 1].v).toFixed(1);
+    const yGoal = has ? Y(goal).toFixed(1) : null;
+    const area = `${pathOf(hist)} L${xNow},${H - padB} L${X(hist[0].t).toFixed(1)},${H - padB} Z`;
+
+    svgWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Probe temperature chart">
+      <defs><linearGradient id="prbGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${lineCol}" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="${lineCol}" stop-opacity="0"/>
+      </linearGradient></defs>
+      ${yTicks.map((v) => `<line x1="${padL}" y1="${Y(v).toFixed(1)}" x2="${W - padR}" y2="${Y(v).toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+        <text x="${padL - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end" fill="#8F8882" font-size="${fs}">${v}°</text>`).join('')}
+      ${xTicks.map((ts) => `<text x="${X(ts).toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="#8F8882" font-size="${fs}">${fmtTime(ts)}</text>`).join('')}
+      ${yGoal != null ? `<line x1="${padL}" y1="${yGoal}" x2="${W - padR}" y2="${yGoal}" stroke="rgba(255,122,0,0.45)" stroke-dasharray="4 3" stroke-width="1.2"/>
+        <text x="${W - padR + 5}" y="${(Number(yGoal) + 3.5).toFixed(1)}" fill="#FF8A1F" font-size="${fs + 0.5}" font-weight="700">${fmtTemp(goal)}°</text>` : ''}
+      ${fut.length ? `<line x1="${xNow}" y1="${padT}" x2="${xNow}" y2="${H - padB}" stroke="rgba(255,122,0,0.3)" stroke-dasharray="3 3" stroke-width="1"/>` : ''}
+      <path d="${area}" fill="url(#prbGrad)"/>
+      <path d="${pathOf(hist)}" fill="none" stroke="${lineCol}" stroke-width="${wide ? 2.2 : 2}" stroke-linecap="round" stroke-linejoin="round"/>
+      ${fut.length ? `<path d="${pathOf(fut)}" fill="none" stroke="#FF7A00" stroke-width="${wide ? 2.2 : 2}" stroke-dasharray="5 3" stroke-linecap="round"/>` : ''}
+      <circle cx="${xNow}" cy="${yNow}" r="${wide ? 4.2 : 3.8}" fill="${lineCol}" stroke="#181513" stroke-width="1.5"/>
+      ${endPt ? `<circle cx="${X(endPt.t).toFixed(1)}" cy="${Y(endPt.v).toFixed(1)}" r="${wide ? 4.6 : 4.2}" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>` : ''}
+    </svg>`;
+  };
+  paintSvg();
+  let lastW = 0;
+  const ro = new ResizeObserver(() => {
+    if (!box.isConnected) { ro.disconnect(); return; }
+    const w = Math.round(svgWrap.clientWidth || box.clientWidth);
+    if (w > 0 && Math.abs(w - lastW) > 4) { lastW = w; paintSvg(); }
+  });
+  ro.observe(box);
+  box._ro = ro;
   return box;
 }
 
@@ -457,8 +472,8 @@ export function probeSheet(label) {
     const headTempNum = el('span', {}, '—');
     const headTempUnit = el('small', {}, degUnit());
     const headSub = el('div', { class: 'cg-pview-sub' });
-    const chartSlot = el('div', {});
-    const bodySlot = el('div', { style: 'display:flex;flex-direction:column;gap:12px' });
+    const chartSlot = el('div', { class: 'cg-pview-chart-slot' });
+    const bodySlot = el('div', { class: 'cg-pview-body' });
 
     const drawHeader = (q) => {
       const u = degUnit();
@@ -489,6 +504,7 @@ export function probeSheet(label) {
     const drawChart = () => {
       const q = getQ();
       if (!q) return;
+      chartSlot.firstElementChild?._ro?.disconnect?.();
       chartSlot.replaceChildren(probeDetailChart(q, histPts));
     };
 
@@ -722,7 +738,10 @@ export function probeSheet(label) {
     const histTimer = setInterval(loadHist, 15000);
     // Clean up listeners when screen is removed
     const mo = new MutationObserver(() => {
-      if (!document.body.contains(root)) { off(); clearInterval(histTimer); mo.disconnect(); }
+      if (!document.body.contains(root)) {
+        chartSlot.firstElementChild?._ro?.disconnect?.();
+        off(); clearInterval(histTimer); mo.disconnect();
+      }
     });
     mo.observe(document.body, { childList: true, subtree: true });
 
@@ -1083,7 +1102,7 @@ export function renderCook(view) {
   const runCard = el('div', { class: 'card run-card' });
   const recipeList = el('div', { class: 'ios-list', style: 'margin-bottom:0' });
   const showRecipes = PF.settings?.globals?.show_recipes !== false;
-  const recipeSection = el('div', { hidden: !showRecipes, style: 'flex:1 1 auto;min-height:0;overflow-y:auto' },
+  const recipeSection = el('div', { hidden: !showRecipes, class: 'cg-recipe-sec' },
     el('div', { class: 'cg-sec-hdr', style: 'margin-bottom:6px' }, el('span', {}, 'Recipes')),
     recipeList);
   const cookDock = showRecipes ? el('div', { class: 'cg-dock' }) : null;

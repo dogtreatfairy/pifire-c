@@ -201,13 +201,6 @@ small, .muted { color: var(--muted); }
 .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: var(--fs-2xs); color: var(--muted); }
 .tabbar a svg { width: 24px; height: 24px; }
 .tabbar a.active { color: var(--accent-ink); }
-@media (min-width: 900px) {
-  .tabbar { position: fixed; inset: 0 auto 0 0; width: 92px; height: 100dvh; flex-direction: column; justify-content: flex-start; padding-top: 24px; gap: 18px; border-top: 0; border-right: 1px solid var(--line); }
-  .tabbar a { flex: 0 0 auto; }
-  .topbar, .banner { margin-left: 92px; }
-  .view { margin-left: 92px; padding-bottom: 32px; max-width: none; width: auto; }
-  .view > * { max-width: 980px; }
-}
 
 .banner { margin: 8px 16px 0; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in oklab, var(--danger) 18%, var(--surface)); border: 1px solid var(--danger); display: flex; gap: 10px; align-items: center; }
 .banner.warn { background: color-mix(in oklab, var(--warn) 18%, var(--surface)); border-color: var(--warn); }
@@ -951,14 +944,6 @@ h2 { font-size: var(--fs-xs); letter-spacing: var(--track-label); margin: var(--
 .tabbar a.active { background: transparent; box-shadow: inset 0 2px 0 var(--accent); }
 .view { padding-left: 10px; padding-right: 10px; padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px); }
 .toast { bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px); background: var(--surface2); border-color: var(--line); box-shadow: none; }
-@media (min-width: 900px) {
-  .tabbar { inset: 0 auto 0 0; width: 84px; height: 100dvh; border-top: 0; border-right: 1px solid var(--line); border-radius: 0;
-            flex-direction: column; justify-content: flex-start; padding: 8px 0; gap: 2px; }
-  .tabbar a { flex: 0 0 auto; width: 100%; height: 54px; }
-  .tabbar a.active { box-shadow: inset 2px 0 0 var(--accent); }
-  .topbar, .banner { margin-left: 84px; }
-  .view { margin-left: 84px; padding-bottom: 24px; }
-}
 
 /* buttons: flat, square-ish, one rule around them */
 .btn { background: var(--surface2); border: 1px solid var(--line); box-shadow: none; border-radius: var(--r-md); }
@@ -1031,14 +1016,6 @@ h2 { font-size: var(--fs-xs); letter-spacing: var(--track-label); margin: var(--
 .tabbar a.tab-home.active .tab-home-btn { background: var(--accent); color: var(--on-accent); }
 /* the raised button is the marker; the rule along the edge would be hidden behind it anyway */
 .tabbar a.tab-home.active { box-shadow: none; }
-@media (min-width: 900px) {
-  /* down the side there is no middle to rise out of: it is a row like the others, marked the same */
-  .tab-home-btn { position: static; transform: none; width: 34px; height: 34px; border: 0; background: transparent; color: inherit; }
-  .tab-home-btn svg { width: 27px; height: 27px; }
-  .tabbar a.tab-home { justify-content: center; padding-bottom: 0; }
-  .tabbar a.tab-home.active .tab-home-btn { background: transparent; color: var(--accent); }
-  .tabbar a.tab-home.active { box-shadow: inset 2px 0 0 var(--accent); }
-}
 
 /* A probe row: the probe itself, and the two things you do to it while a cook is running. The row
    is the same height and column as every other list row; the actions sit under it on their own line
@@ -1051,12 +1028,16 @@ h2 { font-size: var(--fs-xs); letter-spacing: var(--track-label); margin: var(--
 .prow-acts .btn { flex: 1 1 8rem; max-width: 16rem; }
 
 /* Wide enough for the pair to sit on one line. A number keeps its own small box, right-aligned so
-   a column of them lines up; anything that holds a sentence still gets the row under its label. */
-@media (min-width: 900px) {
-  .field.inline { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-  .field.inline > div:first-child { flex: 1; }
-  .field.inline input:not([type="checkbox"]) { width: 130px; text-align: right; }
-  .field.inline:has(> select), .field.inline:has(> textarea) { flex-direction: column; align-items: stretch; }
+   a column of them lines up; text fields and selects get a comfortable fixed-max control width. */
+@media (min-width: 768px) {
+  .field.inline:not(.days) { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+  .field.inline:not(.days) > div:first-child { flex: 1 1 auto; min-width: 0; }
+  .field.inline:not(.time):not(.days) > input:not([type="checkbox"]),
+  .field.inline:not(.time):not(.days) > select,
+  .field.inline:not(.time):not(.days) > .field-ic,
+  .field.inline:not(.time):not(.days) > .segmented { flex: 0 1 280px; width: 280px; max-width: 52%; text-align: left; }
+  .field.inline:not(.time):not(.days) > .field-ic > input { width: 100%; text-align: left; }
+  .field.inline:has(> textarea) { flex-direction: column; align-items: stretch; }
 }
 
 /* A saved thing in a list: identity on the left, its state as a badge, its action as a bare mark. */
@@ -1115,7 +1096,7 @@ button.dt-cells > .chev { position: absolute; right: var(--pad-x); top: 50%; tra
   overflow: hidden; text-overflow: ellipsis; }
 .dt-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: 0 var(--pad-x) var(--sp-3); }
 .dt-acts .btn { flex: 1 1 8rem; max-width: 16rem; }
-@media (min-width: 900px) {
+@media (min-width: 768px) {
   /* room for a real table: one header row, and the captions inside the cells go away */
   .dt-head { display: grid; grid-template-columns: repeat(var(--dt-cols), 1fr); gap: var(--sp-3);
     padding: var(--sp-2) var(--pad-x); font-size: var(--fs-xs); color: var(--muted);
@@ -1323,12 +1304,6 @@ main.view { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scr
 main.view > :first-child { margin-top: 12px; }
 .tabbar { position: absolute; }
 .toast { position: absolute; }
-@media (min-width: 900px) {
-  .topbar { left: 120px; }
-  .screen-actions { left: 120px; }
-  main.view { left: 0; margin-left: 0; padding-left: calc(120px + 16px); }
-  .banner { left: 120px; }
-}
 /* No blur layer any more: every surface is opaque, which is also why text on all of them is now as
    crisp as the header's -- iOS rasterised text inside a backdrop-filter soft wherever the blur sat. */
 .topbar, .tabbar, .card, .hero, .ios-list, .ios-fold, .dialog, .cgroup, .pcell, .toast {
@@ -1367,7 +1342,6 @@ main.view > :first-child { margin-top: 12px; }
    width of the card. Dismissive first, committing last, as everywhere else. */
 .nt-acts { display: flex; gap: var(--sp-2); margin-top: 8px; justify-content: flex-end; }
 .nt-acts .btn { flex: 0 1 auto; min-width: 7rem; justify-content: center; align-self: stretch; }
-@media (min-width: 900px) { .toasts { left: 132px; } }
 .tabbar::before, .cgroup::before, .dialog::before, .toast::before { background: var(--surface2); }
 /* nothing has a specular edge to move */
 .card::after, .hero::after, .ios-list::after { content: none; }
@@ -1659,15 +1633,6 @@ main.view:has(> .screen-actions) { padding-bottom: calc(var(--tab-h) + env(safe-
   height: 2.5px;
   border-radius: 2px;
   background: var(--accent);
-}
-@media (min-width: 900px) {
-  .tabbar { width: 88px; padding: 12px 6px; gap: 4px; }
-  .tabbar a.active::before {
-    top: 50%; left: 0; transform: translateY(-50%);
-    width: 3px; height: 24px;
-  }
-  .topbar, .banner, .screen-actions, .cg-pview-dock { left: 88px; }
-  main.view { padding-left: calc(88px + 16px); }
 }
 
 /* ---- Global Surfaces, Cards, Buttons, Lists ---- */
@@ -3650,4 +3615,564 @@ form > .field:first-child, form > .toggle:first-child {
   font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
+}
+
+/* =====================================================================
+   SHARED BASE HELPERS (Phone < 768px defaults for responsive wrappers)
+   ===================================================================== */
+.nav-brand { display: none; }
+.cg-probes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cg-pview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cg-recipe-sec {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.settings-grid {
+  display: block;
+}
+
+/* =====================================================================
+   TABLET & DESKTOP RESPONSIVE SYSTEM (iPad Portrait 768px+ & Desktop 1120px+)
+   ===================================================================== */
+@media (min-width: 768px) {
+  :root {
+    --nav-w: 88px;
+    --top-h: calc(env(safe-area-inset-top) + 54px);
+    --page-pad: 24px;
+    --form-max: 820px;
+  }
+
+  /* ---- Left Navigation Rail (768px–1119px) ---- */
+  .tabbar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--nav-w);
+    height: 100dvh;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    padding: calc(env(safe-area-inset-top) + 12px) 8px calc(env(safe-area-inset-bottom) + 14px);
+    gap: 6px;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .nav-brand {
+    order: -2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 0 12px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    flex: none;
+  }
+  .nav-brand-mark {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--accent) 16%, var(--surface2));
+    border: 1px solid color-mix(in oklab, var(--accent) 40%, var(--line2));
+    color: var(--accent-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .nav-brand-mark svg { width: 24px; height: 24px; }
+  .nav-brand-text { display: none; }
+
+  .tabbar a {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 58px;
+    padding: 6px 4px;
+    gap: 4px;
+    font-size: 11px;
+    border-radius: var(--r-md);
+  }
+  .tabbar a.tab-center { order: -1; }
+  .tabbar a svg,
+  .tabbar a.tab-center svg { width: 22px; height: 22px; flex: none; }
+  .tabbar a.tab-center span { font-weight: 600; }
+  .tabbar a.active {
+    background: color-mix(in oklab, var(--accent) 14%, var(--surface2));
+    color: var(--accent-ink);
+  }
+  .tabbar a.active::before {
+    top: 50%;
+    left: 0;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 24px;
+  }
+
+  /* ---- Topbar, Alerts, Toasts, & Workspace Shell ---- */
+  .topbar {
+    left: var(--nav-w);
+    right: 0;
+    margin: 0;
+    padding: calc(env(safe-area-inset-top) + 10px) var(--page-pad) 10px;
+  }
+  .readout { height: 34px; }
+  .readout .rd-mode { font-size: 11.5px; padding: 0 13px; }
+  .readout .rd-val { font-size: 14.5px; padding: 0 13px; }
+
+  .banner {
+    left: var(--nav-w);
+    right: 0;
+    margin: 10px var(--page-pad) 0;
+  }
+  .toasts {
+    left: calc(var(--nav-w) + 20px);
+    right: 20px;
+  }
+  .toast {
+    left: calc(50% + var(--nav-w) / 2);
+    bottom: 24px;
+  }
+
+  main.view,
+  html[data-page="home"] main.view:not(:has(> .screen)),
+  html[data-page="probes"] main.view:not(:has(> .screen)),
+  html[data-page="history"] main.view:not(:has(> .screen)),
+  html[data-page="cook"] main.view:not(:has(> .screen)),
+  main.view:has(> .screen) {
+    left: var(--nav-w);
+    right: 0;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    display: block;
+    padding: calc(var(--top-h) + 18px) var(--page-pad) 36px;
+  }
+  main.view:has(> .screen-actions),
+  main.view:has(.screen-actions) {
+    padding-bottom: 96px;
+  }
+  main.view > :first-child,
+  html[data-page="home"] main.view > :first-child,
+  html[data-page="probes"] main.view > :first-child,
+  html[data-page="history"] main.view > :first-child,
+  html[data-page="cook"] main.view > :first-child {
+    margin-top: 0;
+  }
+
+  /* Constrain single-column form pages & pushed screens to a comfortable centered measure */
+  main.view > * {
+    max-width: var(--form-max);
+    margin-left: auto;
+    margin-right: auto;
+  }
+  main.view > h2 {
+    margin-top: 18px;
+    margin-bottom: 8px;
+  }
+  main.view > h2:first-child { margin-top: 2px; }
+  main.view > .mono.card,
+  main.view > .console {
+    max-width: 1020px;
+  }
+
+  /* Fixed bottom action bar on edit / list screens aligns cleanly with centered workspace */
+  .screen-actions {
+    left: var(--nav-w);
+    right: 0;
+    bottom: 0;
+    padding: 12px max(var(--page-pad), calc((100vw - var(--nav-w) - var(--form-max)) / 2));
+  }
+
+  /* Modals / Dialogs get refined tablet & desktop breathing room */
+  .dialog {
+    width: min(90vw, 480px);
+    padding: 22px 22px 20px;
+  }
+
+  /* ---- Home Dashboard (iPad Portrait 768px–979px balanced deck) ---- */
+  main.view > .cg-home {
+    max-width: 760px;
+    gap: 14px;
+    flex: none;
+  }
+  .cg-telemetry { gap: 10px; }
+  .cg-tstat {
+    padding: 9px 10px;
+    border-radius: var(--r-md);
+    gap: 4px;
+  }
+  .cg-tstat-top { font-size: 10.5px; }
+  .cg-tstat-val { font-size: 13.5px; }
+  .cg-tstat.hopper { padding: 8px 12px; gap: 5px; }
+
+  .cg-chamber {
+    padding: 18px 20px 16px;
+    gap: 14px;
+  }
+  .cg-chamber-kicker { font-size: 11px; }
+  .cg-chamber-temp { font-size: 56px; }
+  .cg-chamber-temp small { font-size: 20px; }
+  .cg-sp-stepper button { min-height: 36px; padding: 0 12px; font-size: 15px; }
+  .cg-sp-stepper .cg-sp-val { font-size: 14px; padding: 0 10px; }
+  .cg-spark { padding-top: 10px; gap: 6px; }
+  .cg-spark-hdr { font-size: 11px; }
+  .cg-spark svg { height: 82px; }
+
+  .cg-htimer { padding: 11px 16px; border-radius: var(--r-lg); }
+  .cg-ht-btn { padding: 6px 12px; font-size: 12.5px; min-height: 32px; }
+
+  .cg-probes-panel { flex: none; gap: 10px; }
+  .cg-home .cg-probe-grid,
+  .cg-home .cg-probe-grid.cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .cg-home .cg-probe-grid.cols-1 {
+    grid-template-columns: 1fr;
+  }
+  .cg-pcard {
+    padding: 14px 16px 13px;
+    gap: 8px;
+  }
+  .cg-pname { font-size: 11.5px; }
+  .cg-ptemp,
+  .cg-probe-grid.cols-3 .cg-ptemp { font-size: 31px; }
+  .cg-ptemp small,
+  .cg-probe-grid.cols-3 .cg-ptemp small { font-size: 13px; }
+  .cg-peta { font-size: 12.5px; }
+  .cg-pfoot { font-size: 12px; }
+
+  .cg-home-foot { margin-top: 2px; gap: 10px; }
+  .cg-dock {
+    margin-top: 0;
+    gap: 10px;
+  }
+
+  /* ---- Probes Tab (Multi-column responsive grid, compact toolbar dock) ---- */
+  main.view > .cg-probes-page {
+    max-width: 1140px;
+    gap: 16px;
+    flex: none;
+  }
+  .cg-chamber-row {
+    padding: 16px 20px;
+  }
+  .cg-chamber-row-val { font-size: 34px; }
+  .cg-probes-page .cg-probe-grid,
+  .cg-probes-page .cg-probe-grid.cols-1,
+  .cg-probes-page .cg-probe-grid.cols-3 {
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+    flex: none;
+  }
+  .cg-probes-page > .cg-dock {
+    justify-content: flex-end;
+    padding-top: 2px;
+  }
+  .cg-probes-page > .cg-dock .btn.cg-main-cta {
+    flex: 0 0 auto;
+    min-width: 168px;
+    padding: 0 20px;
+  }
+
+  /* ---- Probe Detail & Inline Target Picker ---- */
+  main.view > .screen:has(> .cg-pview) {
+    max-width: 820px;
+  }
+  .cg-pview {
+    gap: 16px;
+    padding-bottom: 12px;
+  }
+  .cg-pview:has(.cg-pview-dock) {
+    padding-bottom: 16px;
+  }
+  .cg-pview-name { font-size: 21px; }
+  .cg-pview-temp { font-size: 46px; }
+  .cg-pview-chart { padding: 16px 18px 12px; }
+  .cg-pview-chart-hdr { font-size: 12px; margin-bottom: 10px; }
+  .cg-pview-chart svg { height: 204px; }
+  .cg-pview-dock {
+    position: static;
+    background: transparent;
+    border-top: 0;
+    padding: 4px 0 0;
+  }
+  /* Show all 10 meat categories at once — never hide them in a scrollbarless touch strip on desktop/iPad */
+  .cg-meat-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 7px;
+  }
+  .cg-meat-tab {
+    padding: 8px 14px;
+    font-size: 12.5px;
+  }
+  /* 2-column doneness card grid on iPad & Desktop */
+  .cg-target-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cg-target-list > .custom-target {
+    grid-column: 1 / -1;
+  }
+
+  /* ---- Recipe & Timer Tab ---- */
+  main.view > .cg-cook-page {
+    max-width: 760px;
+    gap: 16px;
+    flex: none;
+  }
+  .cg-recipe-sec {
+    flex: none;
+    overflow: visible;
+  }
+  .cg-timer-card {
+    padding: 20px 20px 18px;
+  }
+  .cg-timer-card > .btn.block {
+    max-width: 260px;
+    margin-inline: auto;
+  }
+  .cg-cook-page > .cg-dock {
+    justify-content: flex-end;
+    padding-top: 0;
+  }
+  .cg-cook-page > .cg-dock .btn.cg-main-cta {
+    flex: 0 0 auto;
+    min-width: 168px;
+    padding: 0 20px;
+  }
+
+  /* ---- Charts & Predictions Tab ---- */
+  main.view > .cg-hist-page {
+    max-width: 1240px;
+    gap: 14px;
+    flex: none;
+  }
+  .cg-hist-toolbar {
+    gap: 10px;
+  }
+  .cg-hist-toolbar .segmented {
+    flex: 0 1 380px;
+  }
+  .cg-hist-toolbar .segmented + .cg-pill-toggle {
+    margin-left: auto;
+  }
+  .cg-pill-toggle {
+    height: 38px;
+    padding: 0 13px;
+    font-size: 12.5px;
+  }
+  .cg-chart-card {
+    padding: 16px 18px 12px;
+    height: clamp(360px, calc(100dvh - 260px), 580px);
+    flex: none;
+  }
+  .cg-chart-wrap {
+    height: 100%;
+    min-height: 290px;
+  }
+  .cg-pred-strip {
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 12px;
+  }
+  .cg-pred-card {
+    padding: 12px 14px;
+  }
+  .cg-hist-foot {
+    justify-content: flex-end;
+    gap: 10px;
+  }
+  .cg-hist-foot .btn {
+    flex: 0 0 auto;
+    min-width: 132px;
+    padding: 0 16px;
+  }
+
+  /* ---- Settings Index (2-column dashboard grid) ---- */
+  main.view > .settings-grid {
+    max-width: 1140px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 20px;
+    align-items: start;
+  }
+  .settings-grid > .ios-group {
+    margin-bottom: 0;
+  }
+  .settings-grid > .ios-group > h2 {
+    margin-top: 4px;
+  }
+  .settings-grid > .ios-group > .ios-list {
+    margin-bottom: 0;
+  }
+}
+
+/* =====================================================================
+   WIDE TABLET LANDSCAPE & DESKTOP COMMAND DECK (980px+)
+   ===================================================================== */
+@media (min-width: 980px) {
+  /* ---- Home: 2-Column Command Deck (Grill Chamber + Controls Left | Food Probes Right) ---- */
+  main.view > .cg-home:not(:has(.cg-probes-panel[hidden])) {
+    max-width: 1240px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+    column-gap: 20px;
+    row-gap: 14px;
+    align-items: start;
+  }
+  .cg-home:not(:has(.cg-probes-panel[hidden])) > .cg-telemetry {
+    grid-column: 1 / -1;
+  }
+  .cg-home:not(:has(.cg-probes-panel[hidden])) > .cg-chamber,
+  .cg-home:not(:has(.cg-probes-panel[hidden])) > .cg-status-strip,
+  .cg-home:not(:has(.cg-probes-panel[hidden])) > .cg-htimer,
+  .cg-home:not(:has(.cg-probes-panel[hidden])) > .cg-home-foot {
+    grid-column: 1;
+  }
+  .cg-home:not(:has(.cg-probes-panel[hidden])) > .cg-probes-panel {
+    grid-column: 2;
+    grid-row: 2 / span 6;
+  }
+
+  /* ---- Recipe & Timer Tab: 2-Column Workspace (Timer Card Left | Recipes Library Right) ---- */
+  main.view > .cg-cook-page:not(:has(.cg-recipe-sec[hidden])) {
+    max-width: 1160px;
+    display: grid;
+    grid-template-columns: 330px minmax(0, 1fr);
+    column-gap: 22px;
+    row-gap: 14px;
+    align-items: start;
+  }
+  .cg-cook-page:not(:has(.cg-recipe-sec[hidden])) > .run-card {
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
+  .cg-cook-page:not(:has(.cg-recipe-sec[hidden])) > .cg-timer-card {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .cg-cook-page:not(:has(.cg-recipe-sec[hidden])):has(> .run-card[hidden]) > .cg-timer-card {
+    grid-row: 1;
+  }
+  .cg-cook-page:not(:has(.cg-recipe-sec[hidden])) > .cg-timer-card > .btn.block {
+    max-width: none;
+  }
+  .cg-cook-page:not(:has(.cg-recipe-sec[hidden])) > .cg-recipe-sec {
+    grid-column: 2;
+  }
+  .cg-cook-page:not(:has(.cg-recipe-sec[hidden])) > .cg-dock {
+    grid-column: 2;
+  }
+}
+
+/* =====================================================================
+   DESKTOP SPLIT PROBE VIEW & EXPANDED SIDEBAR (1060px+ / 1120px+)
+   ===================================================================== */
+@media (min-width: 1060px) {
+  /* Food Probe Detail: Split Chart Left + Target & Doneness Picker Right */
+  main.view > .screen:has(> .cg-pview):not(:has(.cg-pview-dock)) {
+    max-width: 1180px;
+  }
+  .cg-pview:not(:has(.cg-pview-dock)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    column-gap: 22px;
+    row-gap: 16px;
+    align-items: start;
+  }
+  .cg-pview:not(:has(.cg-pview-dock)) > .cg-pview-head {
+    grid-column: 1 / -1;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .cg-pview:not(:has(.cg-pview-dock)) > .cg-pview-chart-slot {
+    grid-column: 1;
+    position: sticky;
+    top: 12px;
+  }
+  .cg-pview:not(:has(.cg-pview-dock)) > .cg-pview-body {
+    grid-column: 2;
+  }
+}
+
+@media (min-width: 1120px) {
+  :root {
+    --nav-w: 224px;
+    --page-pad: 32px;
+  }
+
+  /* Expanded iPad Landscape / Desktop Sidebar */
+  .tabbar {
+    padding: calc(env(safe-area-inset-top) + 16px) 12px calc(env(safe-area-inset-bottom) + 16px);
+    gap: 4px;
+  }
+  .nav-brand {
+    justify-content: flex-start;
+    gap: 11px;
+    padding: 4px 8px 16px;
+    margin-bottom: 8px;
+  }
+  .nav-brand-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+  }
+  .nav-brand-mark svg { width: 22px; height: 22px; }
+  .nav-brand-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .nav-brand-text strong {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nav-brand-text small {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tabbar a {
+    flex-direction: row;
+    justify-content: flex-start;
+    height: 44px;
+    padding: 0 13px;
+    gap: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .tabbar a svg,
+  .tabbar a.tab-center svg {
+    width: 20px;
+    height: 20px;
+  }
+  .tabbar a.active::before {
+    height: 20px;
+  }
 }
