@@ -100,7 +100,7 @@ export async function promptCutOptions(q, { title, defaultIn = 1.25, isRest = tr
     const heatNote = effCook >= searThresh
       ? `Sear heat (>${searThresh}${degUnit()}) · Steep outer gradient & larger carryover`
       : effCook > 0
-        ? `Grill ~${Math.round(effCook)}${degUnit()} · Dynamic 1D heat & wet-bulb model`
+        ? `Pit ~${Math.round(effCook)}${degUnit()} · Dynamic 1D heat & wet-bulb model`
         : 'Dynamic 1D heat & wet-bulb carryover model';
 
     const tv = el('input', { type: 'text', inputmode: 'decimal', value: String(initVal), 'aria-label': `Cut thickness (${tu})` });

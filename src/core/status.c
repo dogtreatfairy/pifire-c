@@ -66,6 +66,7 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 	cJSON_AddNumberToObject(o, "duty_cycle", s->duty_cycle);
 	cJSON_AddBoolToObject(o, "lid_open", s->lid_open);
 	cJSON_AddBoolToObject(o, "lid_event", s->lid_event);
+	cJSON_AddBoolToObject(o, "lid_recovering", s->lid_recovering);
 	{
 		/* a restart nobody asked for from the app, for ten minutes: what the "Grill Restarted" rule reads */
 		cJSON *r = cJSON_AddObjectToObject(o, "restarted");

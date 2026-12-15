@@ -446,6 +446,8 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 	}
 	c->lid_open = false;
 	c->lid_event = false;
+	c->lid_recovering = false;
+	c->lid_recover_t = 0;
 	c->lid_hist_n = 0;
 	c->lid_hist_head = 0;
 	c->fan_pid_active = false;
@@ -2384,6 +2386,19 @@ static void run_hold_cycle(pf_control *c, double now)
 			c->safety.ctrl_fault_count = 0;
 			/* Finite saturated demand is normal on large setpoint jumps; clamp cleanly, never fault. */
 			u = pf_clamp(u, -1.0, 2.0);
+			/* Smart gentle recovery after a lid-open event: ease back to setpoint without
+			 * dumping excess fuel that flares the firepot and burns meat. */
+			if (c->lid_recovering) {
+				if ((c->pit_valid && c->pit_c >= c->setpoint_c - pf_delta_to_c(2.0, PF_UNITS_F)) ||
+				    now - c->lid_recover_t > 240.0) {
+					c->lid_recovering = false;
+				} else {
+					double base_u = (c->learn.u_ff > 0) ? c->learn.u_ff : pf_clamp(c->u_applied, c->cfg.u_min, c->cfg.u_max);
+					double frac = pf_clamp((now - c->lid_recover_t) / 180.0, 0.0, 1.0);
+					double max_recov_u = fmin(c->cfg.u_max, base_u + 0.04 + 0.14 * frac);
+					if (u > max_recov_u) u = max_recov_u;
+				}
+			}
 		}
 	}
 	c->u_raw = u;
@@ -2502,11 +2517,10 @@ static void setpoint_countdown(pf_control *c, double now)
 	c->eta_s += a * (raw - c->eta_s);
 }
 
-/* Has the pit just fallen faster than a grill can cool by itself? With no fuel at all the pit loses
- * at most about 4 C a minute; opening the lid takes it down 15 to 40 C a minute. A drop of more than
- * 0.3 C a second held over fifteen seconds (and at least 4 C of it), from a pit that was near its set
- * point, is the lid. Sampled once a second into a short ring. */
-#define LID_RATE_C_S 0.3
+/* Standard lid-open detection: pit drops at least 12 F (~6.67 C) within 15 seconds,
+ * gated to working temperatures [min_target_c, max_target_c) so a cold start or
+ * pre-working-temperature fire cannot falsely trigger it. Sampled once a second into a short ring. */
+#define LID_DROP_F   12.0
 #define LID_SPAN_S   15.0
 static bool lid_watch(pf_control *c, double now)
 {
@@ -2518,24 +2532,21 @@ static bool lid_watch(pf_control *c, double now)
 		c->lid_hist_head = (c->lid_hist_head + 1) % 20;
 		if (c->lid_hist_n < 20) c->lid_hist_n++;
 	}
-	/* the sample from about fifteen seconds ago */
+	double work = c->mode == PF_MODE_HOLD ? c->setpoint_c : c->cfg.smoke_min_c;
+	/* While intentionally coasting down from a hot pit (e.g. 450 F -> 225 F), Newton cooling
+	 * alone can be steep; do not misclassify intentional cooldown above work as an open lid. */
+	if (c->safety.stepdown_armed && c->pit_c > work) return false;
+	double drop_thresh_c = pf_delta_to_c(LID_DROP_F, PF_UNITS_F);
+	/* Check samples within the last 15 seconds: if the pit was within [min_target, max_target)
+	 * and has fallen by at least 12 F within <= 15 s, the lid is open. */
 	for (int k = 0; k < c->lid_hist_n; k++) {
 		int i = (c->lid_hist_head - 1 - k + 40) % 20;
 		double age = now - c->lid_hist_t[i];
-		if (age < LID_SPAN_S) continue;
-		double then = c->lid_hist_c[i], drop = then - c->pit_c;
-		/* near where this mode works: the set point in Hold, the smoke minimum in Smoke. Smoke used
-		 * to be compared with whatever set point the last Hold left behind, so after any hold at
-		 * 225 F a lid opened in Smoke was never a lid -- only, in time, a flame-out. */
-		double work = c->mode == PF_MODE_HOLD ? c->setpoint_c : c->cfg.smoke_min_c;
-		/* While intentionally coasting down from a hot pit (e.g. 450 F -> 225 F), Newton cooling
-		 * alone exceeds 0.3 C/s; do not misclassify intentional cooldown above work as an open lid. */
-		if (c->safety.stepdown_armed && c->pit_c > work) return false;
-		double amb = isfinite(c->ambient_c) ? c->ambient_c : 20.0;
-		/* Recognise a lid drop both near the working temp AND while climbing once the barrel is
-		 * genuinely hot (> 40 C above ambient): a closed grill cannot shed 18 C/min on its own. */
-		bool was_hot = then >= work - 8.0 || then >= amb + 40.0;
-		return was_hot && drop >= 4.0 && drop / age >= LID_RATE_C_S;
+		if (age <= 0.0) continue;
+		if (age > LID_SPAN_S + 0.5) break;
+		double then = c->lid_hist_c[i];
+		bool in_range = then >= c->cfg.min_target_c && then < c->cfg.max_target_c;
+		if (in_range && (then - c->pit_c) >= drop_thresh_c) return true;
 	}
 	return false;
 }
@@ -2558,14 +2569,11 @@ static void run_mode(pf_control *c, double now)
 		}
 		setpoint_countdown(c, now);
 		double work_c = c->mode == PF_MODE_HOLD ? c->setpoint_c : g->smoke_min_c;
-		bool mode_reached = c->mode == PF_MODE_HOLD ? c->target_reached : c->safety.reached;
-		/* threshold is a percentage of the working temperature in the user's units */
-		double lid_thresh_c = pf_to_c(pf_from_c(work_c, g->units) * (100.0 - g->lid_threshold_pct) / 100.0, g->units);
 		bool dropped = lid_watch(c, now);
 		if (dropped && !c->lid_event) {
-			/* The lid, recognised by how fast the pit fell. Everything that asks "is the grill
-			 * getting there" starts its clock again from here: a pit short of its target while it
-			 * recovers from the cook checking the meat is not a grill that cannot hold. */
+			/* The lid, recognised by a 12 F drop in 15 s within [min_target, max_target).
+			 * Everything that asks "is the grill getting there" starts its clock again from here:
+			 * a pit short of its target while it recovers from checking the meat is not a fault. */
 			c->lid_event = true;
 			c->lid_event_t = now;
 			c->climb_dirty = true;
@@ -2573,7 +2581,7 @@ static void run_mode(pf_control *c, double now)
 			c->aim_pit_c = c->pit_c;
 			c->eta_s = -1;
 			learn_reset_window(c, now);
-			LOGI(TAG, "lid opened: the pit fell %.1f C faster than the grill cools", c->lid_hist_c[(c->lid_hist_head + 20 - 1) % 20] - c->pit_c);
+			LOGI(TAG, "lid opened: pit dropped >= 12 F in 15 s");
 			event(PF_LVL_INFO, "LID_EVENT", "Lid opened");
 		}
 		/* at most five minutes: a fire that went out looks like a lid at first, and the stall and
@@ -2582,8 +2590,9 @@ static void run_mode(pf_control *c, double now)
 			c->lid_event = false;
 			LOGI(TAG, "lid event over after %.0f s", now - c->lid_event_t);
 		}
-		if (mode_reached && g->lid_detect && !c->lid_open && (dropped || (!c->safety.stepdown_armed && c->pit_c < lid_thresh_c))) {
+		if (g->lid_detect && !c->lid_open && dropped) {
 			c->lid_open = true;
+			c->lid_recovering = false;
 			c->lid_open_until = now + g->lid_pause_s;
 			c->lid_low_c = c->pit_c;
 			c->target_reached = false;
@@ -2600,19 +2609,26 @@ static void run_mode(pf_control *c, double now)
 			event(PF_LVL_INFO, "LID_OPEN", "Lid open detected, holding the learned feed");
 		}
 		if (c->lid_open) {
-			/* The lid is back on when the pit, having bottomed out, has climbed a set distance off
-			 * that low: the garden's air stops flowing through and the fire shows again. The timer
-			 * is the backstop for a lid left open, or a pit that never turned. */
+			/* The lid is back on when the pit quits dropping and rises 10 F (lid_resume_rise_c)
+			 * off its low, OR reaches the setpoint (after having dipped below it). The timer is
+			 * the backstop for a lid left open. */
 			if (c->pit_valid && c->pit_c < c->lid_low_c) c->lid_low_c = c->pit_c;
+			bool dipped = c->lid_low_c < work_c - pf_delta_to_c(2.0, PF_UNITS_F);
 			bool risen = c->pit_valid && c->pit_c >= c->lid_low_c + g->lid_resume_rise_c;
-			if (risen || now > c->lid_open_until) {
+			bool at_sp = dipped && c->pit_valid && c->pit_c >= work_c;
+			if (risen || at_sp || now > c->lid_open_until) {
 				c->lid_open = false;
 				fan_on(c, c->duty_cycle);
+				if (c->mode == PF_MODE_HOLD && !at_sp) {
+					c->lid_recovering = true;
+					c->lid_recover_t = now;
+				}
 				/* Hold's cycle is already running at the learned feed and the controller takes the
 				 * next one; Smoke starts a fresh cycle, as it always did */
 				if (c->mode != PF_MODE_HOLD) pf_cycle_begin(&c->cycle, &c->ccfg, now, g->u_min);
-				if (risen) LOGI(TAG, "lid closed: the pit is %.1f C off its low, control resumes", c->pit_c - c->lid_low_c);
-				else LOGI(TAG, "lid open pause ended");
+				if (at_sp) LOGI(TAG, "lid closed: pit reached setpoint, control resumes");
+				else if (risen) LOGI(TAG, "lid closed: pit rose %.1f C off its low, gentle recovery started", c->pit_c - c->lid_low_c);
+				else LOGI(TAG, "lid open pause ended, gentle recovery started");
 			}
 		}
 	}
@@ -3112,6 +3128,7 @@ static void publish(pf_control *c, double now)
 	s.cycle_s = c->ccfg.cycle_s;
 	s.lid_open = c->lid_open;
 	s.lid_event = c->lid_event;
+	s.lid_recovering = c->lid_recovering;
 	pf_strlcpy(s.restart_reason, c->restart_reason, sizeof s.restart_reason);
 	s.restart_wall = c->restart_wall;
 	s.restart_resumed = c->restart_resumed;

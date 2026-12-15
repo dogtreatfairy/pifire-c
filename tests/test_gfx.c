@@ -16,7 +16,7 @@ static const char *status_json =
 "\"timer\":{\"running\":false,\"remaining\":0},\"coldstart\":{\"active\":false,\"reached\":false,\"remaining\":0},"
 "\"safety\":{\"error_code\":\"\",\"error_msg\":\"\"},"
 "\"net\":{\"ip\":\"10.0.0.5\",\"ssid\":\"Kitchen\",\"signal\":72,\"port\":80},"
-"\"probes\":[{\"label\":\"Grill\",\"name\":\"Grill\",\"role\":\"Primary\",\"enabled\":true,\"valid\":true,\"temp\":227,\"target\":0},"
+"\"probes\":[{\"label\":\"Pit\",\"name\":\"Pit\",\"role\":\"Primary\",\"enabled\":true,\"valid\":true,\"temp\":227,\"target\":0},"
 "{\"label\":\"Probe1\",\"name\":\"Probe 1\",\"role\":\"Food\",\"enabled\":true,\"valid\":true,\"temp\":164,\"target\":203,\"eta_s\":4920,\"device\":\"chefiq1\",\"wireless\":true,\"rssi\":-67,\"signal\":3,\"battery\":80,\"ambient\":221,\"ambient_label\":\"Chef1Amb\"},"
 "{\"label\":\"Chef1Amb\",\"name\":\"Chef iQ 1 Ambient\",\"role\":\"Food\",\"enabled\":true,\"valid\":true,\"temp\":221,\"target\":0,\"wireless\":true,\"companion\":true},"
 "{\"label\":\"Probe2\",\"name\":\"Probe 2\",\"role\":\"Food\",\"enabled\":true,\"valid\":true,\"temp\":195,\"target\":195},"
@@ -437,15 +437,15 @@ static void test_main_screen_focus_and_its_menus(void)
 	memcpy(plain, g.px, sizeof(uint16_t) * (size_t)g.w * (size_t)g.h);
 	ui.main_focus = PF_FOCUS_SETPOINT;
 	render_to(&g, st, &ui, "focus_pmode");
-	int col = g.vw - 100, pit_changed = 0, block_changed = 0;
-	for (int y = 76; y < 160; y++)
+	int pit_changed = 0, card_changed = 0;
+	for (int y = 0; y < g.h; y++)
 		for (int x = 0; x < g.w; x++) {
 			if (g.px[y * g.w + x] == plain[y * g.w + x]) continue;
-			if (x < col - 6) pit_changed++; else block_changed++;
+			if (y < 60) card_changed++; else pit_changed++;
 		}
 	free(plain);
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, pit_changed, "in Smoke the pit is not what a press changes");
-	TEST_ASSERT_TRUE_MESSAGE(block_changed > 200, "the P-mode line must turn over when picked out");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, pit_changed, "in Smoke the pit hero is not what a press changes");
+	TEST_ASSERT_TRUE_MESSAGE(card_changed > 200, "the Smoke P-mode tab card must turn over when picked out");
 	/* the P-mode selector it opens */
 	ui.main_focus = PF_FOCUS_NONE;
 	ui.temp_kind = 2; ui.temp_value = 2; ui.temp_focus = 0; ui.temp_editing = false;

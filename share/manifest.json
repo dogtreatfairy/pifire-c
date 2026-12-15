@@ -3642,8 +3642,8 @@
         "probe_info": [
           {
             "type": "Primary",
-            "label": "Grill",
-            "name": "Grill",
+            "label": "Pit",
+            "name": "Pit",
             "profile": "PT-1000-Ideal",
             "device": "ADS1115",
             "port": "ADC0",
@@ -3698,8 +3698,8 @@
         "probe_info": [
           {
             "type": "Primary",
-            "label": "Grill",
-            "name": "Grill",
+            "label": "Pit",
+            "name": "Pit",
             "profile": "PT-1000-Ideal",
             "device": "ADS1115",
             "port": "ADC0",
@@ -3763,8 +3763,8 @@
         "probe_info": [
           {
             "type": "Primary",
-            "label": "Grill",
-            "name": "Grill",
+            "label": "Pit",
+            "name": "Pit",
             "profile": "PT-1000-OEM",
             "device": "ADS1115",
             "port": "ADC0",
@@ -3832,8 +3832,8 @@
         "probe_info": [
           {
             "type": "Primary",
-            "label": "Grill",
-            "name": "Grill",
+            "label": "Pit",
+            "name": "Pit",
             "profile": "PT-1000-Ideal",
             "device": "ADS1115",
             "port": "ADC0",

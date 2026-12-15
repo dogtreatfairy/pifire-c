@@ -112,7 +112,7 @@ export async function renderProbes(view, opts = {}) {
        so -- rather than sitting greyed out, or on, under a note explaining when it counts. */
     const auxOnly = el('div');
     const paintAux = () => { auxOnly.innerHTML = ''; if (draft.type === 'Aux') auxOnly.append(tog('Ambient Reference', 'ambient', 'Used by learning and cold start')); };
-    const typeSeg = segmented([['Primary', 'Grill'], ['Food', 'Food'], ['Aux', 'Aux']], draft.type || 'Food', (v) => { draft.type = v; paintAux(); });
+    const typeSeg = segmented([['Primary', 'Pit'], ['Food', 'Food'], ['Aux', 'Aux']], draft.type || 'Food', (v) => { draft.type = v; paintAux(); });
     paintAux();
 
     const wireless = isWireless(p.device);
@@ -269,7 +269,7 @@ export async function renderProbes(view, opts = {}) {
   const renderTable = () => {
     updaters = [];
     table.innerHTML = '';
-    const GROUPS = [['Primary', 'Grill'], ['Food', 'Food'], ['Aux', 'Aux & Ambient']];
+    const GROUPS = [['Primary', 'Pit'], ['Food', 'Food'], ['Aux', 'Aux & Ambient']];
     const hidden = map.probe_info.filter((p) => p.show_on_home === false);
     const shown = setup ? map.probe_info : map.probe_info.filter((p) => p.show_on_home !== false);
 
@@ -299,7 +299,7 @@ export async function renderProbes(view, opts = {}) {
     const others = shown.filter((p) => p.type !== 'Primary');
 
     for (const p of primaries) {
-      const subEl = el('div', { class: 'cg-grill-sub' }, 'Grill chamber');
+      const subEl = el('div', { class: 'cg-grill-sub' }, 'Pit temperature');
       const valNum = el('span', {}, '—');
       const valUnit = el('small', {}, degUnit());
       const row = el('button', { class: 'cg-chamber-row', type: 'button', onclick: () => openProbe(p.label) },
@@ -416,7 +416,7 @@ export async function renderProbes(view, opts = {}) {
   const filterProbes = () => pushScreen((close) => {
     const draft = new Map(map.probe_info.map((p) => [p.label, p.show_on_home !== false]));
     const inner = el('div', {});   /* headings sit OUTSIDE the lists they label, as they do everywhere */
-    const GROUPS = [['Primary', 'Grill'], ['Food', 'Food'], ['Aux', 'Aux & Ambient']];
+    const GROUPS = [['Primary', 'Pit'], ['Food', 'Food'], ['Aux', 'Aux & Ambient']];
     for (const [role, heading] of GROUPS) {
       const members = map.probe_info.filter((p) => (p.type || 'Food') === role);
       if (!members.length) continue;

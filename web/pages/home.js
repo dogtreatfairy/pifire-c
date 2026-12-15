@@ -282,7 +282,7 @@ export function buildDock(s) {
 
 export function renderHome(view) {
   // Pit Chamber Hero with Setpoint Stepper, Future-Setpoint Rail, and Live Sparkline
-  const pitLabel = el('div', { class: 'cg-chamber-kicker' }, 'GRILL CHAMBER');
+  const pitLabel = el('div', { class: 'cg-chamber-kicker' }, 'PIT TEMPERATURE');
   const pitTempNum = el('span', {}, '—');
   const pitTempUnit = el('small', {}, degUnit());
   const pitTempWrap = el('div', { class: 'cg-chamber-temp' }, pitTempNum, pitTempUnit);
@@ -304,9 +304,9 @@ export function renderHome(view) {
   // Live Pit Progress Sparkline
   const sparkMeta = el('span', {}, '30m');
   const sparkSvg = el('div', {});
-  const pitHeadBtn = el('button', { type: 'button', style: 'all:unset;cursor:pointer;display:block;min-width:0', title: 'View grill chamber chart & controls' }, pitLabel, pitTempWrap);
-  const sparkBox = el('div', { class: 'cg-spark', style: 'cursor:pointer', title: 'View grill chamber chart & controls' },
-    el('div', { class: 'cg-spark-hdr' }, el('span', {}, 'Chamber Trend'), sparkMeta),
+  const pitHeadBtn = el('button', { type: 'button', style: 'all:unset;cursor:pointer;display:block;min-width:0', title: 'View pit temperature chart & controls' }, pitLabel, pitTempWrap);
+  const sparkBox = el('div', { class: 'cg-spark', style: 'cursor:pointer', title: 'View pit temperature chart & controls' },
+    el('div', { class: 'cg-spark-hdr' }, el('span', {}, 'Pit Trend'), sparkMeta),
     sparkSvg);
 
   // Option 3: Phase Progress Footer under the trend graph (Startup / Shutdown / Heating to Setpoint)
@@ -419,7 +419,7 @@ export function renderHome(view) {
       pitHeadBtn.onclick = () => openProbe(primary.label);
       sparkBox.onclick = () => openProbe(primary.label);
     }
-    setText(pitLabel, (primary?.name || 'GRILL CHAMBER').toUpperCase());
+    setText(pitLabel, (primary?.name && primary.name !== 'Pit' ? primary.name : 'PIT TEMPERATURE').toUpperCase());
     setText(pitTempNum, t == null ? '—' : fmtTemp(t));
     setText(pitTempUnit, u);
     pitTempWrap.classList.toggle('muted', stopped || t == null);

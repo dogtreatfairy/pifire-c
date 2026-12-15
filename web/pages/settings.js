@@ -574,10 +574,9 @@ const holdCycleFields = [
 /* Lid detection only ever acts in Hold -- it is a drop below the set point, and what it pauses is
    the controller -- so it is a section of Hold Mode, beside the feed it holds. */
 const lidFields = [
-  B('LidOpenDetectEnabled', 'Detect an open lid', 'Sudden drop: holds the learned feed until the lid is back on'),
-  I('LidOpenThreshold', 'Drop that counts as open (%)', 'Percentage below the set point', { min: 1, max: 50 }),
-  I('LidOpenPauseTime', 'Pause length (s)', 'At most; control resumes sooner once the pit climbs', { min: 10 }),
-  { path: 'LidOpenResumeRise', label: 'Rise that closes it', help: 'Over the lowest reading while open: control resumes', type: 'tempdelta' },
+  B('LidOpenDetectEnabled', 'Detect an open lid', '12°F drop in 15s (between min and max pit target): holds learned feed, then eases gently back to setpoint'),
+  I('LidOpenPauseTime', 'Max pause length (s)', 'Backstop if lid stays open; resumes sooner once pit rises off its low or reaches setpoint', { min: 10 }),
+  { path: 'LidOpenResumeRise', label: 'Rise that closes it', help: 'Rise over lowest pit temp (or reaching setpoint) starts gentle recovery [default 10°F]', type: 'tempdelta' },
 ];
 
 /* One switch for one question. There were three -- this one, "apply learned tuning" beside it, and
@@ -668,7 +667,7 @@ async function controllerPage(view) {
     () => openSub('Feed', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: holdCycleFields }] }, { onSaved: refreshRows })));
 
   const lidRow = navRow('door-open', '#30d158', 'Lid Detection',
-    cyc.LidOpenDetectEnabled ? `${cyc.LidOpenThreshold ?? '—'}% drop threshold` : 'Disabled',
+    cyc.LidOpenDetectEnabled ? `12°F / 15s drop · +${cyc.LidOpenResumeRise ?? 10}° rise` : 'Disabled',
     cyc.LidOpenDetectEnabled ? 'On' : 'Off',
     () => openSub('Lid Detection', pageCard({ title: '', sections: [{ id: 'cycle_data', title: '', fields: lidFields }] }, { onSaved: refreshRows })));
 
@@ -684,7 +683,7 @@ async function controllerPage(view) {
     if (ctlRow.subEl) ctlRow.subEl.textContent = summarise();
     if (learnRow.valEl) learnRow.valEl.textContent = l.enabled === false ? 'Off' : 'On';
     if (feedRow.subEl) feedRow.subEl.textContent = `${c.HoldCycleTime ?? '—'} s · ${c.u_min ?? '—'}–${c.u_max ?? '—'} duty`;
-    if (lidRow.subEl) lidRow.subEl.textContent = c.LidOpenDetectEnabled ? `${c.LidOpenThreshold ?? '—'}% drop threshold` : 'Disabled';
+    if (lidRow.subEl) lidRow.subEl.textContent = c.LidOpenDetectEnabled ? `12°F / 15s drop · +${c.LidOpenResumeRise ?? 10}° rise` : 'Disabled';
     if (lidRow.valEl) lidRow.valEl.textContent = c.LidOpenDetectEnabled ? 'On' : 'Off';
     if (weatherRow.subEl) weatherRow.subEl.textContent = w.enabled ? (w.postal_code || 'Local outdoor ambient') : 'Disabled';
     if (weatherRow.valEl) weatherRow.valEl.textContent = w.enabled ? 'On' : 'Off';

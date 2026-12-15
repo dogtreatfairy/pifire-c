@@ -178,7 +178,9 @@ static void open_temp(tft_t *t, pf_action act, const char *title, const char *bu
 {
 	bool c = false;
 	temp_step(t, &c);
-	double lo = c ? 50 : 120, hi = c ? 300 : 570;
+	bool is_pit = act == PF_ACT_HOLD || act == PF_ACT_STARTUP_HOLD;
+	double lo = is_pit ? pf_set_num("safety.min_target", c ? 70 : 160) : (c ? 35 : 100);
+	double hi = is_pit ? pf_set_num("safety.max_target", c ? 290 : 550) : (c ? 150 : 300);
 	if (value < lo) value = lo;
 	if (value > hi) value = hi;
 	t->ui.temp_value = round(value);
@@ -253,7 +255,10 @@ static void open_confirm(tft_t *t, pf_action act, const char *text, const char *
 static void spin_temp(tft_t *t, int dir, double now)
 {
 	bool c = false;
-	double step = temp_step(t, &c), lo = c ? 50 : 120, hi = c ? 300 : 570;
+	bool is_pit = t->ui.temp_action == PF_ACT_HOLD || t->ui.temp_action == PF_ACT_STARTUP_HOLD;
+	double step = temp_step(t, &c);
+	double lo = is_pit ? pf_set_num("safety.min_target", c ? 70 : 160) : (c ? 35 : 100);
+	double hi = is_pit ? pf_set_num("safety.max_target", c ? 290 : 550) : (c ? 150 : 300);
 	if (t->ui.temp_kind == 2) {   /* P-mode: ten values, one a click however fast it is spun */
 		t->ui.temp_value += dir;
 		if (t->ui.temp_value < 0) t->ui.temp_value = 0;
@@ -844,7 +849,7 @@ static void handle_key(tft_t *t, pf_key k, double now)
 			if (hold_sp) {
 				double sp = pf_json_num(t->status, "setpoint", 0);
 				if (!(sp > 0)) sp = pf_set_num("startup.start_to_mode.primary_setpoint", 225);
-				open_temp(t, PF_ACT_HOLD, "HOLD TEMP", "Set", sp);
+				open_temp(t, PF_ACT_HOLD, "TARGET PIT", "Set", sp);
 			} else if (!strcmp(mode, "Smoke")) {
 				open_pmode(t);
 			} else {

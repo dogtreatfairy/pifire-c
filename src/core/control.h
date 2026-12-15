@@ -123,6 +123,7 @@ typedef struct {
 	/* lid / fan */
 	bool lid_open; double lid_open_until;
 	double lid_low_c;           /* the lowest the pit has been since the lid opened: the pause ends once it has climbed back from there */
+	bool lid_recovering; double lid_recover_t;   /* gentle post-lid smart recovery ramp to setpoint */
 	/* A lid event: the pit falling faster than a grill can cool by itself, and the recovery after it.
 	 * Recognised whether or not the feed pause is switched on, so notifications and learning can
 	 * tell a cook checking the meat from a fire going out. */

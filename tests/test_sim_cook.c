@@ -243,6 +243,94 @@ static void test_a_grill_cooling_by_itself_is_not_a_lid(void)
 	TEST_ASSERT_FALSE(seen);
 }
 
+/* Lid-open detection must only trigger when pit is within [min_target, max_target) and drops
+ * at least 12 F in 15 s; recovery resumes on +10 F rise or reaching setpoint, and gently caps
+ * post-lid auger duty so the fire doesn't flare and burn meat. */
+static void test_lid_open_range_gate_12f_15s_and_gentle_recovery(void)
+{
+	pf_settings_patch("cycle_data", "{\"LidOpenDetectEnabled\":true,\"LidOpenPauseTime\":600,\"LidOpenResumeRise\":10}", NULL, 0);
+	pf_control_reload_settings(&ctrl);
+	pf_cmd_mode(PF_MODE_HOLD, 225);
+	tick(250 + 40 * 60);
+	TEST_ASSERT_EQUAL(PF_MODE_HOLD, ctrl.mode);
+
+	/* 1. Below controller min_target (160 F): a 15 F drop in 15 s must NOT trigger lid open */
+	pf_sim_model()->pit_c = pf_f_to_c(145);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(25);
+	ctrl.lid_hist_n = 0; ctrl.lid_open = false; ctrl.lid_event = false;
+	for (int k = 0; k < 15; k++) {
+		pf_sim_model()->pit_c -= pf_delta_to_c(1.1, PF_UNITS_F);
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_open, "below min_target must not trigger lid_open");
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_event, "below min_target must not trigger lid_event");
+
+	/* 2. Above controller max_target (550 F): a 15 F drop in 15 s must NOT trigger lid open */
+	pf_sim_model()->pit_c = pf_f_to_c(570);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(25);
+	ctrl.lid_hist_n = 0; ctrl.lid_open = false; ctrl.lid_event = false;
+	for (int k = 0; k < 15; k++) {
+		pf_sim_model()->pit_c -= pf_delta_to_c(1.1, PF_UNITS_F);
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_open, "at/above max_target must not trigger lid_open");
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_event, "at/above max_target must not trigger lid_event");
+
+	/* 3. Inside [min_target, max_target) at 225 F: a 12+ F drop in 15 s DOES trigger */
+	pf_sim_model()->pit_c = pf_f_to_c(225);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(25);
+	ctrl.lid_hist_n = 0; ctrl.lid_open = false; ctrl.lid_event = false;
+	for (int k = 0; k < 15; k++) {
+		pf_sim_model()->pit_c -= pf_delta_to_c(1.0, PF_UNITS_F);
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.lid_open, "15 F drop in 15 s at 225 F must trigger lid_open");
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.lid_event, "15 F drop in 15 s at 225 F must trigger lid_event");
+
+	/* 4. Pit stops dropping and rises 10 F -> exits lid_open into gentle lid_recovering */
+	double low_c = ctrl.lid_low_c;
+	pf_sim_model()->pit_c = low_c + pf_delta_to_c(11.0, PF_UNITS_F);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	for (int k = 0; k < 20 && ctrl.lid_open; k++) {
+		pf_sim_model()->pit_c = low_c + pf_delta_to_c(11.0, PF_UNITS_F);
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_open, "+10 F rise off low must end lid_open");
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.lid_recovering, "must enter gentle lid_recovering when still below setpoint");
+	/* Run a couple of cycles and confirm duty is gently capped well below u_max */
+	tick(30);
+	TEST_ASSERT_TRUE_MESSAGE(ctrl.u_applied < ctrl.cfg.u_max - 0.1, "gentle recovery must not slam auger to u_max");
+
+	/* 5. Reaching setpoint while lid_open also immediately resumes control (even before +10 F rise) */
+	pf_sim_model()->pit_c = pf_f_to_c(225);
+	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+	tick(25);
+	ctrl.lid_hist_n = 0; ctrl.lid_open = false; ctrl.lid_event = false;
+	for (int k = 0; k < 15; k++) {
+		pf_sim_model()->pit_c -= pf_delta_to_c(1.0, PF_UNITS_F);
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_TRUE(ctrl.lid_open);
+	/* Lower setpoint to 217 F while lid is open at ~210 F; rising to 218 F (+8 F < 10 F) hits setpoint */
+	pf_cmd sp_cmd = { .type = PF_CMD_SETPOINT, .num = 217 };
+	pf_cmdq_push(&sp_cmd);
+	for (int k = 0; k < 20 && ctrl.lid_open; k++) {
+		pf_sim_model()->pit_c = pf_f_to_c(218);
+		for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
+		tick(1);
+	}
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_open, "reaching setpoint must end lid_open immediately");
+	TEST_ASSERT_FALSE_MESSAGE(ctrl.lid_recovering, "already at setpoint, no recovery ramp needed");
+}
+
 /* An overtemperature on a pit that then falls keeps its cool-down fan. */
 static void test_overtemp_with_a_falling_pit_keeps_the_fan(void)
 {
@@ -1475,6 +1563,7 @@ int main(void)
 	RUN_TEST(test_a_lid_toggle_keeps_the_fan);
 	RUN_TEST(test_a_lid_drop_is_recognised_and_restarts_the_clock);
 	RUN_TEST(test_a_grill_cooling_by_itself_is_not_a_lid);
+	RUN_TEST(test_lid_open_range_gate_12f_15s_and_gentle_recovery);
 	RUN_TEST(test_overtemp_errors);
 	RUN_TEST(test_a_dead_pot_is_not_fed_for_long);
 	RUN_TEST(test_a_fire_lost_on_the_way_up_is_caught_at_the_drop);

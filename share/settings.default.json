@@ -1,5 +1,5 @@
 {
-  "schema_version": 31,
+  "schema_version": 32,
   "globals": {
     "grill_name": "",
     "units": "F",
@@ -235,14 +235,14 @@
       },
       "PT-1000-OEM": {
         "id": "PT-1000-OEM",
-        "name": "PT-1000-Grill-Probe-OEM",
+        "name": "PT-1000-Pit-Probe-OEM",
         "A": 0.04136906456,
         "B": -0.00677987613,
         "C": 2.760294589e-05
       },
       "PT-1000-PiFire": {
         "id": "PT-1000-PiFire",
-        "name": "PT-1000-Grill-Probe-PiFire",
+        "name": "PT-1000-Pit-Probe-PiFire",
         "A": 0.05469905897345206,
         "B": -0.009473055040089443,
         "C": 4.3768560703857386e-05
@@ -302,8 +302,8 @@
       "probe_info": [
         {
           "type": "Primary",
-          "label": "Grill",
-          "name": "Grill",
+          "label": "Pit",
+          "name": "Pit",
           "profile": "PT-1000-OEM",
           "device": "ADS1115",
           "port": "ADC0",

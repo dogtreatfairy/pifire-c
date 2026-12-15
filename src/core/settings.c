@@ -993,6 +993,22 @@ int pf_settings_init(const char *path)
 			LOGI(TAG, "settings migrated to schema 31 (quiet non-critical default notification rules)");
 			added = 1;
 		}
+		if (ver < 32) {
+			/* Rename default Primary probe terminology from "Grill" to "Pit". */
+			cJSON *pi = pf_json_path(g_root, "probe_settings.probe_map.probe_info"), *p;
+			cJSON_ArrayForEach(p, pi) {
+				if (!strcmp(pf_json_str(p, "type", ""), "Primary")) {
+					if (!strcmp(pf_json_str(p, "name", ""), "Grill"))
+						cJSON_ReplaceItemInObject(p, "name", cJSON_CreateString("Pit"));
+					if (!strcmp(pf_json_str(p, "label", ""), "Grill"))
+						cJSON_ReplaceItemInObject(p, "label", cJSON_CreateString("Pit"));
+				}
+			}
+			cJSON *sv = cJSON_GetObjectItem(g_root, "schema_version");
+			if (sv) cJSON_SetNumberValue(sv, 32); else cJSON_AddNumberToObject(g_root, "schema_version", 32);
+			LOGI(TAG, "settings migrated to schema 32 (Primary probe renamed Grill -> Pit)");
+			added = 1;
+		}
 		/* after the migrations so a new release's built-in rules reach an existing settings file */
 		if (adopt_builtin_rules(g_root, defaults)) added = 1;
 		cJSON_Delete(defaults);
