@@ -99,31 +99,37 @@ const stopGrill = (s) => (s.mode === 'Error' ? cmd({ cmd: 'stop' }) : confirmDia
 
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
+function fmtShortEta(secs) {
+  const m = Math.max(1, Math.round(secs / 60));
+  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`;
+}
+
+function vertBattSvg(pct) {
+  const fillH = pct > 0 ? Math.max(1, Math.min(7, Math.round((7 * Math.min(100, pct)) / 100))) : 0;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 8 13');
+  svg.setAttribute('class', 'cg-vbatt');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<rect x="2" y="0" width="4" height="2" fill="currentColor"/><rect x="0.5" y="2.5" width="7" height="10" fill="none" stroke="currentColor" stroke-width="1"/>${fillH > 0 ? `<rect x="2" y="${4 + (7 - fillH)}" width="4" height="${fillH}" fill="currentColor"/>` : ''}`;
+  return svg;
+}
+
 function probeCard(label) {
   const c = {};
-  c.bt = el('span', { class: 'pc-bt' });
-  c.name = el('span', { class: 'cg-pname-t' });
+  c.name = el('span', { class: 'cg-pname' });
   c.links = el('span', { class: 'cg-plinks' });
-  c.tempVal = el('span');
-  c.tempUnit = el('small');
-  c.eta = el('span', { class: 'cg-peta' });
-  c.barFill = el('i');
-  c.bar = el('div', { class: 'cg-pbar' }, c.barFill);
-  c.goal = el('span', { class: 'cg-pgoal' });
-  c.step = el('span', { class: 'cg-pstep' });
+  c.tempVal = el('div', { class: 'cg-ptemp' }, '--');
+  c.bl = el('span', { class: 'cg-pbl' });
+  c.br = el('span', { class: 'cg-pbr' });
   c.root = el('button', { class: 'cg-pcard', type: 'button', onclick: () => openProbe(label) },
-    el('div', { class: 'cg-pcard-head' },
-      el('span', { class: 'cg-pname' }, c.bt, c.name),
-      c.links),
-    el('div', { class: 'cg-ptemp-row' },
-      el('span', { class: 'cg-ptemp' }, c.tempVal, c.tempUnit),
-      c.eta),
-    c.bar,
-    el('div', { class: 'cg-pfoot' }, c.goal, c.step));
+    el('div', { class: 'cg-pcard-head' }, c.name, c.links),
+    c.tempVal,
+    el('div', { class: 'cg-pfoot' }, c.bl, c.br));
   return c;
 }
 
-function updateProbeCard(c, p) {
+function updateProbeCard(c, p, showBatPhase = false) {
   const hit = p.target > 0 && p.valid && p.temp >= p.target;
   const step = PF.units === 'C' ? 3 : 5;
   const over = hit ? p.temp - p.target : 0;
@@ -132,53 +138,54 @@ function updateProbeCard(c, p) {
   const cls = `cg-pcard${p.valid ? '' : ' invalid'}${has ? ' has-target' : ''}${hit ? ` hit ${level}` : ''}${p.alert ? ' alert' : ''}`;
   if (c.root.className !== cls) c.root.className = cls;
 
-  setText(c.name, p.name);
-  const lk = p.wireless ? `${p.valid ? p.signal ?? 0 : -1}|${p.battery ?? ''}` : '';
+  setText(c.name, (p.name || '?').toUpperCase());
+
+  /* Top-right: BT symbol + 4 signal bars for wireless probes */
+  const lk = p.wireless ? `${p.valid ? p.signal ?? 0 : 0}` : '';
   if (c.links.dataset.k !== lk) {
     c.links.dataset.k = lk;
-    c.bt.replaceChildren(...(p.wireless ? [btIcon()] : []));
-    c.links.replaceChildren(...(p.wireless ? [sigBars(p.valid ? Math.max(0, Math.min(4, p.signal ?? 0)) : 0), battIcon(p.battery)].filter(Boolean) : []));
-  }
-  setText(c.tempVal, p.valid ? fmtTemp(p.temp) : '—');
-  setText(c.tempUnit, p.valid ? degUnit() : '');
-
-  const etaMin = !has || hit || !(p.eta_s > 0) ? 0 : Math.max(1, Math.round(p.eta_s / 60));
-  const readyAt = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
-  const etaText = !has ? '' : hit ? 'Done' : etaMin > 0 ? `~${fmtEta(etaMin * 60)} · ${readyAt}` : '';
-  setText(c.eta, etaText);
-  c.eta.hidden = !etaText;
-
-  c.bar.hidden = !has;
-  if (has) {
-    const base = PF.units === 'C' ? 15 : 55;
-    const pct = p.valid ? Math.max(4, Math.min(100, ((p.temp - base) / Math.max(1, p.target - base)) * 100)) : 0;
-    c.barFill.style.width = `${pct.toFixed(1)}%`;
+    c.links.replaceChildren(...(p.wireless ? [btIcon(), sigBars(p.valid ? Math.max(0, Math.min(4, p.signal ?? 0)) : 0)].filter(Boolean) : []));
   }
 
-  const goalText = has ? `Goal ${fmtTemp(p.target)}°` : (p.valid ? 'Set target' : 'Disconnected');
-  setText(c.goal, goalText);
-  c.goal.classList.toggle('muted', !has);
+  /* Center: big centered reading (matches grill display) */
+  setText(c.tempVal, p.valid ? fmtTemp(p.temp) : '--');
 
-  let stepText = '';
-  if (p.alert) stepText = p.alert;
-  else if (p.resting) stepText = `Rest ${fmtTemp(p.rest_peak)}°`;
-  else if (p.next_step) stepText = p.next_step;
-  else if (has && p.done) stepText = p.done;
-  setText(c.step, stepText);
-  c.step.hidden = !stepText;
+  /* Bottom-left: alert > cycling ETA / vertical battery every 4s */
+  const hasBat = p.wireless && p.battery != null && p.battery >= 0;
+  const hasEta = !p.alert && has && !hit && p.eta_s > 0;
+  const showBat = hasBat && !p.alert && (!hasEta || showBatPhase);
+  const blKey = p.alert ? `A:${p.alert}` : showBat ? `B:${p.battery}` : hasEta ? `E:${fmtShortEta(p.eta_s)}` : '';
+  if (c.bl.dataset.k !== blKey) {
+    c.bl.dataset.k = blKey;
+    c.bl.className = `cg-pbl${showBat ? (p.battery <= 20 ? ' crit' : ' bat') : ''}`;
+    if (p.alert) {
+      c.bl.replaceChildren(document.createTextNode(p.alert.toUpperCase()));
+    } else if (showBat) {
+      c.bl.replaceChildren(vertBattSvg(p.battery), document.createTextNode(`${p.battery}%`));
+    } else if (hasEta) {
+      c.bl.replaceChildren(document.createTextNode(fmtShortEta(p.eta_s)));
+    } else {
+      c.bl.replaceChildren();
+    }
+  }
+
+  /* Bottom-right: target temp always pinned bottom-right (no degree symbol) */
+  setText(c.br, has ? `${fmtTemp(p.target)}` : '');
 }
+
+const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
 
 function orderProbes(food) {
-  return food;
+  return [...food].sort((a, b) => natCmp(a.name, b.name) || natCmp(a.label, b.label));
 }
 
-function renderProbeGrid(grid, cards, s) {
+function renderProbeGrid(grid, cards, s, showBatPhase = false) {
   const food = orderProbes(s.probes.filter((p) => p.role === 'Food' && p.enabled && p.home !== false && !p.companion));
   const seen = new Set();
   for (const p of food) {
     let c = cards.get(p.label);
     if (!c) { c = probeCard(p.label); cards.set(p.label, c); }
-    updateProbeCard(c, p);
+    updateProbeCard(c, p, showBatPhase);
     seen.add(p.label);
   }
   for (const [label, c] of cards) if (!seen.has(label)) { c.root.remove(); cards.delete(label); }
@@ -192,29 +199,42 @@ function renderProbeGrid(grid, cards, s) {
 function drawPitSparkline(svgBox, pts, setpoint, curTemp) {
   const wide = window.innerWidth >= 768;
   const W = Math.max(260, Math.round(svgBox.clientWidth) || 340);
-  const H = wide ? 82 : 46;
-  const padX = 6, padY = wide ? 8 : 5;
+  const H = wide ? 86 : 54;
+  const padL = 26, padR = 4, padY = wide ? 8 : 6;
   const data = pts.length >= 2 ? pts : (curTemp != null ? [curTemp, curTemp] : []);
   if (!data.length) {
-    svgBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><line x1="${padX}" y1="${H / 2}" x2="${W - padX}" y2="${H / 2}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3"/></svg>`;
+    svgBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><line x1="${padL}" y1="${H / 2}" x2="${W - padR}" y2="${H / 2}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3"/></svg>`;
     return;
   }
   const vals = [...data, ...(setpoint > 0 ? [setpoint] : [])];
-  const minV = Math.min(...vals) - 10, maxV = Math.max(...vals) + 10;
+  const rawMin = Math.min(...vals) - 10, rawMax = Math.max(...vals) + 10;
+  const minV = Math.floor(rawMin / 5) * 5;
+  const maxV = Math.ceil(rawMax / 5) * 5;
   const span = Math.max(15, maxV - minV);
-  const X = (i) => padX + (i / Math.max(1, data.length - 1)) * (W - padX * 2);
+  const X = (i) => padL + (i / Math.max(1, data.length - 1)) * (W - padL - padR);
   const Y = (v) => padY + (1 - (v - minV) / span) * (H - padY * 2);
   const line = data.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
   const area = `${line} L${X(data.length - 1).toFixed(1)},${H} L${X(0).toFixed(1)},${H} Z`;
-  const spY = setpoint > 0 ? Y(setpoint).toFixed(1) : null;
+  const spY = setpoint > 0 ? Y(setpoint) : null;
   const lastX = X(data.length - 1).toFixed(1);
   const lastY = Y(data[data.length - 1]).toFixed(1);
+  const lbl = (y, txt, fill = 'rgba(255,255,255,0.48)', fw = '600') =>
+    `<text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="${fill}" font-size="9.5" font-weight="${fw}" font-family="inherit" style="font-variant-numeric:tabular-nums">${txt}</text>`;
+  const yTop = Y(maxV), yBot = Y(minV), yMid = Y(Math.round((minV + maxV) / 2));
+  const yLabels = [];
+  if (spY == null || Math.abs(yTop - spY) >= 11) yLabels.push(lbl(yTop, Math.round(maxV)));
+  if (spY != null) yLabels.push(lbl(spY, Math.round(setpoint), '#FF8A1F', '700'));
+  else if (wide) yLabels.push(lbl(yMid, Math.round((minV + maxV) / 2)));
+  if (spY == null || Math.abs(yBot - spY) >= 11) yLabels.push(lbl(yBot, Math.round(minV)));
   svgBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-label="Pit temperature trend">
     <defs><linearGradient id="pitGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FF7A00" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#FF7A00" stop-opacity="0"/>
     </linearGradient></defs>
-    ${spY != null ? `<line x1="${padX}" y1="${spY}" x2="${W - padX}" y2="${spY}" stroke="rgba(255,122,0,0.42)" stroke-dasharray="4 3" stroke-width="1.1"/>` : ''}
+    <line x1="${padL}" y1="${yTop.toFixed(1)}" x2="${W - padR}" y2="${yTop.toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+    <line x1="${padL}" y1="${yBot.toFixed(1)}" x2="${W - padR}" y2="${yBot.toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+    ${spY != null ? `<line x1="${padL}" y1="${spY.toFixed(1)}" x2="${W - padR}" y2="${spY.toFixed(1)}" stroke="rgba(255,122,0,0.45)" stroke-dasharray="4 3" stroke-width="1.1"/>` : ''}
+    ${yLabels.join('')}
     <path d="${area}" fill="url(#pitGrad)"/>
     <path d="${line}" fill="none" stroke="#FF7A00" stroke-width="${wide ? 2.1 : 1.8}" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="${lastX}" cy="${lastY}" r="${wide ? 3.6 : 3}" fill="#FF7A00" stroke="#181513" stroke-width="1.5"/>
@@ -241,7 +261,7 @@ export function buildDock(s) {
       return [
         btn('danger cg-sec-btn', MODE_ICON.Shutdown, '', () => shutdown(s), { aria: 'End Cook' }),
         btn('cg-sec-btn', MODE_ICON.Smoke, 'Smoke', () => confirmDialog('Skip to Smoke?', 'Ends startup. Confirm the fire is lit.', 'Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true }))),
-        btn('primary cg-main-cta', MODE_ICON.Hold, s.next_mode === 'Hold' && s.setpoint > 0 ? `Hold ${fmtTemp(s.setpoint)}${u}` : 'Skip to Hold',
+        btn('primary cg-main-cta', MODE_ICON.Hold, s.next_mode === 'Hold' && s.setpoint > 0 ? `Hold ${fmtTemp(s.setpoint)}` : 'Skip to Hold',
           () => s.next_mode === 'Hold' ? holdAt(s, true) : confirmDialog('Skip to Hold?', 'Ends startup. Confirm the fire is lit.', 'Hold').then((ok) => ok && holdAt(s, false, true))),
       ];
     case 'Prime':
@@ -259,7 +279,7 @@ export function buildDock(s) {
       return [
         btn('danger cg-sec-btn', MODE_ICON.Shutdown, '', () => shutdown(s), { aria: 'End Cook' }),
         btn('cg-sec-btn', MODE_ICON.Smoke, 'Smoke', () => cmd({ cmd: 'mode', mode: 'Smoke' })),
-        btn('primary cg-main-cta', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}${u}`, () => holdAt(s, true)),
+        btn('primary cg-main-cta', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}`, () => holdAt(s, true)),
       ];
     case 'Shutdown': {
       const rem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
@@ -287,26 +307,53 @@ export function renderHome(view) {
   const pitTempUnit = el('small', {}, degUnit());
   const pitTempWrap = el('div', { class: 'cg-chamber-temp' }, pitTempNum, pitTempUnit);
 
-  const spMinus = el('button', { type: 'button', 'aria-label': 'Decrease setpoint' }, '−');
-  const spValBtn = el('button', { type: 'button', class: 'cg-sp-val' }, 'Set Temp');
-  const spPlus = el('button', { type: 'button', 'aria-label': 'Increase setpoint' }, '+');
-  const spStepper = el('div', { class: 'cg-sp-stepper' }, spMinus, spValBtn, spPlus);
+  const modeLbl = el('div', { class: 'cg-mode-top' }, 'Stop');
+  const spValBtn = el('button', { type: 'button', class: 'cg-sp-val' }, 'Set');
+  const spStepper = el('div', { class: 'cg-sp-stepper cg-mode-box' }, modeLbl, spValBtn);
   const pitMeta = el('div', { class: 'cg-chamber-meta' }, '');
 
-  // Temperature bar with future setpoint pin
+  // Temperature bar with setpoint marker
   const railFill = el('div', { class: 'cg-rail-fill', style: 'width:0%' });
-  const pinLbl = el('span', { class: 'cg-rail-pin-lbl' }, '');
-  const railPin = el('div', { class: 'cg-rail-pin', hidden: true }, pinLbl);
+  const railPin = el('div', { class: 'cg-rail-pin', hidden: true });
   const railTrack = el('div', { class: 'cg-rail-track' }, railFill, railPin);
   const railTicks = el('div', { class: 'cg-rail-ticks' });
   const railWrap = el('div', { class: 'cg-rail-wrap', title: 'Tap to set target temperature' }, railTrack, railTicks);
 
-  // Live Pit Progress Sparkline
-  const sparkMeta = el('span', {}, '30m');
+  // Live Pit Progress Sparkline with range selector (All, 5m, 15m, 30m, 60m)
+  const trendRanges = [
+    { label: 'All', mins: 0 },
+    { label: '5m', mins: 5 },
+    { label: '15m', mins: 15 },
+    { label: '30m', mins: 30 },
+    { label: '60m', mins: 60 },
+  ];
+  let sparkMins = 30;
+  try {
+    const raw = localStorage.getItem('pf_pit_trend_min');
+    if (raw !== null && trendRanges.some((r) => r.mins === Number(raw))) sparkMins = Number(raw);
+  } catch {}
+  const sparkBtns = new Map();
+  const sparkRangeBar = el('div', { class: 'cg-spark-ranges', role: 'group', 'aria-label': 'Pit trend window' },
+    ...trendRanges.map((r) => {
+      const b = el('button', {
+        type: 'button',
+        class: `cg-sr-btn${r.mins === sparkMins ? ' on' : ''}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          if (sparkMins === r.mins) return;
+          sparkMins = r.mins;
+          try { localStorage.setItem('pf_pit_trend_min', String(sparkMins)); } catch {}
+          for (const [m, btn] of sparkBtns) btn.classList.toggle('on', m === sparkMins);
+          fetchSpark();
+        },
+      }, r.label);
+      sparkBtns.set(r.mins, b);
+      return b;
+    }));
   const sparkSvg = el('div', {});
   const pitHeadBtn = el('button', { type: 'button', style: 'all:unset;cursor:pointer;display:block;min-width:0', title: 'View pit temperature chart & controls' }, pitLabel, pitTempWrap);
   const sparkBox = el('div', { class: 'cg-spark', style: 'cursor:pointer', title: 'View pit temperature chart & controls' },
-    el('div', { class: 'cg-spark-hdr' }, el('span', {}, 'Pit Trend'), sparkMeta),
+    el('div', { class: 'cg-spark-hdr' }, el('span', {}, 'Pit Trend'), sparkRangeBar),
     sparkSvg);
 
   // Option 3: Phase Progress Footer under the trend graph (Startup / Shutdown / Heating to Setpoint)
@@ -364,8 +411,8 @@ export function renderHome(view) {
   const dock = el('div', { class: 'cg-dock' });
 
   view.append(el('div', { class: 'cg-home' },
-    telemetryBar, chamberCard, statusStrip, timerBar, probesPanel,
-    el('div', { class: 'cg-home-foot' }, manualBox, dock)));
+    telemetryBar, chamberCard, statusStrip, probesPanel,
+    el('div', { class: 'cg-home-foot' }, timerBar, manualBox, dock)));
 
   let pelletBrand = '';
   api('/pellets').then((p) => { pelletBrand = p.current?.brand || ''; }).catch(() => {});
@@ -375,7 +422,8 @@ export function renderHome(view) {
   let lastPrimaryTemp = null;
   let lastSetpoint = 0;
   const fetchSpark = () => {
-    api('/history?minutes=30').then((h) => {
+    const q = sparkMins > 0 ? `/history?minutes=${sparkMins}` : '/history?from=0';
+    api(q).then((h) => {
       const primary = PF.status?.probes?.find((p) => p.role === 'Primary')?.label;
       const arr = (primary && h?.probes?.[primary]?.temp) || Object.values(h?.probes || {})[0]?.temp || [];
       sparkPts = arr.filter((v) => v != null);
@@ -394,12 +442,21 @@ export function renderHome(view) {
   });
   sparkRo.observe(sparkSvg);
 
+  let showBatPhase = false;
+  let lastStatus = null;
+  const batTimer = setInterval(() => {
+    if (document.hidden || !lastStatus) return;
+    showBatPhase = !showBatPhase;
+    renderProbeGrid(probeGrid, cards, lastStatus, showBatPhase);
+  }, 4000);
+
   let lastDockKey = '';
   let lastFanSliderKey = '';
   let lastTicksUnit = '';
 
   const update = (s) => {
     if (!s) return;
+    lastStatus = s;
     const primary = s.probes.find((p) => p.role === 'Primary');
     const stopped = s.mode === 'Stop';
     const u = degUnit();
@@ -410,7 +467,7 @@ export function renderHome(view) {
     if (lastTicksUnit !== u) {
       lastTicksUnit = u;
       const ticks = isC ? [50, 100, 150, 200, 250, 300] : [100, 200, 300, 400, 500];
-      railTicks.replaceChildren(...ticks.map((v) => el('span', {}, `${v}°`)));
+      railTicks.replaceChildren(...ticks.map((v) => el('span', {}, `${v}`)));
     }
 
     const t = stopped ? 0 : primary?.valid ? primary.temp : null;
@@ -428,19 +485,63 @@ export function renderHome(view) {
     const sp = holdLike && s.setpoint > 0 ? s.setpoint : 0;
     lastSetpoint = sp;
 
-    setText(spValBtn, sp > 0 ? `${fmtTemp(sp)}${u}` : 'Set Temp');
-    spValBtn.classList.toggle('idle', sp <= 0);
-    spValBtn.onclick = () => holdAt(s, holdLike);
-
-    const nudge = (delta) => {
-      const rng = spRange();
-      const base = sp > 0 ? sp : (PF.settings?.startup?.start_to_mode?.primary_setpoint || (isC ? 110 : 225));
-      const next = Math.min(rng.max, Math.max(rng.min, Math.round((base + delta) / 5) * 5));
-      if (holdLike) cmd({ cmd: 'setpoint', setpoint: next });
-      else cmd({ cmd: 'mode', mode: 'Hold', setpoint: next });
+    const pmCur = PF.settings?.cycle_data?.PMode ?? 2;
+    const modeRemTop = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
+    const fmtClk = (sec) => {
+      const m = Math.floor(sec / 60), r = sec % 60;
+      return `${m}:${String(r).padStart(2, '0')}`;
     };
-    spMinus.onclick = () => nudge(-5);
-    spPlus.onclick = () => nudge(5);
+    let mTxt = s.mode || 'Stop';
+    let vTxt = '';
+    let vCls = 'cg-sp-val';
+    let vClick = () => holdAt(s, holdLike);
+    if (s.mode === 'Hold' && s.setpoint > 0) {
+      mTxt = 'Hold';
+      vTxt = `${fmtTemp(s.setpoint)}`;
+    } else if (s.mode === 'Smoke') {
+      mTxt = 'Smoke';
+      vTxt = `P-${pmCur}`;
+      vCls = 'cg-sp-val plain';
+      vClick = () => pmodePicker(s);
+    } else if (s.mode === 'Startup' || s.mode === 'Relight') {
+      mTxt = s.mode;
+      vTxt = modeRemTop > 0 ? fmtClk(modeRemTop) : (sp > 0 ? `${fmtTemp(sp)}` : '');
+      vCls = modeRemTop > 0 ? 'cg-sp-val plain' : 'cg-sp-val';
+    } else if (s.mode === 'Shutdown') {
+      mTxt = 'Finish';
+      vTxt = modeRemTop > 0 ? fmtClk(modeRemTop) : '';
+      vCls = 'cg-sp-val plain';
+      vClick = null;
+    } else if (s.mode === 'Prime') {
+      mTxt = 'Prime';
+      vTxt = modeRemTop > 0 ? fmtClk(modeRemTop) : '';
+      vCls = 'cg-sp-val plain';
+      vClick = null;
+    } else if (s.mode === 'Error') {
+      mTxt = (s.safety?.error_code || 'Error').slice(0, 10);
+      vTxt = 'STOP';
+      vCls = 'cg-sp-val danger';
+      vClick = () => stopGrill(s);
+    } else {
+      mTxt = s.mode || 'Stop';
+      vTxt = 'Set';
+      vCls = 'cg-sp-val idle';
+    }
+    if (s.lid_open) {
+      vTxt = 'LID OPEN';
+      vCls = 'cg-sp-val lid-open';
+      vClick = null;
+    } else if (s.lid_recovering) {
+      vTxt = 'RECOVER';
+      vCls = 'cg-sp-val lid-rec';
+      vClick = null;
+    }
+    setText(modeLbl, mTxt);
+    modeLbl.classList.toggle('danger', s.mode === 'Error');
+    setText(spValBtn, vTxt);
+    spValBtn.className = vCls;
+    spValBtn.onclick = vClick;
+    spValBtn.disabled = !vClick;
 
     railWrap.onclick = (e) => {
       const rect = railTrack.getBoundingClientRect();
@@ -505,7 +606,7 @@ export function renderHome(view) {
           const pct = Math.max(6, Math.min(98, ((t - base) / Math.max(1, sp - base)) * 100));
           phaseFoot.replaceChildren(
             el('div', { class: 'cg-pf-left' },
-              el('div', { class: 'cg-pf-status' }, `Heating to ${fmtTemp(sp)}°`, el('span', {}, etaTxt)),
+              el('div', { class: 'cg-pf-status' }, `Heating to ${fmtTemp(sp)}`, el('span', {}, etaTxt)),
               el('div', { class: 'cg-pf-bar' }, el('i', { style: `width:${pct.toFixed(1)}%` }))),
             el('div', { class: 'cg-pf-right' },
               el('div', { class: 'cg-pf-kv' }, el('small', {}, 'Est. Ready'), el('strong', {}, readyAt))));
@@ -527,10 +628,8 @@ export function renderHome(view) {
     if (sp > 0) {
       const spPct = toPct(sp);
       railPin.style.left = `${spPct.toFixed(1)}%`;
-      setText(pinLbl, `Set ${fmtTemp(sp)}°`);
     }
 
-    setText(sparkMeta, sp > 0 ? `Set ${fmtTemp(sp)}${u} · 30m` : 'Last 30m');
     drawPitSparkline(sparkSvg, sparkPts, sp, t);
 
     // Equipment Telemetry Strip (Fan | Auger | Igniter | P-Mode when active | Hopper right-most)
@@ -663,7 +762,7 @@ export function renderHome(view) {
     }
 
     // Food Probes Grid
-    renderProbeGrid(probeGrid, cards, s);
+    renderProbeGrid(probeGrid, cards, s, showBatPhase);
     probesHdr.hidden = probeGrid.hidden;
     probesPanel.hidden = probeGrid.hidden;
 
@@ -677,5 +776,5 @@ export function renderHome(view) {
 
   update(PF.status);
   const offStatus = onStatus(update);
-  return () => { offStatus(); clearInterval(sparkTimer); sparkRo.disconnect(); };
+  return () => { offStatus(); clearInterval(sparkTimer); clearInterval(batTimer); sparkRo.disconnect(); };
 }

@@ -39,6 +39,8 @@ void pf_gfx_line(pf_gfx *g, double x0, double y0, double x1, double y1, double t
 void pf_gfx_bt_rune(pf_gfx *g, int x, int y, uint16_t c);
 /* four signal bars (0..4 lit), 15 x 13 px with the top-left at (x, y) */
 void pf_gfx_signal(pf_gfx *g, int x, int y, int bars, uint16_t on, uint16_t off);
+/* compact vertical battery icon, 8 x 13 px with the top-left at (x, y); pct < 0 draws empty */
+void pf_gfx_battery(pf_gfx *g, int x, int y, int pct, uint16_t fill, uint16_t frame);
 void pf_gfx_disc(pf_gfx *g, int cx, int cy, int r, uint16_t c);
 /* anti-aliased ring segment: radii [r_in, r_out], angles in degrees clockwise from 3 o'clock */
 void pf_gfx_arc(pf_gfx *g, int cx, int cy, int r_in, int r_out, double a0, double a1, uint16_t c);

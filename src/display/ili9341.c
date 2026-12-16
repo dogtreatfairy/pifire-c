@@ -699,18 +699,16 @@ static void temp_confirm(tft_t *t)
 		pf_cmdq_push(&c);
 		break;
 	case PF_ACT_PMODE: {
-		/* the same setting the app's P-mode picker writes, and the same word to the control loop
-		 * that the app's save sends: without it the loop kept the old pause until something else
-		 * reloaded the settings. It takes the new one at its next auger cycle. */
-		char patch[32], err[120], msg[24];
+		/* Save P-mode and notify the control loop; fall through to flash 3x and return to main UI. */
+		char patch[32], err[120];
 		int pm = (int)t->ui.temp_value;
 		snprintf(patch, sizeof patch, "{\"PMode\":%d}", pm);
 		if (pf_settings_patch("cycle_data", patch, err, sizeof err) == 0) {
 			pf_cmd_simple(PF_CMD_SETTINGS_CHANGED);
-			snprintf(msg, sizeof msg, "P-Mode %d", pm);
-			show_message(t, msg, 2);
+			break;
 		}
-		else { LOGW(TAG, "could not set P-mode: %s", err); show_message(t, "Save Failed", 3); }
+		LOGW(TAG, "could not set P-mode: %s", err);
+		show_message(t, "Save Failed", 3);
 		return;
 	}
 	default: break;
@@ -1161,6 +1159,7 @@ static void status(void *self, const char *json)
 	t->status = cJSON_Parse(json);
 	double now = pf_now();
 	t->ui.blink = !t->ui.blink;   /* 2 Hz tick -> 1 Hz flash */
+	t->ui.tick++;
 	if (t->ui.splash && now >= t->splash_until) t->ui.splash = false;
 	bool stopped = !strcmp(pf_json_str(t->status, "mode", ""), "Stop");
 	bt_collect(t);

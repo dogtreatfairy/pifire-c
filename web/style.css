@@ -2567,7 +2567,7 @@ button.cg-tile { cursor: pointer; }
 /* Precision Temperature Rail with Future Setpoint Pin */
 .cg-rail-wrap {
   position: relative;
-  padding-top: 18px;
+  padding-top: 6px;
   padding-bottom: 14px;
   cursor: pointer;
   touch-action: none;
@@ -4175,4 +4175,180 @@ form > .field:first-child, form > .toggle:first-child {
   .tabbar a.active::before {
     height: 20px;
   }
+}
+
+/* =====================================================================
+   HOME PROBE CARDS (clean 4-corner layout matching the ILI9341 display)
+   Top-left: probe name   Top-right: BT + 4 signal bars
+   Center: big bold temp  Bottom-left: ETA / battery (4s cycle)
+                          Bottom-right: target temp
+   ===================================================================== */
+.cg-home .cg-pcard {
+  padding: 9px 9px 8px;
+  gap: 6px;
+  justify-content: space-between;
+  min-height: 102px;
+}
+.cg-home .cg-pcard-head {
+  gap: 4px;
+}
+.cg-home .cg-pname {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.cg-home .cg-plinks {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  color: var(--info-ink);
+}
+.cg-home .cg-plinks .ic.bt {
+  width: 11px;
+  height: 11px;
+  color: var(--info-ink);
+}
+.cg-home .cg-plinks .sig {
+  gap: 1.5px;
+  height: 11px;
+}
+.cg-home .cg-plinks .sig i {
+  width: 2.5px;
+  border-radius: 1px;
+}
+.cg-home .cg-plinks .sig i.on {
+  background: var(--info-ink);
+}
+/* Normalized Home typography: larger Pit reading, Pit setpoint matches food probe readings */
+.cg-home .cg-chamber-temp {
+  font-size: clamp(68px, 19vw, 88px);
+  line-height: .88;
+  letter-spacing: -.04em;
+}
+.cg-home .cg-chamber-temp small {
+  font-size: 24px;
+}
+.cg-home .cg-sp-stepper.cg-mode-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 108px;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.cg-home .cg-mode-top {
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+  padding: 6px 12px 5px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.cg-home .cg-mode-top.danger { color: var(--danger-ink); }
+.cg-home .cg-sp-stepper.cg-mode-box .cg-sp-val {
+  min-height: 40px;
+  font-size: clamp(28px, 8.2vw, 36px);
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -.03em;
+  padding: 5px 12px 6px;
+  color: var(--accent-ink);
+  justify-content: center;
+  width: 100%;
+}
+.cg-home .cg-sp-stepper.cg-mode-box .cg-sp-val.plain { color: var(--text); }
+.cg-home .cg-sp-stepper.cg-mode-box .cg-sp-val.idle { font-size: 16px; color: var(--muted); }
+.cg-home .cg-sp-stepper.cg-mode-box .cg-sp-val.danger { font-size: 15px; color: var(--danger-ink); }
+.cg-home .cg-sp-stepper.cg-mode-box .cg-sp-val.lid-open { font-size: 13px; background: var(--danger); color: var(--on-danger); }
+.cg-home .cg-sp-stepper.cg-mode-box .cg-sp-val.lid-rec { font-size: 13px; background: var(--info); color: var(--on-info); }
+
+.cg-home .cg-spark-ranges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cg-home .cg-sr-btn {
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.cg-home .cg-sr-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.cg-home .cg-spark svg {
+  width: 100%;
+  height: 54px;
+}
+@media (min-width: 768px) {
+  .cg-home .cg-sr-btn { padding: 6px 12px; font-size: 12.5px; min-height: 32px; }
+  .cg-home .cg-spark svg { height: 86px; }
+}
+
+.cg-home .cg-ptemp,
+.cg-home .cg-probe-grid.cols-3 .cg-ptemp {
+  text-align: center;
+  width: 100%;
+  font-size: clamp(28px, 8.2vw, 36px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.03em;
+  margin: 2px 0;
+}
+.cg-home .cg-pfoot {
+  min-height: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.cg-home .cg-pbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cg-home .cg-pbl.bat { color: var(--text); }
+.cg-home .cg-pbl.crit { color: var(--danger-ink); }
+.cg-vbatt {
+  width: 8px;
+  height: 13px;
+  flex: none;
+}
+.cg-home .cg-pbr {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent-ink);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.cg-home .cg-pcard.hit .cg-pfoot,
+.cg-home .cg-pcard.alert .cg-pfoot,
+.cg-home .cg-pcard.hit .cg-pbl,
+.cg-home .cg-pcard.alert .cg-pbl,
+.cg-home .cg-pcard.hit .cg-pbr,
+.cg-home .cg-pcard.alert .cg-pbr,
+.cg-home .cg-pcard.hit .cg-plinks,
+.cg-home .cg-pcard.alert .cg-plinks,
+.cg-home .cg-pcard.hit .cg-plinks .ic.bt,
+.cg-home .cg-pcard.alert .cg-plinks .ic.bt {
+  color: inherit;
 }

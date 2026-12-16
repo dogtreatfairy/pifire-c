@@ -31,7 +31,7 @@ void pf_gfx_set_theme(pf_gfx *g, const char *name)
 		t = (pf_gfx_theme){ .bg = PF_RGB(0xF3, 0xF3, 0xF5), .card = PF_RGB(0xFF, 0xFF, 0xFF), .card2 = PF_RGB(0xE4, 0xE6, 0xEC), .line = PF_RGB(0xC8, 0xCA, 0xD2),
 		                    .text = PF_RGB(0x00, 0x00, 0x00), .muted = PF_RGB(0x00, 0x00, 0x00), .accent = PF_RGB(0xE8, 0x6E, 0x00), .accent_text = PF_RGB(0xFF, 0xFF, 0xFF),
 		                    .ok = PF_RGB(0x0E, 0x8A, 0x2E), .warn = PF_RGB(0xB0, 0x7A, 0x00), .danger = PF_RGB(0xD3, 0x1F, 0x14), .info = PF_RGB(0x00, 0x6C, 0xB8),
-		                    .fan = PF_RGB(0x0E, 0x9A, 0x30), .auger = PF_RGB(0x00, 0x6C, 0xE8), .igniter = PF_RGB(0xF0, 0x70, 0x00), .light = true };
+		                    .fan = PF_RGB(0x00, 0x6C, 0xE8), .auger = PF_RGB(0x0E, 0x9A, 0x30), .igniter = PF_RGB(0xE0, 0xA0, 0x00), .light = true };
 	} else {
 		/* web dark tokens; background pulled to true black. There is no grey type on this panel:
 		 * "muted" is the text colour, because every word on it is read at arm's length in sunlight,
@@ -40,7 +40,7 @@ void pf_gfx_set_theme(pf_gfx *g, const char *name)
 		t = (pf_gfx_theme){ .bg = PF_RGB(0x00, 0x00, 0x00), .card = PF_RGB(0x1A, 0x1B, 0x20), .card2 = PF_RGB(0x2A, 0x2B, 0x32), .line = PF_RGB(0x3C, 0x3D, 0x46),
 		                    .text = PF_RGB(0xFF, 0xFF, 0xFF), .muted = PF_RGB(0xFF, 0xFF, 0xFF), .accent = PF_RGB(0xFF, 0x95, 0x00), .accent_text = PF_RGB(0x14, 0x0C, 0x00),
 		                    .ok = PF_RGB(0x30, 0xE0, 0x58), .warn = PF_RGB(0xFF, 0xD6, 0x0A), .danger = PF_RGB(0xFF, 0x3B, 0x30), .info = PF_RGB(0x40, 0xB0, 0xFF),
-		                    .fan = PF_RGB(0x30, 0xE0, 0x58), .auger = PF_RGB(0x3D, 0xA5, 0xFF), .igniter = PF_RGB(0xFF, 0x8A, 0x00), .light = false };
+		                    .fan = PF_RGB(0x3D, 0xA5, 0xFF), .auger = PF_RGB(0x30, 0xE0, 0x58), .igniter = PF_RGB(0xFF, 0xBF, 0x00), .light = false };
 	}
 	g->th = t;
 }
@@ -155,6 +155,19 @@ void pf_gfx_signal(pf_gfx *g, int x, int y, int bars, uint16_t on, uint16_t off)
 {
 	static const int hh[4] = { 4, 7, 10, 13 };
 	for (int i = 0; i < 4; i++) pf_gfx_rrect(g, x + i * 4, y + 13 - hh[i], 3, hh[i], 1, i < bars ? on : off);
+}
+
+void pf_gfx_battery(pf_gfx *g, int x, int y, int pct, uint16_t fill, uint16_t frame)
+{
+	pf_gfx_rect(g, x + 2, y, 4, 2, frame);
+	pf_gfx_frame(g, x, y + 2, 8, 11, frame);
+	if (pct > 0) {
+		if (pct > 100) pct = 100;
+		int fh = (7 * pct + 50) / 100;
+		if (fh < 1) fh = 1;
+		if (fh > 7) fh = 7;
+		pf_gfx_rect(g, x + 2, y + 4 + (7 - fh), 4, fh, fill);
+	}
 }
 
 void pf_gfx_frame(pf_gfx *g, int x, int y, int w, int h, uint16_t c)

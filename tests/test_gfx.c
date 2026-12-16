@@ -71,6 +71,9 @@ static void test_render_screens(void)
 	TEST_ASSERT_NOT_NULL(st);
 	pf_ui_state ui = { 0 };
 	render_to(&g, st, &ui, "hold3");
+	ui.tick = 8;
+	render_to(&g, st, &ui, "hold3_bat");
+	ui.tick = 0;
 	/* flash phases: probe 1 pushed 6 F over target (orange), probe 3 12 F over (red), probe 2 done (green) */
 	cJSON *pr = cJSON_GetObjectItem(st, "probes");
 	cJSON_ReplaceItemInObject(cJSON_GetArrayItem(pr, 1), "temp", cJSON_CreateNumber(209));
@@ -219,17 +222,18 @@ static void test_menus_by_mode(void)
 	cJSON_Delete(st);
 	st = cJSON_Parse("{\"mode\":\"Smoke\",\"timer\":{\"running\":true}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_INT(6, n);
-	TEST_ASSERT_EQUAL_STRING("Set Probe Target", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Finish Cook", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Change Mode", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[3].label);
-	TEST_ASSERT_EQUAL_STRING("More", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Back", items[5].label);
+	TEST_ASSERT_EQUAL_INT(7, n);
+	TEST_ASSERT_EQUAL_STRING("Change P-Mode", items[0].label);
+	TEST_ASSERT_EQUAL_INT(PF_ACT_PMODE, items[0].act);
+	TEST_ASSERT_EQUAL_STRING("Set Probe Target", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Finish Cook", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Change Mode", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[4].label);
+	TEST_ASSERT_EQUAL_STRING("More", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[6].label);
 	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_MORE);
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
 	TEST_ASSERT_EQUAL_STRING("Cancel Timer", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("P-Mode", items[1].label);
 	pf_nav_pop(&ui);
 	cJSON_Delete(st);
 
@@ -466,7 +470,7 @@ static void test_main_screen_focus_and_its_menus(void)
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, changed, "main screen must not highlight selectable widgets");
 	/* the P-mode selector it opens */
 	ui.main_focus = PF_FOCUS_NONE;
-	ui.temp_kind = 2; ui.temp_value = 2; ui.temp_focus = 0; ui.temp_editing = false;
+	ui.temp_kind = 2; ui.temp_value = 2; ui.temp_focus = 0; ui.temp_editing = true;
 	snprintf(ui.temp_title, sizeof ui.temp_title, "%s", "P-MODE");
 	snprintf(ui.temp_button, sizeof ui.temp_button, "%s", "Set");
 	pf_nav_push(&ui, PF_SCR_TEMP, 0);
@@ -579,6 +583,30 @@ static void test_the_splash(void)
 	pf_gfx_free(&g);
 }
 
+static void test_probes_stay_in_natural_order(void)
+{
+	cJSON *st = cJSON_Parse("{\"mode\":\"Hold\",\"units\":\"F\",\"probes\":["
+		"{\"label\":\"Pit\",\"name\":\"Pit\",\"role\":\"Primary\",\"enabled\":true},"
+		"{\"label\":\"P10\",\"name\":\"P10\",\"role\":\"Food\",\"enabled\":true,\"home\":true},"
+		"{\"label\":\"P2\",\"name\":\"P2\",\"role\":\"Food\",\"enabled\":true,\"home\":true},"
+		"{\"label\":\"P1\",\"name\":\"P1\",\"role\":\"Food\",\"enabled\":true,\"home\":true}"
+	"]}");
+	TEST_ASSERT_NOT_NULL(st);
+	/* Status indices: 0=Pit, 1=P10, 2=P2, 3=P1 -> sorted cards must be P1(3), P2(2), P10(1) */
+	TEST_ASSERT_EQUAL_INT(3, pf_main_probe_index(st, 0));
+	TEST_ASSERT_EQUAL_INT(2, pf_main_probe_index(st, 1));
+	TEST_ASSERT_EQUAL_INT(1, pf_main_probe_index(st, 2));
+	pf_ui_state ui = { 0 };
+	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_PROBE);
+	pf_menu_item items[PF_MENU_MAX];
+	int n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
+	TEST_ASSERT_EQUAL_INT(4, n);
+	TEST_ASSERT_EQUAL_STRING("P1", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("P2", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("P10", items[2].label);
+	cJSON_Delete(st);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -593,5 +621,6 @@ int main(void)
 	RUN_TEST(test_main_screen_focus_and_its_menus);
 	RUN_TEST(test_the_flash_and_the_recipe_banner);
 	RUN_TEST(test_the_splash);
+	RUN_TEST(test_probes_stay_in_natural_order);
 	return UNITY_END();
 }
