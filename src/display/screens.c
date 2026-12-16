@@ -39,11 +39,6 @@ static uint16_t on_fill_text(const pf_gfx *g, uint16_t fill)
 	return lum > 140 ? PF_RGB(0, 0, 0) : PF_RGB(255, 255, 255);
 }
 
-static bool is_timed(const char *mode)
-{
-	return !strcmp(mode, "Startup") || !strcmp(mode, "Relight") || !strcmp(mode, "Shutdown") || !strcmp(mode, "Prime");
-}
-
 /* --------------------------------------------------------------- navigation */
 
 const pf_bt_kind PF_BT_KINDS[] = {
@@ -297,10 +292,12 @@ static pf_icon icon_for(pf_action act, int arg)
 	case PF_ACT_RECIPE_EXIT: return PF_ICON_EXIT;
 	case PF_ACT_HOPPER_FULL: case PF_ACT_HOPPER_EMPTY: return PF_ICON_HOPPER;
 	case PF_ACT_CLEAR_ERROR: return PF_ICON_CHECK;
+	case PF_ACT_PMODE: return PF_ICON_SLIDERS;
 	case PF_ACT_LIST:
 		return arg == PF_LIST_STARTUP ? PF_ICON_PLAY : arg == PF_LIST_MODE ? PF_ICON_SLIDERS : arg == PF_LIST_PROBE ? PF_ICON_PROBE : arg == PF_LIST_SETTINGS ? PF_ICON_GEAR
 		     : arg == PF_LIST_POWER ? PF_ICON_POWER : arg == PF_LIST_BT || arg == PF_LIST_BTKIND || arg == PF_LIST_BTEDIT || arg == PF_LIST_BTDEL ? PF_ICON_BT
-		     : arg == PF_LIST_HOPPER ? PF_ICON_HOPPER : arg == PF_LIST_TIMER ? PF_ICON_TIMER : arg == PF_LIST_STOP ? PF_ICON_FLAG : PF_ICON_NONE;
+		     : arg == PF_LIST_HOPPER ? PF_ICON_HOPPER : arg == PF_LIST_TIMER ? PF_ICON_TIMER : arg == PF_LIST_STOP ? PF_ICON_FLAG
+		     : arg == PF_LIST_MORE ? PF_ICON_SLIDERS : PF_ICON_NONE;
 	default: return PF_ICON_NONE;
 	}
 }
@@ -479,51 +476,62 @@ int pf_menu_build(const cJSON *status, const pf_ui_state *ui, pf_menu_item *out,
 		break;
 	}
 
-	default: {  /* PF_LIST_ROOT: full-screen grill menu ordered by everyday frequency */
-		bool recipe = pf_json_bool((cJSON *)status, "recipe.active", false);
+	case PF_LIST_MORE: {
 		bool timer_on = pf_json_bool((cJSON *)status, "timer.running", false);
+		bool active = strcmp(mode, "Stop") && strcmp(mode, "Shutdown") && strcmp(mode, "Error") && strcmp(mode, "Monitor");
+		if (active || timer_on)
+			ADD(timer_on ? PF_ACT_TIMER_CANCEL : PF_ACT_TIMER, 0, timer_on ? "Cancel Timer" : "Timer");
+		if (!strcmp(mode, "Smoke")) {
+			ADD(PF_ACT_PMODE, 0, "P-Mode");
+			snprintf(out[n - 1].right, sizeof out[n - 1].right, "P%d", pf_set_int("cycle_data.PMode", 2) % 100);
+		}
+		ADD(PF_ACT_LIST, PF_LIST_BT, "Bluetooth Probes");
+		ADD(PF_ACT_NETINFO, 0, "Wi-Fi / Network");
+		ADD(PF_ACT_LIST, PF_LIST_SETTINGS, "Settings");
+		if (!strcmp(mode, "Stop")) ADD(PF_ACT_LIST, PF_LIST_POWER, "Power");
+		ADD(PF_ACT_BACK, 0, "Back");
+		break;
+	}
+
+	default: {  /* PF_LIST_ROOT: most likely everyday choices first; secondary items under More */
+		bool recipe = pf_json_bool((cJSON *)status, "recipe.active", false);
 		const char *units = pf_json_str((cJSON *)status, "units", "F");
 		if (recipe) {
 			if (pf_json_bool((cJSON *)status, "recipe.waiting", false)) ADD(PF_ACT_RECIPE_NEXT, 0, "Continue");
 			else ADD(PF_ACT_RECIPE_SKIP, 0, "Skip Forward");
 			ADD(PF_ACT_RECIPE_BACK, 0, "Skip Back");
 			ADD(PF_ACT_RECIPE_EXIT, 0, "Exit Recipe"); DANGER();
-			ADD(PF_ACT_END_COOK, 0, "Shutdown");
+			ADD(PF_ACT_END_COOK, 0, "Finish Cook");
 			ADD(PF_ACT_STOP_GRILL, 0, "Emergency Stop"); DANGER();
 		} else if (!strcmp(mode, "Error")) {
 			ADD(PF_ACT_CLEAR_ERROR, 0, "Clear Error"); DANGER();
 		} else if (!strcmp(mode, "Monitor")) {
 			ADD(PF_ACT_MANUAL, 0, "Control Outputs");
-			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Startup");
-			ADD(PF_ACT_LIST, PF_LIST_MODE, "Mode");
-			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Targets");
+			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Start Cook");
+			ADD(PF_ACT_LIST, PF_LIST_MODE, "Change Mode");
+			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Set Probe Target");
 		} else if (!strcmp(mode, "Stop") || !strcmp(mode, "Prime")) {
-			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Startup");
-			ADD(PF_ACT_LIST, PF_LIST_MODE, "Mode");
-			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Targets");
+			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Start Grill");
+			ADD(PF_ACT_MONITOR, 0, "Monitor");
+			if (!strcmp(mode, "Prime")) { ADD(PF_ACT_STOP, 0, "Stop"); DANGER(); }
+			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Set Probe Target");
 		} else if (!strcmp(mode, "Shutdown")) {
-			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Startup");
+			ADD(PF_ACT_LIST, PF_LIST_STARTUP, "Start Cook");
 			ADD(PF_ACT_ESTOP, 0, "Emergency Stop"); DANGER();
 		} else {   /* Active cook: Startup, Relight, Hold, Smoke, Manual */
-			if (!strcmp(mode, "Hold") || !strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
-				ADD(PF_ACT_HOLD, 0, "Hold Temp");
-				double sp = pf_json_num((cJSON *)status, "setpoint", 0);
-				if (sp > 0) snprintf(out[n - 1].right, sizeof out[n - 1].right, "%.0f" DEG "%c", sp, units[0]);
-			} else {
-				ADD(PF_ACT_HOLD, 0, "Hold Mode");
+			if (strcmp(mode, "Smoke")) {
+				ADD(PF_ACT_HOLD, 0, "Change Pit Temp");
+				if (!strcmp(mode, "Hold") || !strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
+					double sp = pf_json_num((cJSON *)status, "setpoint", 0);
+					if (sp > 0) snprintf(out[n - 1].right, sizeof out[n - 1].right, "%.0f" DEG "%c", sp, units[0]);
+				}
 			}
-			ADD(PF_ACT_LIST, PF_LIST_MODE, "Mode");
-			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Probe Targets");
-			ADD(PF_ACT_END_COOK, 0, "Shutdown");
-			ADD(timer_on ? PF_ACT_TIMER_CANCEL : PF_ACT_TIMER, 0, timer_on ? "Cancel Timer" : "Timer");
-		}
-		ADD(PF_ACT_LIST, PF_LIST_BT, "Bluetooth Probes");
-		ADD(PF_ACT_NETINFO, 0, "Wi-Fi / Network");
-		ADD(PF_ACT_LIST, PF_LIST_SETTINGS, "Settings");
-		if (!recipe && strcmp(mode, "Stop") && strcmp(mode, "Shutdown") && strcmp(mode, "Error") && strcmp(mode, "Monitor")) {
+			ADD(PF_ACT_LIST, PF_LIST_PROBE, "Set Probe Target");
+			ADD(PF_ACT_END_COOK, 0, "Finish Cook");
+			ADD(PF_ACT_LIST, PF_LIST_MODE, "Change Mode");
 			ADD(PF_ACT_STOP_GRILL, 0, "Emergency Stop"); DANGER();
 		}
-		if (!strcmp(mode, "Stop")) ADD(PF_ACT_LIST, PF_LIST_POWER, "Power");
+		ADD(PF_ACT_LIST, PF_LIST_MORE, "More");
 		ADD(PF_ACT_BACK, 0, "Back");
 		break;
 	}
@@ -534,17 +542,183 @@ int pf_menu_build(const cJSON *status, const pf_ui_state *ui, pf_menu_item *out,
 	return n;
 }
 
-/* --------------------------------------------------------------- pieces (Venom v2 style) */
+/* --------------------------------------------------------------- pieces */
 
+static void draw_banner(pf_gfx *g, const cJSON *s, const char *mode, bool blink)
+{
+	int W = g->vw;
+	bool tuning = pf_json_bool((cJSON *)s, "tuning.running", false) || pf_json_bool((cJSON *)s, "autotune.active", false);
+	bool recipe = pf_json_bool((cJSON *)s, "recipe.active", false);
+	int hop = (int)pf_json_num((cJSON *)s, "hopper_pct", -1);
+
+	/* Top-left: hopper level (white normal, orange low <= 25%, flashing red critical <= 10%).
+	 * Tuning / active recipe takes priority so special runs are unmissable. */
+	if (tuning) {
+		double sp = pf_json_num((cJSON *)s, "tuning.setpoint", 0);
+		if (sp <= 0) sp = pf_json_num((cJSON *)s, "setpoint", 0);
+		char up[24];
+		if (sp > 0) snprintf(up, sizeof up, "AUTO TUNE %.0f", sp);
+		else snprintf(up, sizeof up, "AUTO TUNE");
+		pf_gfx_text(g, B, 20, 8, 4, up, g->th.info);
+	} else if (recipe) {
+		int step = (int)pf_json_num((cJSON *)s, "recipe.step", 0) + 1;
+		int n = (int)pf_json_num((cJSON *)s, "recipe.nsteps", 0);
+		char up[24];
+		if (pf_json_bool((cJSON *)s, "recipe.waiting", false)) snprintf(up, sizeof up, "%d/%d CONTINUE?", step % 100, n % 100);
+		else snprintf(up, sizeof up, "STEP %d/%d", step % 100, n % 100);
+		pf_gfx_text(g, B, 20, 8, 4, up, g->th.accent);
+	} else if (hop >= 0) {
+		char hs[20];
+		snprintf(hs, sizeof hs, "Hopper %d%%", hop % 1000);
+		bool crit = hop <= 10;
+		bool low = hop <= 25;
+		if (!crit || !blink) {
+			uint16_t hc = crit ? g->th.danger : low ? g->th.accent : g->th.text;
+			pf_gfx_text(g, B, 24, 6, 2, hs, hc);
+		}
+	}
+
+	/* Top-right: total running cook time from startup to now in every mode except Monitor
+	 * (or active user countdown timer if one is running). */
+	char clk[16] = "";
+	double cook = pf_json_num((cJSON *)s, "cook_elapsed", 0);
+	if (pf_json_bool((cJSON *)s, "timer.running", false)) {
+		fmt_clock(clk, sizeof clk, pf_json_num((cJSON *)s, "timer.remaining", 0));
+		pf_gfx_text_right(g, B, 9, W - 6, 1, "TIMER", g->th.accent);
+		pf_gfx_text_right(g, B, 19, W - 6, 11, clk, g->th.text);
+	} else if (strcmp(mode, "Monitor") && cook > 0) {
+		fmt_clock(clk, sizeof clk, cook);
+		pf_gfx_text_right(g, B, 24, W - 6, 2, clk, g->th.text);
+	}
+}
+
+/* What the knob has picked out on the main screen turns over: a solid plate in the text colour with
+ * the item's own words in the background colour, white with black on the dark theme.
+ *
+ * It was a two-pixel ring in the accent, and on this screen that is the colour of the set point
+ * inside it and of a probe running over its target: at arm's length the ring was a thin line around
+ * something already orange, and which thing it went round was a matter of guessing. A filled block
+ * is how the menus have always shown a selection. It cannot be the accent here, because every
+ * colour on this screen already says something -- orange the set point and over target, green done,
+ * blue the auger -- and inverse video is the one look that no status uses. */
 static uint16_t sel_plate(const pf_gfx *g) { return g->th.text; }
 static uint16_t sel_ink(const pf_gfx *g) { return g->th.bg; }
 
-static void pf_sel_ring(pf_gfx *g, int x, int y, int w, int h, int r, uint16_t edge, uint16_t fill)
+/* right-hand data block: set point, error, and one status line */
+/* what can be picked out in the block, and where the last main screen drew it */
+enum { DB_FOCUS_NONE = 0, DB_FOCUS_SETPOINT, DB_FOCUS_HOPPER };
+static int g_hop_h;
+static int g_sp_h;   /* the set point, or Smoke's P-mode: whatever a press there changes */
+
+static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, const char *mode, const char *units, int x, int y, int w, bool compact, int focus)
 {
-	pf_gfx_rrect(g, x, y, w, h, r, edge);
-	pf_gfx_rrect(g, x + 1, y + 1, w - 2, h - 2, r > 1 ? r - 1 : r, fill);
+	(void)focus;
+	g_hop_h = 0;
+	int p1 = compact ? 28 : 32, p2 = compact ? 28 : 30, p3 = compact ? 20 : 22, l1 = p1 + 4, l2 = p2 + 4, l3 = p3 + 4;
+	bool valid = primary && cJSON_IsNumber(cJSON_GetObjectItem((cJSON *)primary, "temp"));
+	double pit = valid ? cJSON_GetObjectItem((cJSON *)primary, "temp")->valuedouble : 0;
+	double sp = pf_json_num((cJSON *)s, "setpoint", 0);
+	double remaining = pf_json_num((cJSON *)s, "timers.mode_remaining", 0);
+	char line[32];
+	int cx = x + w / 2;
+	int ly = y;
+	g_sp_h = 0;
+	if (!strcmp(mode, "Hold") && sp > 0) {
+		pf_gfx_text_center(g, B, p2, cx, ly, "Hold", g->th.text);
+		ly += pf_gfx_line_height(B, p2) + 2;
+		int sz = compact ? 58 : 62;
+		snprintf(line, sizeof line, "%.0f", sp);
+		while (sz > 30 && pf_gfx_text_width(B, sz, line) > w - 2) sz -= 2;
+		g_sp_h = pf_gfx_line_height(B, sz) + 4;
+		pf_gfx_text_center(g, B, sz, cx, ly, line, g->th.accent);
+		ly += pf_gfx_line_height(B, sz) + 2;
+		if (valid) {
+			double eta = pf_json_num((cJSON *)s, "setpoint_eta_s", -1);
+			double tight = units[0] == 'C' ? 4 : 7;
+			if (eta > 0 && sp - pit > tight) {
+				int m = (int)(eta / 60.0 + 0.5);
+				if (m < 1) m = 1;
+				if (m >= 60) snprintf(line, sizeof line, "~%dh%02dm", (m / 60) % 100, m % 60);
+				else snprintf(line, sizeof line, "~%dm", m);
+				pf_gfx_text_center(g, B, p3 - 2, cx, ly, line, g->th.muted);
+				ly += l3;
+			}
+		}
+	} else if (!strcmp(mode, "Smoke")) {
+		pf_gfx_text_center(g, B, p1, cx, ly, "Smoke", g->th.accent);
+		ly += l1 + 2;
+		snprintf(line, sizeof line, "P-%d", pf_set_int("cycle_data.PMode", 2) % 100);
+		pf_gfx_text_center(g, B, p3, cx, ly, line, g->th.text); ly += l3;
+		if (pf_json_bool((cJSON *)s, "s_plus", false)) { pf_gfx_text_center(g, B, p3 - 2, cx, ly, "SMOKE+", g->th.ok); ly += l3; }
+	} else if (!strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
+		const char *lbl = !strcmp(mode, "Relight") ? "Relight" : "Startup";
+		int spx = p1;
+		while (spx > 14 && pf_gfx_text_width(B, spx, lbl) > w - 2) spx--;
+		pf_gfx_text_center(g, B, spx, cx, ly, lbl, g->th.accent); ly += pf_gfx_line_height(B, spx) + 4;
+		if (remaining > 0) {
+			fmt_clock(line, sizeof line, remaining);
+			pf_gfx_text_center(g, B, p2, cx, ly, line, g->th.text); ly += l2;
+		}
+	} else if (!strcmp(mode, "Shutdown")) {
+		pf_gfx_text_center(g, B, p1, cx, ly, "Finish", g->th.info); ly += l1 + 2;
+		if (remaining > 0) {
+			fmt_clock(line, sizeof line, remaining);
+			pf_gfx_text_center(g, B, p2, cx, ly, line, g->th.text); ly += l2;
+		}
+	} else if (!strcmp(mode, "Prime")) {
+		pf_gfx_text_center(g, B, p1, cx, ly, "Prime", g->th.accent); ly += l1 + 2;
+		if (remaining > 0) {
+			fmt_clock(line, sizeof line, remaining);
+			pf_gfx_text_center(g, B, p2, cx, ly, line, g->th.text); ly += l2;
+		}
+	} else if (!strcmp(mode, "Error")) {
+		snprintf(line, sizeof line, "%.10s", pf_json_str((cJSON *)s, "safety.error_code", "ERROR"));
+		int spx = p2;
+		while (spx > 12 && pf_gfx_text_width(B, spx, line) > w - 2) spx--;
+		pf_gfx_text_center(g, B, spx, cx, ly, line, g->th.danger); ly += l2;
+		pf_gfx_text_center(g, R, 12, cx, ly, "PRESS MENU", g->th.muted); ly += 16;
+	} else if (!strcmp(mode, "Monitor")) {
+		int spx = p1;
+		while (spx > 14 && pf_gfx_text_width(B, spx, "Monitor") > w - 2) spx--;
+		pf_gfx_text_center(g, B, spx, cx, ly, "Monitor", g->th.muted); ly += l1;
+	} else if (!strcmp(mode, "Manual")) {
+		pf_gfx_text_center(g, B, p1, cx, ly, "Manual", g->th.text); ly += l1;
+	} else {
+		pf_gfx_text_center(g, B, p1, cx, ly, "Stop", g->th.muted); ly += l1;
+	}
+	if (pf_json_bool((cJSON *)s, "outputs.igniter", false)) {
+		int ih = p3 + 4;
+		pf_gfx_rrect(g, x + 10, ly, w - 20, ih, 4, g->th.igniter);
+		pf_gfx_text_center(g, B, p3 - 2, cx, ly + 2, "IGN", on_fill_text(g, g->th.igniter));
+		ly += ih + 4;
+	}
+	if (pf_json_bool((cJSON *)s, "lid_open", false)) {
+		int lh = p3 + 2;
+		pf_gfx_rrect(g, x, ly, w, lh, 4, g->th.danger);
+		pf_gfx_text_center(g, B, p3 - 3, cx, ly + 2, "LID OPEN", on_fill_text(g, g->th.danger));
+	} else if (pf_json_bool((cJSON *)s, "lid_recovering", false)) {
+		int lh = p3 + 2;
+		pf_gfx_rrect(g, x, ly, w, lh, 4, g->th.info);
+		pf_gfx_text_center(g, B, p3 - 4, cx, ly + 2, "RECOVERING", on_fill_text(g, g->th.info));
+	}
 }
 
+static void draw_pit(pf_gfx *g, const cJSON *primary, const char *units, const char *mode, int x, int y, int big, int maxw, bool focused)
+{
+	(void)units;
+	bool stopped = !strcmp(mode, "Stop");
+	bool valid = primary && cJSON_IsNumber(cJSON_GetObjectItem((cJSON *)primary, "temp"));
+	char v[8];
+	fmt_temp(v, sizeof v, valid ? cJSON_GetObjectItem((cJSON *)primary, "temp") : NULL);
+	if (stopped) { snprintf(v, sizeof v, "0"); valid = false; }
+	uint16_t c = focused ? sel_ink(g) : valid ? g->th.text : g->th.muted;
+	while (big > 40 && pf_gfx_number_width(B, big, v) > maxw) big -= 2;   /* shrink to fit */
+	pf_gfx_text(g, B, big, x, y, v, c);
+}
+
+/* food probe card: name + Bluetooth signal, big temperature, target and time-to-target.
+ * Done probes flash green; 5 °F (3 °C) over the target flash orange; 10 °F (6 °C) over flash red.
+ * The flash alternates between a filled card and an outlined card on each display tick. */
 static void fmt_eta(char *out, size_t n, double secs)
 {
 	int m = (int)(secs / 60 + 0.5);
@@ -553,345 +727,89 @@ static void fmt_eta(char *out, size_t n, double secs)
 	if (m >= 60) snprintf(out, n, "%dh%02d", (m / 60) % 100, m % 60); else snprintf(out, n, "%dm", m % 60);
 }
 
-/* Small 12x12 fan pinwheel icon for the telemetry bar */
-static void draw_fan_mini(pf_gfx *g, int x, int y, uint16_t c)
+/* A one-pixel outline that follows the same corner as the block it surrounds.
+ *
+ * Every selection on this panel is a rounded block with an outline around it, and the outline was
+ * a square frame: at each corner it stepped outside the shape it was meant to trace. On an orange
+ * row against a dark card nobody saw it; on the red Stop row, where the outline is white, it read
+ * as a stray box drawn around the word. One shape for all of them, so a selected row looks like a
+ * selected row wherever it is. */
+static void pf_sel_ring(pf_gfx *g, int x, int y, int w, int h, int r, uint16_t edge, uint16_t fill)
 {
-	double cx = x + 6.0, cy = y + 6.0;
-	pf_gfx_disc(g, (int)cx, (int)cy, 2, c);
-	for (int i = 0; i < 6; i++) {
-		double a = i * 1.0472;
-		pf_gfx_line(g, cx + 2.0 * cos(a), cy + 2.0 * sin(a), cx + 5.5 * cos(a + 0.35), cy + 5.5 * sin(a + 0.35), 1.6, c);
-	}
+	pf_gfx_rrect(g, x, y, w, h, r, edge);
+	pf_gfx_rrect(g, x + 1, y + 1, w - 2, h - 2, r > 1 ? r - 1 : r, fill);
 }
 
-/* Small 12x12 Wi-Fi arcs for the telemetry bar */
-static void draw_wifi_mini(pf_gfx *g, int x, int y, uint16_t c)
+static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool blink, int x, int y, int w, bool focused)
 {
-	int cx = x + 6, cy = y + 11;
-	pf_gfx_arc(g, cx, cy, 7, 9, 225, 315, c);
-	pf_gfx_arc(g, cx, cy, 4, 5, 222, 318, c);
-	pf_gfx_disc(g, cx, cy - 1, 1, c);
-}
-
-/* Top Venom v2 tab strip: Card 0 = Pit target / mode, Cards 1..N = active food probes.
- * Shared by both the main screen and the target editor so probes stay visible while tuning. */
-static void draw_top_tabs(pf_gfx *g, const cJSON *s, const pf_ui_state *ui, int y, int h, int focus)
-{
-	int W = g->vw;
-	const char *mode = pf_json_str((cJSON *)s, "mode", "Stop");
-	const char *units = pf_json_str((cJSON *)s, "units", "F");
-	bool tuning = pf_json_bool((cJSON *)s, "tuning.running", false) || pf_json_bool((cJSON *)s, "autotune.active", false);
-	double sp = pf_json_num((cJSON *)s, "setpoint", 0);
-	bool hold_like = !strcmp(mode, "Hold") ||
-	                 (!strcmp(mode, "Startup") && !strcmp(pf_json_str((cJSON *)s, "next_mode", ""), "Hold")) ||
-	                 !strcmp(mode, "Relight");
-
-	const cJSON *food[3] = { 0 };
-	int nf = main_food(s, food, 3);
-	int ncards = 1 + (nf > 0 ? nf : 0);
-	if (ncards < 3 && W >= 260) {
-		/* keep a clean balanced 3-tab grid when 0-2 probes are enabled (or 2 if only 1) */
-		ncards = nf == 0 ? 1 : nf + 1;
+	const cJSON *tv = cJSON_GetObjectItem((cJSON *)p, "temp");
+	const char *p_alert = pf_json_str((cJSON *)p, "alert", "");
+	bool has_alert = p_alert[0] != 0;
+	double target = pf_json_num((cJSON *)p, "target", 0), eta = pf_json_num((cJSON *)p, "eta_s", -1);
+	bool valid = cJSON_IsNumber(tv), hit = target > 0 && valid && tv->valuedouble >= target;
+	bool wireless = pf_json_bool((cJSON *)p, "wireless", false);
+	double over = hit ? tv->valuedouble - target : 0, step = units[0] == 'C' ? 3 : 5;
+	uint16_t alert = has_alert ? ((!strcmp(p_alert, "HIGH") || !strcmp(p_alert, "LOW")) ? g->th.danger : g->th.accent)
+	                           : (over >= 2 * step ? g->th.danger : over >= step ? g->th.accent : g->th.ok);
+	bool flashing = hit || has_alert;
+	/* picked out by the knob: the card turns over, and stays over -- it does not flash with its
+	 * alarm while it is the thing a press will act on */
+	if (focused) alert = sel_plate(g);
+	bool filled = focused || (flashing && !blink);
+	int ch = 84;
+	if (filled) pf_gfx_rrect(g, x, y, w, ch, 6, alert);
+	else {
+		pf_gfx_rrect(g, x, y, w, ch, 6, g->th.card);
+		if (flashing) { pf_gfx_rrect(g, x, y, w, ch, 6, alert); pf_gfx_rrect(g, x + 3, y + 3, w - 6, ch - 6, 4, g->th.card); }
 	}
-	int gap = 4, pad = 4;
-	int cw = ncards == 1 ? (W - 2 * pad) : (W - 2 * pad - (ncards - 1) * gap) / ncards;
-
-	/* ---- Card 0: Pit Target / Mode ---- */
-	{
-		int x = pad;
-		bool active = strcmp(mode, "Stop") != 0 && strcmp(mode, "Monitor") != 0;
-		bool focused = (focus == PF_FOCUS_SETPOINT);
-		uint16_t bar_c = tuning ? g->th.info
-		               : !strcmp(mode, "Error") ? g->th.danger
-		               : !strcmp(mode, "Shutdown") ? g->th.info
-		               : active ? g->th.accent : g->th.line;
-		uint16_t border = focused ? sel_plate(g) : (focus == PF_FOCUS_MODE) ? bar_c : active ? g->th.text : g->th.line;
-		uint16_t fill = focused ? sel_plate(g) : g->th.card;
-		pf_sel_ring(g, x, y, cw, h, 6, border, fill);
-		/* top accent bar inside card */
-		pf_gfx_rrect(g, x + 5, y + 3, cw - 10, 3, 1, focused ? sel_ink(g) : bar_c);
-
-		char lbl[12] = "PIT", val[12] = "OFF";
-		uint16_t vc = focused ? sel_ink(g) : bar_c;
-		if (tuning) {
-			double tsp = pf_json_num((cJSON *)s, "tuning.setpoint", 0);
-			if (tsp <= 0) tsp = sp;
-			snprintf(lbl, sizeof lbl, "TUNE");
-			if (tsp > 0) snprintf(val, sizeof val, "%.0f" DEG, tsp);
-			else snprintf(val, sizeof val, "AUTO");
-		} else if (hold_like && sp > 0) {
-			snprintf(lbl, sizeof lbl, "PIT");
-			snprintf(val, sizeof val, "%.0f" DEG, sp);
-		} else if (!strcmp(mode, "Smoke")) {
-			snprintf(lbl, sizeof lbl, "SMOKE");
-			snprintf(val, sizeof val, "P-%d", pf_set_int("cycle_data.PMode", 2) % 100);
-		} else if (!strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
-			snprintf(lbl, sizeof lbl, "START");
-			snprintf(val, sizeof val, "IGN");
-		} else if (!strcmp(mode, "Shutdown")) {
-			snprintf(lbl, sizeof lbl, "COOL");
-			snprintf(val, sizeof val, "DOWN");
-		} else if (!strcmp(mode, "Error")) {
-			snprintf(lbl, sizeof lbl, "ERROR");
-			snprintf(val, sizeof val, "ERR");
-		} else if (!strcmp(mode, "Monitor")) {
-			snprintf(lbl, sizeof lbl, "MODE");
-			snprintf(val, sizeof val, "MON");
-			vc = focused ? sel_ink(g) : g->th.muted;
-		} else if (!strcmp(mode, "Manual")) {
-			snprintf(lbl, sizeof lbl, "MODE");
-			snprintf(val, sizeof val, "MAN");
-		} else {
-			snprintf(lbl, sizeof lbl, "PIT");
-			snprintf(val, sizeof val, "OFF");
-			vc = focused ? sel_ink(g) : g->th.muted;
+	uint16_t fink = focused ? sel_ink(g) : on_fill_text(g, alert);   /* the ink on a filled card */
+	uint16_t tc = filled ? fink : flashing ? alert : valid ? g->th.text : g->th.muted;
+	uint16_t mc = filled ? fink : flashing ? alert : g->th.muted;
+	uint16_t rune = filled ? fink : g->th.info;
+	char name[12], t[8], tg[12] = "", et[12] = "";
+	snprintf(name, sizeof name, "%.8s", pf_json_str((cJSON *)p, "name", "?"));
+	upper(name);
+	fmt_temp(t, sizeof t, tv);
+	if (target > 0) snprintf(tg, sizeof tg, "%.0f" DEG, target);
+	if (has_alert) { snprintf(et, sizeof et, "%.8s", p_alert); upper(et); }
+	else if (target > 0 && !hit && eta > 0) fmt_eta(et, sizeof et, eta);
+	int battery = wireless ? (int)pf_json_num((cJSON *)p, "battery", -1) : -2;
+	uint16_t tgc = filled ? fink : tc == alert ? alert : g->th.accent;
+	uint16_t dim = filled ? fink : has_alert ? alert : g->th.muted;
+	uint16_t batc = filled ? fink : battery <= 20 && battery >= 0 ? g->th.danger : g->th.text;
+	char bat[6] = "";
+	if (battery >= 0) snprintf(bat, sizeof bat, "%d%%", battery % 1000);
+	else if (battery == -1) snprintf(bat, sizeof bat, "--");
+	if (w >= 90) {
+		int nx = x + 6, nw = w - 12;
+		if (wireless) { pf_gfx_bt_rune(g, x + 5, y + 5, rune); nx = x + 16; nw -= 10; }
+		if (bat[0]) { pf_gfx_text_right(g, B, 13, x + w - 5, y + 5, bat, batc); nw -= pf_gfx_text_width(B, 13, bat) + 4; }
+		int px = 15;
+		while (px > 10 && pf_gfx_text_width(B, px, name) > nw) px--;
+		pf_gfx_text(g, B, px, nx, y + 4, name, mc);
+		int tsz = 42;
+		while (tsz > 22 && pf_gfx_number_width(B, tsz, t) > w - 8) tsz -= 2;
+		pf_gfx_text_center(g, B, tsz, x + w / 2, y + 19 + (42 - tsz) / 2, t, tc);
+		if (et[0]) pf_gfx_text(g, B, 15, x + 6, y + 62, et, dim);
+		if (tg[0]) {
+			if (et[0]) pf_gfx_text_right(g, B, 19, x + w - 5, y + 59, tg, tgc);
+			else pf_gfx_text_center(g, B, 19, x + w / 2, y + 59, tg, tgc);
 		}
-
-		int lpx = cw >= 86 ? 12 : 10;
-		int lw = pf_gfx_text_width(B, lpx, lbl);
-		int lx = x + (cw - lw - 7) / 2 + 7;
-		if (lx < x + 10) lx = x + 10;
-		pf_gfx_disc(g, lx - 5, y + 13, 2, focused ? sel_ink(g) : bar_c);
-		pf_gfx_text(g, B, lpx, lx, y + 8, lbl, focused ? sel_ink(g) : g->th.muted);
-
-		int vpx = cw >= 86 ? 25 : 21;
-		while (vpx > 15 && pf_gfx_number_width(B, vpx, val) > cw - 8) vpx -= 2;
-		pf_gfx_text_center(g, B, vpx, x + cw / 2, y + 23 + (25 - vpx) / 2, val, vc);
-	}
-
-	/* ---- Cards 1..N: Food Probes ---- */
-	uint16_t pcols[3] = { g->th.info, g->th.warn, g->th.ok };
-	for (int i = 0; i < nf; i++) {
-		const cJSON *p = food[i];
-		int x = pad + (i + 1) * (cw + gap);
-		const cJSON *tv = cJSON_GetObjectItem((cJSON *)p, "temp");
-		const char *p_alert = pf_json_str((cJSON *)p, "alert", "");
-		bool has_alert = p_alert[0] != 0;
-		double target = pf_json_num((cJSON *)p, "target", 0);
-		bool valid = cJSON_IsNumber(tv), hit = target > 0 && valid && tv->valuedouble >= target;
-		bool wireless = pf_json_bool((cJSON *)p, "wireless", false);
-		double over = hit ? tv->valuedouble - target : 0, step = units[0] == 'C' ? 3 : 5;
-		uint16_t alert_c = has_alert ? ((!strcmp(p_alert, "HIGH") || !strcmp(p_alert, "LOW")) ? g->th.danger : g->th.accent)
-		                             : (over >= 2 * step ? g->th.danger : over >= step ? g->th.accent : g->th.ok);
-		bool flashing = hit || has_alert;
-		bool focused = focus == PF_FOCUS_PROBE0 + i;
-		uint16_t dot_c = pcols[i % 3];
-
-		bool filled = focused || (flashing && !ui->blink);
-		uint16_t card_fill = focused ? sel_plate(g) : filled ? alert_c : g->th.card;
-		uint16_t border = focused ? sel_plate(g) : flashing ? alert_c : g->th.line;
-		pf_sel_ring(g, x, y, cw, h, 6, border, card_fill);
-
-		uint16_t fink = focused ? sel_ink(g) : on_fill_text(g, alert_c);
-		uint16_t tc = filled ? fink : valid ? g->th.text : g->th.muted;
-		uint16_t lc = filled ? fink : g->th.muted;
-
-		/* top accent bar (shows progress toward target when a target is set) */
-		int bw = cw - 10;
-		if (!filled) {
-			if (target > 0 && valid) {
-				double lo = units[0] == 'C' ? 15.0 : 60.0;
-				double frac = (tv->valuedouble - lo) / (target - lo);
-				if (frac < 0.08) frac = 0.08;
-				if (frac > 1.0) frac = 1.0;
-				pf_gfx_rrect(g, x + 5, y + 3, bw, 3, 1, g->th.card2);
-				pf_gfx_rrect(g, x + 5, y + 3, (int)(bw * frac), 3, 1, flashing ? alert_c : dot_c);
-			} else {
-				pf_gfx_rrect(g, x + 5, y + 3, bw, 3, 1, dot_c);
-			}
-		} else {
-			pf_gfx_rrect(g, x + 5, y + 3, bw, 3, 1, fink);
+	} else {   /* narrow (portrait): rune + name / reading / target */
+		name[6] = 0;
+		int nx = x + 5;
+		if (wireless) { pf_gfx_bt_rune(g, x + 4, y + 4, rune); nx = x + 14; }
+		pf_gfx_text(g, B, 13, nx, y + 4, name, mc);
+		if (bat[0]) pf_gfx_text_right(g, B, 12, x + w - 5, y + 5, bat, batc);
+		int tsz = 34;
+		while (tsz > 18 && pf_gfx_number_width(B, tsz, t) > w - 8) tsz -= 2;
+		pf_gfx_text_center(g, B, tsz, x + w / 2, y + 20 + (34 - tsz) / 2, t, tc);
+		if (et[0]) pf_gfx_text(g, B, 14, x + 5, y + 63, et, dim);
+		if (tg[0]) {
+			if (et[0]) pf_gfx_text_right(g, B, 17, x + w - 5, y + 60, tg, tgc);
+			else pf_gfx_text_center(g, B, 17, x + w / 2, y + 60, tg, tgc);
 		}
-
-		char name[12], t[10];
-		snprintf(name, sizeof name, "%.8s", pf_json_str((cJSON *)p, "name", "PROBE"));
-		upper(name);
-		if (cw < 80) {
-			if (!strncmp(name, "PROBE ", 6) && name[6]) { char tail[6]; snprintf(tail, sizeof tail, "%.4s", name + 6); snprintf(name, sizeof name, "PRB %s", tail); }
-			else name[6] = 0;
-		}
-		fmt_temp(t, sizeof t, tv);
-		if (valid) { size_t len = strlen(t); snprintf(t + len, sizeof t - len, DEG); }
-
-		int lpx = cw >= 86 ? 11 : 9;
-		while (lpx > 8 && pf_gfx_text_width(B, lpx, name) > cw - 16) lpx--;
-		int lw = pf_gfx_text_width(B, lpx, name);
-		int lx = x + (cw - lw - 7) / 2 + 7;
-		if (lx < x + 10) lx = x + 10;
-		if (wireless && cw >= 80) pf_gfx_bt_rune(g, x + 4, y + 8, filled ? fink : dot_c);
-		else pf_gfx_disc(g, lx - 5, y + 13, 2, filled ? fink : dot_c);
-		pf_gfx_text(g, B, lpx, lx, y + 8, name, lc);
-
-		int vpx = cw >= 86 ? 25 : 21;
-		while (vpx > 15 && pf_gfx_number_width(B, vpx, t) > cw - 8) vpx -= 2;
-		pf_gfx_text_center(g, B, vpx, x + cw / 2, y + 23 + (25 - vpx) / 2, t, tc);
 	}
-}
-
-/* Single-line Venom telemetry strip: Fan | Auger/Ign | Hopper | Wi-Fi */
-static void draw_telemetry_bar(pf_gfx *g, const cJSON *s, int y, int focus)
-{
-	int W = g->vw;
-	bool fan_on = pf_json_bool((cJSON *)s, "outputs.fan", false);
-	bool auger_on = pf_json_bool((cJSON *)s, "outputs.auger", false);
-	bool ign_on = pf_json_bool((cJSON *)s, "outputs.igniter", false);
-	int fan_pct = (int)pf_json_num((cJSON *)s, "outputs.fan_pct", 100) % 1000;
-	int hop = (int)pf_json_num((cJSON *)s, "hopper_pct", -1);
-	const char *ip = pf_json_str((cJSON *)s, "net.ip", "");
-	bool wifi_ok = ip[0] != 0;
-
-	char fan_s[16];
-	if (fan_on && pf_set_bool("platform.dc_fan", false)) snprintf(fan_s, sizeof fan_s, "FAN %d%%", fan_pct);
-	else snprintf(fan_s, sizeof fan_s, fan_on ? "FAN ON" : "FAN OFF");
-
-	char out_s[12];
-	uint16_t out_c;
-	if (ign_on) { snprintf(out_s, sizeof out_s, "IGN"); out_c = g->th.igniter; }
-	else { snprintf(out_s, sizeof out_s, "AUG"); out_c = auger_on ? g->th.auger : g->th.line; }
-
-	char hop_s[16] = "";
-	uint16_t hop_c = g->th.text;
-	if (hop >= 0) {
-		snprintf(hop_s, sizeof hop_s, "HOP %d%%", hop % 1000);
-		hop_c = hop <= 10 ? g->th.danger : hop <= 25 ? g->th.warn : g->th.ok;
-	}
-
-	int px = W >= 280 ? 13 : 11;
-	int lh = pf_gfx_line_height(B, px);
-	int w_fan = 15 + pf_gfx_text_width(B, px, fan_s);
-	int w_out = 10 + pf_gfx_text_width(B, px, out_s);
-	int w_hop = hop >= 0 ? (10 + pf_gfx_text_width(B, px, hop_s)) : 0;
-	int w_wifi = 14;
-	int sep = 12;
-	int total = w_fan + sep + w_out + (w_hop ? sep + w_hop : 0) + sep + w_wifi;
-	int x = (W - total) / 2;
-	if (x < 6) x = 6;
-
-	/* Fan */
-	draw_fan_mini(g, x, y + (lh - 12) / 2, fan_on ? g->th.text : g->th.line);
-	pf_gfx_text(g, B, px, x + 15, y, fan_s, fan_on ? g->th.text : g->th.muted);
-	x += w_fan + sep / 2;
-	pf_gfx_rect(g, x, y + 2, 1, lh - 4, g->th.line);
-	x += sep / 2;
-
-	/* Auger / Igniter */
-	pf_gfx_disc(g, x + 3, y + lh / 2, 3, out_c);
-	pf_gfx_text(g, B, px, x + 10, y, out_s, (ign_on || auger_on) ? g->th.text : g->th.muted);
-	x += w_out + sep / 2;
-	pf_gfx_rect(g, x, y + 2, 1, lh - 4, g->th.line);
-	x += sep / 2;
-
-	/* Hopper */
-	if (hop >= 0) {
-		bool h_foc = focus == PF_FOCUS_HOPPER;
-		if (h_foc) pf_gfx_rrect(g, x - 3, y - 2, w_hop + 6, lh + 4, 4, sel_plate(g));
-		pf_gfx_disc(g, x + 3, y + lh / 2, 3, h_foc ? sel_ink(g) : hop_c);
-		pf_gfx_text(g, B, px, x + 10, y, hop_s, h_foc ? sel_ink(g) : hop <= 25 ? hop_c : g->th.text);
-		x += w_hop + sep / 2;
-		pf_gfx_rect(g, x, y + 2, 1, lh - 4, g->th.line);
-		x += sep / 2;
-	}
-
-	/* Wi-Fi */
-	draw_wifi_mini(g, x, y + (lh - 12) / 2, wifi_ok ? g->th.ok : g->th.line);
-}
-
-/* Plain-English Venom bottom status pill */
-static void draw_status_pill(pf_gfx *g, const cJSON *s, int y, int h, int focus)
-{
-	int W = g->vw;
-	const char *mode = pf_json_str((cJSON *)s, "mode", "Stop");
-	const char *units = pf_json_str((cJSON *)s, "units", "F");
-	double sp = pf_json_num((cJSON *)s, "setpoint", 0);
-	bool lid_open = pf_json_bool((cJSON *)s, "lid_open", false);
-	bool lid_recov = pf_json_bool((cJSON *)s, "lid_recovering", false);
-	bool reached = pf_json_bool((cJSON *)s, "target_reached", false);
-	bool tuning = pf_json_bool((cJSON *)s, "tuning.running", false) || pf_json_bool((cJSON *)s, "autotune.active", false);
-	bool recipe = pf_json_bool((cJSON *)s, "recipe.active", false);
-
-	char msg[48] = "";
-	uint16_t border = g->th.line, tc = g->th.text;
-	if (!strcmp(mode, "Error")) {
-		snprintf(msg, sizeof msg, "Error: %.20s", pf_json_str((cJSON *)s, "safety.error_code", "FAULT"));
-		border = g->th.danger; tc = g->th.danger;
-	} else if (lid_open) {
-		snprintf(msg, sizeof msg, "Lid open. Holding low.");
-		border = g->th.warn; tc = g->th.warn;
-	} else if (lid_recov && sp > 0) {
-		snprintf(msg, sizeof msg, "Recovering to %.0f" DEG "%c...", sp, units[0]);
-		border = g->th.info;
-	} else if (tuning) {
-		double tsp = pf_json_num((cJSON *)s, "tuning.setpoint", 0);
-		if (tsp <= 0) tsp = sp;
-		if (tsp > 0) snprintf(msg, sizeof msg, "Auto-tuning at %.0f" DEG "%c...", tsp, units[0]);
-		else snprintf(msg, sizeof msg, "Auto-tuning...");
-		border = g->th.info;
-	} else if (recipe) {
-		int step = (int)pf_json_num((cJSON *)s, "recipe.step", 0) + 1;
-		int nsteps = (int)pf_json_num((cJSON *)s, "recipe.nsteps", 0);
-		if (pf_json_bool((cJSON *)s, "recipe.waiting", false)) {
-			snprintf(msg, sizeof msg, "Step %d/%d · Press to continue", step % 100, nsteps % 100);
-			border = g->th.accent; tc = g->th.accent;
-		} else {
-			snprintf(msg, sizeof msg, "Recipe %d/%d · %.10s", step % 100, nsteps % 100, mode);
-		}
-	} else if (!strcmp(mode, "Hold")) {
-		double eta = pf_json_num((cJSON *)s, "setpoint_eta_s", -1);
-		if (reached) snprintf(msg, sizeof msg, "Holding at %.0f" DEG "%c.", sp, units[0]);
-		else if (eta > 60) {
-			char et[12]; fmt_eta(et, sizeof et, eta);
-			snprintf(msg, sizeof msg, "Heating to %.0f" DEG "%c (~%s)", sp, units[0], et);
-		} else snprintf(msg, sizeof msg, "Heating to %.0f" DEG "%c...", sp, units[0]);
-	} else if (!strcmp(mode, "Smoke")) {
-		snprintf(msg, sizeof msg, "%s · P-%d", pf_json_bool((cJSON *)s, "s_plus", false) ? "Smoke+" : "Smoke mode", pf_set_int("cycle_data.PMode", 2) % 100);
-	} else if (!strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
-		snprintf(msg, sizeof msg, "%s", pf_json_bool((cJSON *)s, "smartstart.proven", false) ? "Fire lit. Warming up..." : "Lighting the fire...");
-	} else if (!strcmp(mode, "Shutdown")) {
-		snprintf(msg, sizeof msg, "Cooling down...");
-	} else if (!strcmp(mode, "Prime")) {
-		snprintf(msg, sizeof msg, "Priming firepot...");
-	} else if (!strcmp(mode, "Monitor")) {
-		snprintf(msg, sizeof msg, "Monitor mode.");
-	} else if (!strcmp(mode, "Manual")) {
-		snprintf(msg, sizeof msg, "Manual output control.");
-	} else {
-		snprintf(msg, sizeof msg, "Ready. Press for menu.");
-		tc = g->th.muted;
-	}
-
-	/* right-side clock: timed countdown, active timer, or cook elapsed */
-	char clk[16] = "";
-	bool timer_on = pf_json_bool((cJSON *)s, "timer.running", false);
-	double remaining = pf_json_num((cJSON *)s, "timers.mode_remaining", 0);
-	double cook = pf_json_num((cJSON *)s, "cook_elapsed", 0);
-	if (is_timed(mode)) fmt_clock(clk, sizeof clk, remaining);
-	else if (timer_on) fmt_clock(clk, sizeof clk, pf_json_num((cJSON *)s, "timer.remaining", 0));
-	else if (cook > 0) fmt_clock(clk, sizeof clk, cook);
-
-	pf_sel_ring(g, 6, y, W - 12, h, 7, border, g->th.card);
-	int cpx = 14, cw_clk = clk[0] ? pf_gfx_text_width(B, cpx, clk) + 12 : 0;
-	if (clk[0]) {
-		bool t_foc = focus == PF_FOCUS_TIMER;
-		if (t_foc) pf_gfx_rrect(g, W - 12 - cw_clk + 4, y + 4, cw_clk, h - 8, 4, sel_plate(g));
-		pf_gfx_text_right(g, B, cpx, W - 14, y + (h - pf_gfx_line_height(B, cpx)) / 2, clk,
-		                  t_foc ? sel_ink(g) : timer_on ? g->th.accent : g->th.muted);
-	}
-	int mpx = 14;
-	while (mpx > 11 && pf_gfx_text_width(B, mpx, msg) > W - 28 - cw_clk) mpx--;
-	pf_gfx_text(g, B, mpx, 14, y + (h - pf_gfx_line_height(B, mpx)) / 2, msg, tc);
-}
-
-static void draw_pit(pf_gfx *g, const cJSON *primary, const char *units, const char *mode, int x, int y, int big, int maxw, bool focused)
-{
-	(void)units;
-	bool stopped = !strcmp(mode, "Stop");
-	bool valid = primary && cJSON_IsNumber(cJSON_GetObjectItem((cJSON *)primary, "temp"));
-	char v[12];
-	fmt_temp(v, sizeof v, valid ? cJSON_GetObjectItem((cJSON *)primary, "temp") : NULL);
-	if (valid) { size_t len = strlen(v); snprintf(v + len, sizeof v - len, DEG); }
-	uint16_t c = focused ? sel_ink(g) : (!stopped && valid) ? g->th.text : g->th.muted;
-	while (big > 44 && pf_gfx_number_width(B, big, v) > maxw) big -= 4;
-	pf_gfx_text_center(g, B, big, x + maxw / 2, y, v, c);
 }
 
 static void render_main(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
@@ -899,50 +817,62 @@ static void render_main(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 	const char *mode = pf_json_str((cJSON *)s, "mode", "Stop");
 	const char *units = pf_json_str((cJSON *)s, "units", "F");
 	int W = g->vw, H = g->vh;
-	bool landscape = W >= H;
-	int f = ui->main_focus;
+	bool landscape = g->w > g->h;
+	draw_banner(g, s, mode, ui->blink);
 
-	const cJSON *probes = cJSON_GetObjectItem((cJSON *)s, "probes"), *primary = NULL, *p;
+	const cJSON *probes = cJSON_GetObjectItem((cJSON *)s, "probes");
+	const cJSON *primary = NULL, *food[3] = { 0 }, *p;
+	int nf = 0;
 	cJSON_ArrayForEach(p, probes) {
-		if (!strcmp(pf_json_str((cJSON *)p, "role", ""), "Primary")) { primary = p; break; }
+		const char *role = pf_json_str((cJSON *)p, "role", "");
+		if (!strcmp(role, "Primary")) { if (!primary) primary = p; continue; }
+		if (!strcmp(role, "Food") && pf_json_bool((cJSON *)p, "enabled", true) && pf_json_bool((cJSON *)p, "home", true) && !pf_json_bool((cJSON *)p, "companion", false) && nf < 3) food[nf++] = p;
 	}
 
-	/* 1. Top Venom Tab Strip (Pit Target + Food Probes) */
-	int tab_h = landscape ? 52 : 58;
-	draw_top_tabs(g, s, ui, 4, tab_h, f);
-
-	/* 2. Center Hero Pit Temperature */
-	int pill_h = 34, pill_y = H - pill_h - 4;
-	int tel_y = pill_y - 24;
-	int hero_top = 4 + tab_h + 4;
-	int hero_h = tel_y - hero_top - 4;
-	int big = landscape ? 94 : 112;
-	while (big > 48 && pf_gfx_line_height(B, big) > hero_h) big -= 4;
-	int py = hero_top + (hero_h - pf_gfx_line_height(B, big)) / 2;
-	draw_pit(g, primary, units, mode, 6, py, big, W - 12, false);
-
-	/* 3. Clean Telemetry Strip (Fan | Auger/Ign | Hopper | Wi-Fi) */
-	draw_telemetry_bar(g, s, tel_y, f);
-
-	/* 4. Plain-English Bottom Status Pill */
-	draw_status_pill(g, s, pill_y, pill_h, f);
+	/* The main screen is purely a status display: rotating or pressing the encoder opens the menu. */
+	int top = H - 88, w = (W - 12 - 10) / 3;
+	int mid_top = 30, mid_h = top - mid_top;
+	if (landscape) {
+		int col_w = 100;
+		int col_x = W - col_w - 4;
+		bool ign = pf_json_bool((cJSON *)s, "outputs.igniter", false);
+		bool lid = pf_json_bool((cJSON *)s, "lid_open", false) || pf_json_bool((cJSON *)s, "lid_recovering", false);
+		int blk_h = (!strcmp(mode, "Hold") ? 94 : 62) + (ign ? 26 : 0) + (lid ? 22 : 0);
+		int db_y = mid_top + (mid_h - blk_h) / 2;
+		if (db_y < mid_top) db_y = mid_top;
+		draw_datablock(g, s, primary, mode, units, col_x, db_y, col_w, true, DB_FOCUS_NONE);
+		int pit_big = 140;
+		while (pit_big > 60 && pf_gfx_line_height(B, pit_big) > mid_h - 4) pit_big -= 2;
+		int pit_maxw = col_x - 10;
+		int pit_fit = pit_big;
+		while (pit_fit > 40 && pf_gfx_number_width(B, pit_fit, "888") > pit_maxw) pit_fit -= 2;
+		int pit_y = mid_top + (mid_h - pf_gfx_line_height(B, pit_fit)) / 2;
+		draw_pit(g, primary, units, mode, 6, pit_y, pit_big, pit_maxw, false);
+		if (nf == 0) pf_gfx_text(g, R, 16, 8, top + 22, "No food probes enabled", g->th.muted);
+	} else {
+		draw_pit(g, primary, units, mode, 10, mid_top + 8, 128, W - 16, false);
+		draw_datablock(g, s, primary, mode, units, 10, 178, W - 20, false, DB_FOCUS_NONE);
+	}
+	for (int i = 0; i < nf; i++) {
+		int cx = 6 + i * (w + 5);
+		draw_probe_col(g, food[i], units, ui->blink, cx, top, w, false);
+	}
 }
 
 /* --------------------------------------------------------------- menu / set point / message */
 
-/* Sleek Venom header bar shared by menus and secondary screens */
-static void chrome(pf_gfx *g, const char *title, const cJSON *s, uint16_t accent)
+/* a title bar shared by every screen that is not the grill itself */
+static void chrome(pf_gfx *g, const char *title, const cJSON *s, uint16_t fill)
 {
-	pf_gfx_rect(g, 0, 0, g->vw, 34, g->th.card);
-	pf_gfx_rect(g, 0, 33, g->vw, 1, g->th.line);
-	pf_gfx_rrect(g, 6, 8, 4, 18, 2, accent);
-	pf_gfx_text(g, B, 20, 16, 6, title, g->th.text);
+	pf_gfx_rect(g, 0, 0, g->vw, 34, fill);
+	uint16_t tc = on_fill_text(g, fill);
+	pf_gfx_text(g, B, 22, 10, 5, title, tc);
 	if (!s) return;
 	const char *mode = pf_json_str((cJSON *)s, "mode", "Stop");
 	char up[16];
 	snprintf(up, sizeof up, "%.12s", mode);
 	upper(up);
-	pf_gfx_text_right(g, B, 14, g->vw - 10, 9, up, g->th.muted);
+	pf_gfx_text_right(g, B, 18, g->vw - 10, 8, up, tc);
 }
 
 static const char *list_title(int list)
@@ -959,6 +889,7 @@ static const char *list_title(int list)
 	case PF_LIST_DONE:      return "DONENESS";
 	case PF_LIST_SETTINGS:  return "SETTINGS";
 	case PF_LIST_POWER:     return "POWER";
+	case PF_LIST_MORE:      return "MORE";
 	case PF_LIST_BT: case PF_LIST_BTKIND: case PF_LIST_BTEDIT: case PF_LIST_BTDEL: return "BLUETOOTH";
 	default:                return "MENU";
 	}
@@ -970,26 +901,26 @@ static void render_list(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 	pf_menu_item items[PF_MENU_MAX];
 	int n = pf_menu_build(s, ui, items, PF_MENU_MAX);
 	int list = ui->depth > 0 ? ui->stack[ui->depth - 1].list : PF_LIST_ROOT;
-	chrome(g, list_title(list), s, g->th.accent);
-	/* A long list scrolls rather than shrinks: the meats are eleven rows, and eleven rows of
-	 * 13-pixel type is not a menu anyone reads at arm's length. Six rows at most, the selected one
-	 * kept in view, a mark at the edge when there is more above or below. */
+	bool root = list == PF_LIST_ROOT;
+	int top_y = root ? 4 : 38;
+	if (!root) chrome(g, list_title(list), s, g->th.card2);
+	int max_vis = root ? 6 : 5;
 	int sel = ui->depth > 0 ? ui->stack[ui->depth - 1].index : 0;
 	if (n > 0) sel = ((sel % n) + n) % n;
-	int vis = n > 6 ? 6 : (n > 0 ? n : 1);
+	int vis = n > max_vis ? max_vis : (n > 0 ? n : 1);
 	int first = sel - vis / 2;
 	if (first > n - vis) first = n - vis;
 	if (first < 0) first = 0;
-	int rowh = (H - 40) / vis;
-	if (rowh > 44) rowh = 44;
-	int px = rowh - 8 < 24 ? (rowh - 8 < 13 ? 13 : rowh - 8) : 24;
-	int y = 38 + ((H - 40) - rowh * vis) / 2;
-	/* drawn, not typed: the panel font has no arrow glyphs */
-	/* a scroll bar when there is more than fits: the track down the right edge, the thumb sized
-	 * and placed by where the window is in the list, so the eye knows how much menu there is */
+	int avail_h = H - top_y - 4;
+	int rowh = avail_h / vis;
+	if (rowh > 46) rowh = 46;
+	int px = rowh - 8;
+	if (px > 28) px = 28;
+	if (px < 16) px = 16;
+	int y = top_y + (avail_h - rowh * vis) / 2;
 	int bar_w = n > vis ? 8 : 0;
 	if (bar_w) {
-		int tx = W - 10, ty0 = 40, th = H - 46;
+		int tx = W - 10, ty0 = top_y + 2, th = avail_h - 4;
 		pf_gfx_rrect(g, tx, ty0, 4, th, 2, g->th.card2);
 		int thumb = th * vis / n; if (thumb < 12) thumb = 12;
 		int pos = ty0 + (th - thumb) * first / (n - vis);
@@ -997,85 +928,68 @@ static void render_list(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 	}
 	for (int i = first; i < first + vis && i < n; i++) {
 		bool is = i == sel;
-		/* Selection has to survive sunlight on a dim panel: a filled block and text chosen for the
-		 * fill. A slightly lighter shade of grey disappears completely outdoors. */
 		uint16_t rowfill = items[i].danger ? g->th.danger : g->th.accent;
-		if (is) pf_gfx_rrect(g, 6, y + 1, W - 12 - bar_w - 2, rowh - 3, 7, rowfill);   /* the fill is the selection; a ring around it read as a stray box */
-		int ty = y + (rowh - pf_gfx_line_height(B, px)) / 2;
+		if (is) pf_gfx_rrect(g, 6, y + 1, W - 12 - bar_w - 2, rowh - 3, 7, rowfill);
 		uint16_t c = is ? on_fill_text(g, rowfill) : items[i].danger ? g->th.danger : g->th.text;
-		int tx = 16;
-		if (items[i].icon != PF_ICON_NONE) { draw_icon(g, items[i].icon, 14, y + (rowh - 16) / 2 - 1, c); tx = 40; }
-		pf_gfx_text(g, B, px, tx, ty, items[i].label, c);
-		if (items[i].right[0]) pf_gfx_text_right(g, B, px - 4 < 12 ? 12 : px - 4, W - 14 - bar_w, ty + 2, items[i].right, is ? c : g->th.muted);
+		int tx = 14;
+		if (items[i].icon != PF_ICON_NONE) { draw_icon(g, items[i].icon, 14, y + (rowh - 16) / 2 - 1, c); tx = 38; }
+		int rpx = px - 6 < 14 ? 14 : px - 6;
+		int rw = items[i].right[0] ? pf_gfx_text_width(B, rpx, items[i].right) + 8 : 0;
+		int max_lw = W - 14 - bar_w - tx - rw;
+		int lpx = px;
+		while (lpx > 16 && pf_gfx_text_width(B, lpx, items[i].label) > max_lw) lpx--;
+		int ty = y + (rowh - pf_gfx_line_height(B, lpx)) / 2;
+		pf_gfx_text(g, B, lpx, tx, ty, items[i].label, c);
+		if (items[i].right[0]) pf_gfx_text_right(g, B, rpx, W - 14 - bar_w, y + (rowh - pf_gfx_line_height(B, rpx)) / 2, items[i].right, is ? c : g->th.muted);
 		y += rowh;
 	}
 }
 
-/* Venom v2 Target Pit / Value Editor: keeps the top tab strip visible, frames the big vivid
- * red-orange target with MIN/MAX bounds, and shows a crisp bottom status/action bar. */
+/* Temperature selector: minimal, high-contrast red number on pure black with a single subtle hint.
+ * Pressing confirms, flashes 3x, and returns straight to the main cooking screen. */
 static void render_temp(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 {
 	int W = g->vw, H = g->vh;
 	const char *units = pf_json_str((cJSON *)s, "units", "F");
 	bool cel = units[0] == 'C';
-	int top_h = 52;
-	if (s) draw_top_tabs(g, s, ui, 4, top_h, PF_FOCUS_NONE);
-	else { chrome(g, ui->temp_title, NULL, g->th.accent); top_h = 34; }
+	chrome(g, ui->temp_title, NULL, g->th.card2);
 
-	char v[16], bounds[32] = "", hint[40] = "";
+	char v[20], pause[40] = "";
 	if (ui->temp_kind == 0) {
-		snprintf(v, sizeof v, "%.0f" DEG, ui->temp_value);
-		double lo = pf_set_num("safety.min_target", cel ? 70 : 160);
-		double hi = pf_set_num("safety.max_target", cel ? 290 : 550);
-		snprintf(bounds, sizeof bounds, "MIN %.0f" DEG "  MAX %.0f" DEG, lo, hi);
+		snprintf(v, sizeof v, "%.0f", ui->temp_value);
 	} else if (ui->temp_kind == 1) {
-		snprintf(v, sizeof v, "%.0fm", ui->temp_value);
-		snprintf(bounds, sizeof bounds, "MINUTES");
+		snprintf(v, sizeof v, "%.0f MIN", ui->temp_value);
 	} else if (ui->temp_kind == 2) {
-		snprintf(v, sizeof v, "P-%.0f", ui->temp_value);
-		snprintf(bounds, sizeof bounds, "P0 – P9");
-		snprintf(hint, sizeof hint, "Feed %ds, pause %ds",
+		snprintf(v, sizeof v, "P%.0f", ui->temp_value);
+		snprintf(pause, sizeof pause, "Feed %ds, pause %ds",
 		         pf_set_int("cycle_data.SmokeOnCycleTime", 15) % 1000,
 		         (pf_set_int("cycle_data.SmokeOffCycleTime", 45) + 10 * (int)ui->temp_value) % 10000);
 	} else {
-		snprintf(v, sizeof v, cel ? "%.1f %s" : "%.2f %s", ui->temp_value, cel ? "cm" : "in");
-		snprintf(bounds, sizeof bounds, "THICKNESS");
+		snprintf(v, sizeof v, cel ? "%.1f cm" : "%.2f in", ui->temp_value);
 	}
 
-	int box_y = s ? (4 + top_h + 6) : 40;
-	int bot_h = 36, bot_y = H - bot_h - 4;
-	int box_h = bot_y - box_y - 6;
-	uint16_t frame_c = ui->temp_editing ? g->th.text : g->th.line;
-	pf_sel_ring(g, 6, box_y, W - 12, box_h, 8, frame_c, g->th.bg);
+	int top = 34, bot = ui->temp_editing ? (H - 30) : (H - 46);
+	int avail = bot - top;
 
-	/* Box header: title <<< on left, MIN/MAX on right */
-	char title_u[24];
-	snprintf(title_u, sizeof title_u, "%.20s", ui->temp_title);
-	upper(title_u);
-	pf_gfx_text(g, B, 12, 16, box_y + 7, title_u, g->th.text);
-	int tw = pf_gfx_text_width(B, 12, title_u);
-	if (ui->temp_editing) pf_gfx_text(g, B, 12, 16 + tw + 6, box_y + 7, "<<<", g->th.accent);
-	if (bounds[0]) pf_gfx_text_right(g, B, 11, W - 16, box_y + 8, bounds, g->th.muted);
+	/* Big crisp red temperature directly on pure black (flashes 3x on confirm),
+	 * centered within the margin-adjusted visible area (g->ox .. g->ox + g->vw). */
+	if (!ui->temp_flash_hide) {
+		int big = W >= 300 ? 112 : 84;
+		while (big > 40 && (pf_gfx_number_width(B, big, v) > W - 24 || pf_gfx_line_height(B, big) > avail - (pause[0] ? 26 : 8))) big -= 4;
+		int ty = top + (avail - pf_gfx_line_height(B, big) - (pause[0] ? 18 : 0)) / 2;
+		pf_gfx_text_center(g, B, big, W / 2, ty, v, g->th.accent);
+		if (pause[0]) pf_gfx_text_center(g, R, 14, W / 2, ty + pf_gfx_line_height(B, big) + 4, pause, g->th.muted);
+	}
 
-	/* Huge vivid red-orange target number */
-	int big = W >= 300 ? 78 : 62;
-	while (big > 34 && (pf_gfx_number_width(B, big, v) > W - 32 || pf_gfx_line_height(B, big) > box_h - (hint[0] ? 42 : 24))) big -= 4;
-	int ty = box_y + 20 + (box_h - 22 - pf_gfx_line_height(B, big) - (hint[0] ? 16 : 0)) / 2;
-	pf_gfx_text_center(g, B, big, W / 2, ty, v, g->th.accent);
-	if (hint[0]) pf_gfx_text_center(g, R, 13, W / 2, ty + pf_gfx_line_height(B, big) + 2, hint, g->th.muted);
-
-	/* Bottom bar: instruction pill while editing, or Back / Confirm buttons */
 	if (ui->temp_editing) {
-		pf_sel_ring(g, 6, bot_y, W - 12, bot_h, 7, g->th.line, g->th.card);
-		pf_gfx_text_center(g, B, 13, W / 2, bot_y + (bot_h - pf_gfx_line_height(B, 13)) / 2,
-		                   "Turn dial to change · Press to set", g->th.text);
+		pf_gfx_text_center(g, R, 13, W / 2, H - 24, "Press to Set", g->th.muted);
 	} else {
-		int bw = (W - 18) / 2;
+		int bw = (W - 22) / 2, by = H - 42;
 		bool on_back = ui->temp_focus == 2, on_act = ui->temp_focus == 1;
-		pf_sel_ring(g, 6, bot_y, bw, bot_h, 7, on_back ? g->th.text : g->th.line, on_back ? g->th.accent : g->th.card);
-		pf_gfx_text_center(g, B, 16, 6 + bw / 2, bot_y + (bot_h - pf_gfx_line_height(B, 16)) / 2, "Back", on_back ? g->th.accent_text : g->th.text);
-		pf_sel_ring(g, W - 6 - bw, bot_y, bw, bot_h, 7, on_act ? g->th.text : g->th.line, on_act ? g->th.ok : g->th.card);
-		pf_gfx_text_center(g, B, 16, W - 6 - bw / 2, bot_y + (bot_h - pf_gfx_line_height(B, 16)) / 2, ui->temp_button, on_act ? on_fill_text(g, g->th.ok) : g->th.text);
+		pf_gfx_rrect(g, 8, by, bw, 36, 7, on_back ? g->th.accent : g->th.card2);
+		pf_gfx_text_center(g, B, 17, 8 + bw / 2, by + (36 - pf_gfx_line_height(B, 17)) / 2, "Back", on_back ? g->th.accent_text : g->th.text);
+		pf_gfx_rrect(g, W - 8 - bw, by, bw, 36, 7, on_act ? g->th.ok : g->th.card2);
+		pf_gfx_text_center(g, B, 17, W - 8 - bw / 2, by + (36 - pf_gfx_line_height(B, 17)) / 2, ui->temp_button, on_act ? on_fill_text(g, g->th.ok) : g->th.text);
 	}
 }
 

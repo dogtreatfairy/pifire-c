@@ -37,6 +37,7 @@ typedef enum {
 	PF_LIST_DONE,      /* ...and how done, which sets the target with its name */
 	PF_LIST_TIMER,     /* from the banner's corner while a timer runs: change it or cancel it */
 	PF_LIST_STOP,      /* one Stop, which asks: End Cook (graceful) or Emergency Stop */
+	PF_LIST_MORE,      /* secondary items: Timer, P-Mode, Bluetooth, Wi-Fi, Settings, Power */
 } pf_list_id;
 
 /* What a row does when it is pressed. */
@@ -153,6 +154,7 @@ typedef struct {
 	double temp_value;
 	int temp_focus;            /* 0 = the value, 1 = the action button, 2 = Back */
 	bool temp_editing;         /* a press on the value toggles this */
+	bool temp_flash_hide;      /* blinks the confirmed value off/on 3 times before returning to main */
 	pf_action temp_action;     /* what the action button does once pressed */
 	int temp_kind;             /* 0 = a temperature, 1 = minutes (the timer), 2 = Smoke's P-mode, 3 = cut thickness */
 	char temp_title[20], temp_button[12], temp_probe[32];

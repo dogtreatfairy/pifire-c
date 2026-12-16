@@ -501,9 +501,14 @@ static void do_action(tft_t *t, pf_action act, int arg)
 		return;
 	case PF_ACT_STARTUP_SMOKE:
 		c.type = PF_CMD_MODE; c.mode = PF_MODE_SMOKE; pf_cmdq_push(&c); break;
-	case PF_ACT_HOLD:
-		open_temp(t, PF_ACT_HOLD, "HOLD", "Start",
+	case PF_ACT_HOLD: {
+		bool in_hold = !strcmp(mode, "Hold") || !strcmp(mode, "Startup") || !strcmp(mode, "Relight");
+		open_temp(t, PF_ACT_HOLD, "SET PIT TEMP", in_hold ? "Set" : "Start",
 		          pf_json_num(t->status, "setpoint", 0) > 0 ? pf_json_num(t->status, "setpoint", 0) : pf_set_num("startup.start_to_mode.primary_setpoint", 225));
+		return;
+	}
+	case PF_ACT_PMODE:
+		open_pmode(t);
 		return;
 	case PF_ACT_SMOKE:
 		open_confirm(t, PF_ACT_SMOKE, "Switch to Smoke Mode?", "Start", false);
@@ -710,6 +715,13 @@ static void temp_confirm(tft_t *t)
 	}
 	default: break;
 	}
+	/* Flash the newly set value 3 times to confirm, then return straight to the main cooking screen */
+	for (int i = 0; i < 6; i++) {
+		t->ui.temp_flash_hide = (i % 2 == 0);
+		redraw(t);
+		pf_sleep_ms(110);
+	}
+	t->ui.temp_flash_hide = false;
 	pf_nav_reset(&t->ui);
 }
 
@@ -831,30 +843,15 @@ static void handle_key(tft_t *t, pf_key k, double now)
 		return;
 	}
 	if (!t->status) return;
-	const char *mode = pf_json_str(t->status, "mode", "Stop");
 	int dir = k == PF_KEY_UP ? 1 : k == PF_KEY_DOWN ? -1 : 0;
 
 	switch (pf_nav_screen(&t->ui)) {
 	case PF_SCR_MAIN:
-		/* Turning the knob immediately opens the full-screen menu. Pressing the button in Hold
-		 * (or Startup -> Hold) jumps straight into quick setpoint adjustment (scroll, press to set);
-		 * in other modes, pressing opens the menu. (Flashing alerts are cleared in input() first.) */
+		/* Single rotary encoder UX: rotating OR pressing on the main screen opens the menu.
+		 * No on-screen item selection or surprise direct-edit jumps. */
 		t->ui.main_focus = PF_FOCUS_NONE;
-		if (dir) {
+		if (dir || k == PF_KEY_ENTER || k == PF_KEY_DOUBLE) {
 			open_menu(t);
-		} else if (k == PF_KEY_ENTER || k == PF_KEY_DOUBLE) {
-			bool hold_sp = !strcmp(mode, "Hold") ||
-			               ((!strcmp(mode, "Startup") || !strcmp(mode, "Relight")) &&
-			                !strcmp(pf_json_str(t->status, "next_mode", ""), "Hold"));
-			if (hold_sp) {
-				double sp = pf_json_num(t->status, "setpoint", 0);
-				if (!(sp > 0)) sp = pf_set_num("startup.start_to_mode.primary_setpoint", 225);
-				open_temp(t, PF_ACT_HOLD, "TARGET PIT", "Set", sp);
-			} else if (!strcmp(mode, "Smoke")) {
-				open_pmode(t);
-			} else {
-				open_menu(t);
-			}
 		}
 		break;
 

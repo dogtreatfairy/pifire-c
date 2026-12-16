@@ -165,36 +165,49 @@ static void test_menus_by_mode(void)
 	pf_ui_state ui = { 0 };
 	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_ROOT);
 
-	/* Frequency-ordered grill menu: Startup/Hold Temp, Mode, Probe Targets, Shutdown, BT, Wi-Fi, Settings, E-Stop */
+	/* Clean top-level menu: most likely choices first, secondary items under More */
 	cJSON *st = cJSON_Parse("{\"mode\":\"Stop\"}");
 	int n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_INT(8, n);
-	TEST_ASSERT_EQUAL_STRING("Startup", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Mode", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Probe Targets", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[3].label);
-	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Settings", items[5].label);
-	TEST_ASSERT_EQUAL_STRING("Power", items[6].label);
-	TEST_ASSERT_EQUAL_STRING("Back", items[7].label);
+	TEST_ASSERT_EQUAL_INT(5, n);
+	TEST_ASSERT_EQUAL_STRING("Start Grill", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Monitor", items[1].label);
+	TEST_ASSERT_EQUAL_INT(PF_ACT_MONITOR, items[1].act);
+	TEST_ASSERT_EQUAL_STRING("Set Probe Target", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("More", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[4].label);
+	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_MORE);
+	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
+	TEST_ASSERT_EQUAL_INT(5, n);
+	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Settings", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Power", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[4].label);
+	pf_nav_pop(&ui);
 	cJSON_Delete(st);
 
-	/* Active Hold menu: Hold Temp, Mode, Probe Targets, Shutdown, Timer, BT, Wi-Fi, Settings, Emergency Stop, Back */
+	/* Active Hold menu: Change Pit Temp, Set Probe Target, Finish Cook, Change Mode, Emergency Stop, More, Back */
 	st = cJSON_Parse("{\"mode\":\"Hold\",\"setpoint\":225,\"units\":\"F\"}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_STRING("Hold Temp", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Mode", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Probe Targets", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Shutdown", items[3].label);
-	TEST_ASSERT_FALSE(items[3].danger);
-	TEST_ASSERT_EQUAL_INT(PF_ICON_FLAG, items[3].icon);
-	TEST_ASSERT_EQUAL_STRING("Timer", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[5].label);
-	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[6].label);
-	TEST_ASSERT_EQUAL_STRING("Settings", items[7].label);
-	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[8].label);
-	TEST_ASSERT_TRUE(items[8].danger);
-	TEST_ASSERT_EQUAL_STRING("Back", items[9].label);
+	TEST_ASSERT_EQUAL_INT(7, n);
+	TEST_ASSERT_EQUAL_STRING("Change Pit Temp", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Set Probe Target", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Finish Cook", items[2].label);
+	TEST_ASSERT_FALSE(items[2].danger);
+	TEST_ASSERT_EQUAL_INT(PF_ICON_FLAG, items[2].icon);
+	TEST_ASSERT_EQUAL_STRING("Change Mode", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[4].label);
+	TEST_ASSERT_TRUE(items[4].danger);
+	TEST_ASSERT_EQUAL_STRING("More", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[6].label);
+	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_MORE);
+	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
+	TEST_ASSERT_EQUAL_STRING("Timer", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Settings", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[4].label);
+	pf_nav_pop(&ui);
 	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_STOP);
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
 	TEST_ASSERT_EQUAL_INT(3, n);
@@ -206,29 +219,40 @@ static void test_menus_by_mode(void)
 	cJSON_Delete(st);
 	st = cJSON_Parse("{\"mode\":\"Smoke\",\"timer\":{\"running\":true}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_STRING("Hold Mode", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Cancel Timer", items[4].label);
+	TEST_ASSERT_EQUAL_INT(6, n);
+	TEST_ASSERT_EQUAL_STRING("Set Probe Target", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("Finish Cook", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Change Mode", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("More", items[4].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[5].label);
+	pf_nav_push(&ui, PF_SCR_LIST, PF_LIST_MORE);
+	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
+	TEST_ASSERT_EQUAL_STRING("Cancel Timer", items[0].label);
+	TEST_ASSERT_EQUAL_STRING("P-Mode", items[1].label);
+	pf_nav_pop(&ui);
 	cJSON_Delete(st);
 
 	st = cJSON_Parse("{\"mode\":\"Monitor\"}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
 	TEST_ASSERT_EQUAL_STRING("Control Outputs", items[0].label);
-	TEST_ASSERT_EQUAL_STRING("Startup", items[1].label);
-	TEST_ASSERT_EQUAL_STRING("Mode", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Probe Targets", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Start Cook", items[1].label);
+	TEST_ASSERT_EQUAL_STRING("Change Mode", items[2].label);
+	TEST_ASSERT_EQUAL_STRING("Set Probe Target", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("More", items[4].label);
 	cJSON_Delete(st);
 
-	/* with a recipe running the menu is the recipe's: continue or skip, back, leave, shutdown, estop */
+	/* with a recipe running the menu is the recipe's: continue or skip, back, leave, finish, estop, more, back */
 	st = cJSON_Parse("{\"mode\":\"Hold\",\"recipe\":{\"active\":true,\"waiting\":false,\"step\":1,\"nsteps\":5}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
-	TEST_ASSERT_EQUAL_INT(9, n);
+	TEST_ASSERT_EQUAL_INT(7, n);
 	TEST_ASSERT_EQUAL_STRING("Skip Forward", items[0].label);
 	TEST_ASSERT_EQUAL_STRING("Skip Back", items[1].label);
 	TEST_ASSERT_EQUAL_STRING("Exit Recipe", items[2].label);
-	TEST_ASSERT_EQUAL_STRING("Shutdown", items[3].label);
+	TEST_ASSERT_EQUAL_STRING("Finish Cook", items[3].label);
 	TEST_ASSERT_EQUAL_STRING("Emergency Stop", items[4].label);
-	TEST_ASSERT_EQUAL_STRING("Bluetooth Probes", items[5].label);
-	TEST_ASSERT_EQUAL_STRING("Wi-Fi / Network", items[6].label);
+	TEST_ASSERT_EQUAL_STRING("More", items[5].label);
+	TEST_ASSERT_EQUAL_STRING("Back", items[6].label);
 	cJSON_Delete(st);
 	st = cJSON_Parse("{\"mode\":\"Hold\",\"recipe\":{\"active\":true,\"waiting\":true,\"step\":1,\"nsteps\":5}}");
 	n = pf_menu_build(st, &ui, items, PF_MENU_MAX);
@@ -427,8 +451,7 @@ static void test_main_screen_focus_and_its_menus(void)
 	TEST_ASSERT_EQUAL_INT(PF_FOCUS_PROBE0, ui.main_focus);
 	render_to(&g, st, &ui, "focus_probe");
 	TEST_ASSERT_EQUAL_INT(1, pf_main_probe_index(st, 0));   /* Probe 1 is the second probe in the status */
-	/* In Smoke there is no set point: the P-mode takes its stop. The plate must land on the P-mode
-	 * line in the data block and leave the pit's reading alone. */
+	/* Main screen is a pure status readout: setting main_focus never highlights or alters pixels */
 	set_mode(st, "Smoke", 0);
 	ui.main_focus = PF_FOCUS_NONE;
 	render_to(&g, st, &ui, "smoke_plain");
@@ -437,15 +460,10 @@ static void test_main_screen_focus_and_its_menus(void)
 	memcpy(plain, g.px, sizeof(uint16_t) * (size_t)g.w * (size_t)g.h);
 	ui.main_focus = PF_FOCUS_SETPOINT;
 	render_to(&g, st, &ui, "focus_pmode");
-	int pit_changed = 0, card_changed = 0;
-	for (int y = 0; y < g.h; y++)
-		for (int x = 0; x < g.w; x++) {
-			if (g.px[y * g.w + x] == plain[y * g.w + x]) continue;
-			if (y < 60) card_changed++; else pit_changed++;
-		}
+	int changed = 0;
+	for (int i = 0; i < g.w * g.h; i++) if (g.px[i] != plain[i]) changed++;
 	free(plain);
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, pit_changed, "in Smoke the pit hero is not what a press changes");
-	TEST_ASSERT_TRUE_MESSAGE(card_changed > 200, "the Smoke P-mode tab card must turn over when picked out");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, changed, "main screen must not highlight selectable widgets");
 	/* the P-mode selector it opens */
 	ui.main_focus = PF_FOCUS_NONE;
 	ui.temp_kind = 2; ui.temp_value = 2; ui.temp_focus = 0; ui.temp_editing = false;
