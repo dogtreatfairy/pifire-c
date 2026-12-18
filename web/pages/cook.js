@@ -782,7 +782,7 @@ export async function timerDialog() {
   });
 }
 
-const MODES = [['Startup', 'Startup'], ['Smoke', 'Smoke'], ['Hold', 'Hold'], ['Shutdown', 'Shutdown']];
+const MODES = [['Startup', 'Startup'], ['Smoke', 'Smoke'], ['Hold', 'Hold'], ['Shutdown', 'Finish']];
 /* A step's ending, as a condition tree of exactly the kind a notification is built from.
  *
  * The daemon publishes a "step" domain in the same catalogue -- time in the step, the hottest and
@@ -875,9 +875,10 @@ function endingNodes(when) {
 }
 const CARRY_SAID = { prompt: 'awaits confirm', lid_or: 'awaits confirm or lid', lid_and: 'awaits lid, then confirm' };
 function stepHead(s) {
-  if (s.mode === 'Startup') return 'Startup' + (s.setpoint ? ` to ${s.setpoint}${degUnit()}` : '');
-  if (s.mode === 'Shutdown' || s.mode === 'Stop') return s.mode;
-  return `${s.mode}${s.setpoint ? ` ${s.setpoint}${degUnit()}` : ''}`;
+  if (s.mode === 'Startup') return 'Startup' + (s.setpoint ? ` to ${s.setpoint}` : '');
+  if (s.mode === 'Shutdown') return 'Finish';
+  if (s.mode === 'Stop') return 'Stop';
+  return `${s.mode}${s.setpoint ? ` ${s.setpoint}` : ''}`;
 }
 /* the card's title on the rail: the mode and set point, then what ends it, with the marks */
 function stepTitleNodes(s) {
@@ -934,14 +935,28 @@ function recipeEditor(rec0, isNew) {
     let ready = false;
     const touched = () => { if (ready) wrap.dispatchEvent(new CustomEvent('pf-dirty', { bubbles: true })); };
     const body = el('div');
+    let openIdx = -1;
+    const spPresets = PF.units === 'C' ? [80, 107, 120, 135, 150, 175] : [180, 225, 250, 275, 300, 350];
 
     const stepCard = (s, i, redraw, glyphNode) => {
-      const det = el('details', { class: 'fold cond-card', open: false });
+      const det = el('details', { class: 'fold cond-card', open: i === openIdx });
       const title = el('span', { class: 'cc-title' });
+      const move = (dir) => (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const j = i + dir;
+        if (j < 0 || j >= rec.steps.length) return;
+        const [item] = rec.steps.splice(i, 1);
+        rec.steps.splice(j, 0, item);
+        openIdx = det.open ? j : -1;
+        touched(); redraw();
+      };
       const head = el('summary', { class: 'cc-head' },
         el('span', { class: 'cc-glyph' }, glyphNode), title,
-        iconBtn('trash-2', 'Remove Step', { class: 'danger cc-del',
-          onclick: (e) => { e.preventDefault(); e.stopPropagation(); rec.steps.splice(i, 1); touched(); redraw(); } }));
+        el('span', { class: 'cc-step-acts' },
+          iconBtn('chevron-up', 'Move Step Up', { disabled: i === 0, onclick: move(-1) }),
+          iconBtn('chevron-down', 'Move Step Down', { disabled: i === rec.steps.length - 1, onclick: move(1) }),
+          iconBtn('trash-2', 'Remove Step', { class: 'danger cc-del',
+            onclick: (e) => { e.preventDefault(); e.stopPropagation(); rec.steps.splice(i, 1); openIdx = -1; touched(); redraw(); } })));
       const inner = el('div', { class: 'cc-body' });
       det.append(head, inner);
       const retitle = () => { title.replaceChildren(...stepTitleNodes(s)); if (!title.childNodes.length) title.textContent = 'New Step'; };
@@ -956,7 +971,16 @@ function recipeEditor(rec0, isNew) {
       const draw = () => {
         inner.innerHTML = '';
         inner.append(field('Mode', segmented(MODES, s.mode, (v) => { s.mode = v; changed(); draw(); })));
-        if (s.mode === 'Hold') inner.append(field(`Set Point (${degUnit()})`, num(() => s.setpoint, (v) => (s.setpoint = v))));
+        if (s.mode === 'Hold') {
+          const spInput = num(() => s.setpoint, (v) => (s.setpoint = v));
+          const chips = el('div', { class: 'cg-rec-presets' }, ...spPresets.map((v) =>
+            el('button', {
+              type: 'button',
+              class: `cg-sr-btn${Number(s.setpoint) === v ? ' on' : ''}`,
+              onclick: () => { s.setpoint = v; spInput.value = String(v); changed(); draw(); },
+            }, String(v))));
+          inner.append(field(`Pit Setpoint (${degUnit()})`, el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, spInput, chips)));
+        }
         if (s.mode === 'Hold' || s.mode === 'Smoke') {
           inner.append(el('label', { class: 'toggle' },
             el('div', {}, el('div', {}, 'Smoke+')),
@@ -1029,10 +1053,12 @@ function recipeEditor(rec0, isNew) {
       if (!rec.steps.length) steps.append(el('div', { class: 'muted', style: 'padding:6px 2px' }, 'No Stages'));
       steps.append(el('div', { class: 'cc-add' }, actionBtn('add', 'Add Stage', {
         onclick: () => {
-          /* a new stage goes before the shutdown, not after it */
+          /* a new stage goes before the shutdown, not after it, and opens ready to edit */
           const last = rec.steps[rec.steps.length - 1];
           const at = last && (last.mode === 'Shutdown' || last.mode === 'Stop') ? rec.steps.length - 1 : rec.steps.length;
-          rec.steps.splice(at, 0, blankStep()); touched(); draw();
+          rec.steps.splice(at, 0, blankStep());
+          openIdx = at;
+          touched(); draw();
         } })));
       body.append(steps);
     };
@@ -1098,15 +1124,15 @@ export function stepControls(rc) {
 }
 
 export function renderCook(view) {
-  const timerCard = el('div', { class: 'cg-timer-card' });
-  const runCard = el('div', { class: 'card run-card' });
-  const recipeList = el('div', { class: 'ios-list', style: 'margin-bottom:0' });
+  const runCard = el('div', { class: 'card run-card', hidden: true });
+  const recipeGrid = el('div', { class: 'cg-rec-grid' });
   const showRecipes = PF.settings?.globals?.show_recipes !== false;
+  const recipeHdrCount = el('span', { class: 'muted' }, '');
   const recipeSection = el('div', { hidden: !showRecipes, class: 'cg-recipe-sec' },
-    el('div', { class: 'cg-sec-hdr', style: 'margin-bottom:6px' }, el('span', {}, 'Recipes')),
-    recipeList);
+    el('div', { class: 'cg-sec-hdr', style: 'margin-bottom:8px' }, el('span', {}, 'Recipes'), recipeHdrCount),
+    recipeGrid);
   const cookDock = showRecipes ? el('div', { class: 'cg-dock' }) : null;
-  const page = el('div', { class: 'cg-cook-page' }, runCard, timerCard, recipeSection, cookDock);
+  const page = el('div', { class: 'cg-cook-page' }, runCard, recipeSection, cookDock);
   view.append(page);
 
   const saveRecipe = async (r) => {
@@ -1114,71 +1140,89 @@ export function renderCook(view) {
     loadRecipes();
   };
   const edit = async (r, isNew) => {
-    /* The condition rows are built from the daemon's catalogue, so it has to be in hand before the
-       editor draws rather than after. */
     await catalogue();
     const out = await recipeEditor(r, isNew);
     if (out === 'delete') { await api(`/recipes/${r.id}/delete`, { body: {} }).catch(() => {}); loadRecipes(); }
     else if (out) await saveRecipe(out);
   };
 
-  /* One tap to run. The confirmation says what the first step will do rather than warning in the
-     abstract, because "the recipe takes over the grill" is true of every recipe and tells nobody
-     anything they did not already intend. */
   const run = async (r) => {
-    /* One question and one button. Which probes are in the food is the only thing a recipe
-       needs to know before it starts, so that is what Run asks, and the answer's button is Start;
-       a "Run this?" in front of it was a second tap for nothing. */
-    const labels = await pickFoodProbes(`Run ${r.name}`, 'Food Probes');
+    if (PF.status?.recipe?.active) {
+      toast('Stop the active recipe before starting another', true);
+      return;
+    }
+    const labels = await pickFoodProbes(`Run ${r.name}`, 'Select probes placed in the food');
     if (labels === undefined) return;
     await cmd({ cmd: 'probes_in_use', labels });
     cmd({ cmd: 'recipe', op: 'start', id: r.id });
   };
 
-  /* A recipe is a row, like a notification or a setting: its name, and on one line what it does
-     in the cook's words -- `180\u00b0F 3 h or 160\u00b0F probe \u00b7 225\u00b0F 2 h`. The two things
-     done to it are on the right of the row as marks, Play and a pencil; deleting one is done from
-     its own screen, behind a confirmation, where the name of what is about to go is in the title. */
-  const plan = (r) => {
-    const nodes = [];
-    for (const s of r.steps || []) {
-      if (s.mode !== 'Hold' && s.mode !== 'Smoke') continue;
-      if (nodes.length) nodes.push(' \u00b7 ');
-      nodes.push(inl(MODE_ICON[s.mode]), s.setpoint ? `${s.setpoint}${degUnit()}` : s.mode);
+  /* Build readable stage pills for a recipe card */
+  const stagePills = (r) => {
+    const stages = (r.steps || []).filter((s) => s.mode === 'Hold' || s.mode === 'Smoke');
+    if (!stages.length) return [el('span', { class: 'cg-rec-pill muted' }, 'No cooking stages')];
+    return stages.map((s) => {
       const ends = endingNodes(splitEnding(s.ends).when);
-      if (ends.length) nodes.push(' ', ...ends);
-    }
-    return nodes;
+      return el('span', { class: `cg-rec-pill${s.mode === 'Hold' ? ' hold' : ' smoke'}` },
+        lucide(MODE_ICON[s.mode] || 'crosshair', 'ic'),
+        el('strong', {}, s.mode === 'Hold' && s.setpoint ? `${s.setpoint}` : s.mode),
+        ...(ends.length ? [el('span', { class: 'cg-rec-pill-end' }, ...ends)] : []));
+    });
   };
-  /* the recipes by id, for the run card's rail; loaded with the list, or on demand when the
-     list is switched off */
+
   const recipesById = new Map();
+  let lastRecipeList = [];
   let fetching = null;
-  const fetchRecipes = () => fetching || (fetching = api('/recipes').then((list) => { recipesById.clear(); for (const r of list) recipesById.set(r.id, r); update(PF.status); }).catch(() => {}).finally(() => { fetching = null; }));
-  const loadRecipes = () => api('/recipes').then((list) => {
+  const fetchRecipes = () => fetching || (fetching = api('/recipes').then((list) => {
+    lastRecipeList = list;
     recipesById.clear(); for (const r of list) recipesById.set(r.id, r);
-    recipeList.innerHTML = '';
-    for (const r of list) {
-      recipeList.append(itemRow({
-        icon: 'book-open', color: '#ff8a1f',
-        title: r.name,
-        meta: (() => { const n = plan(r); return n.length ? el('span', {}, ...n) : 'No stages'; })(),
-        chevron: false,
-        onclick: () => edit(r, false),
-        /* the pencil, then Play at the far right: the committing action ends the row, as it ends
-           every button row */
-        actions: [
-          iconBtn('share', `Share ${r.name}`, { onclick: (e) => { e.stopPropagation(); shareRecipe(r); } }),
-          iconBtn('pencil', `Edit ${r.name}`, { onclick: (e) => { e.stopPropagation(); edit(r, false); } }),
-          iconBtn('play', `Run ${r.name}`, { onclick: (e) => { e.stopPropagation(); run(r); } }),
-        ],
-      }));
+    renderRecipeCards();
+    update(PF.status);
+  }).catch(() => {}).finally(() => { fetching = null; }));
+
+  const renderRecipeCards = () => {
+    const activeId = PF.status?.recipe?.active ? PF.status.recipe.id : null;
+    const anyActive = !!PF.status?.recipe?.active;
+    recipeGrid.innerHTML = '';
+    recipeHdrCount.textContent = lastRecipeList.length ? `${lastRecipeList.length} saved` : '';
+    if (!lastRecipeList.length) {
+      recipeGrid.append(el('div', { class: 'card cg-rec-empty' },
+        lucide('book-open', 'ic'),
+        el('strong', {}, 'No Recipes Yet'),
+        el('p', { class: 'help' }, 'Build a multi-stage cook or import a recipe file.')));
+      return;
     }
-    if (!list.length) recipeList.append(el('p', { class: 'help', style: 'padding:var(--sp-3)' },
-      'No Recipes'));
+    for (const r of lastRecipeList) {
+      const isRunning = activeId != null && activeId === r.id;
+      const nStages = (r.steps || []).filter((s) => s.mode === 'Hold' || s.mode === 'Smoke').length;
+      recipeGrid.append(el('div', { class: `cg-rec-card${isRunning ? ' running' : ''}` },
+        el('div', { class: 'cg-rec-head' },
+          el('div', { class: 'cg-rec-title-wrap', onclick: () => edit(r, false) },
+            el('div', { class: 'cg-rec-name' }, r.name || 'Untitled Recipe'),
+            r.description ? el('div', { class: 'cg-rec-desc' }, r.description) : null),
+          isRunning
+            ? el('span', { class: 'cg-rec-badge running' }, 'Running')
+            : el('span', { class: 'cg-rec-badge' }, `${nStages} ${nStages === 1 ? 'stage' : 'stages'}`)),
+        el('div', { class: 'cg-rec-flow', onclick: () => edit(r, false) }, ...stagePills(r)),
+        el('div', { class: 'cg-rec-foot' },
+          el('div', { class: 'cg-rec-tools' },
+            el('button', { class: 'btn sm ghost', type: 'button', onclick: () => edit(r, false) }, lucide('pencil', 'ic btn-ic'), 'Edit'),
+            el('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `Share ${r.name}`, onclick: () => shareRecipe(r) }, lucide('share', 'ic btn-ic'), 'Share')),
+          el('button', {
+            class: `btn sm ${isRunning ? 'ghost' : 'primary'}`,
+            type: 'button',
+            disabled: anyActive,
+            onclick: () => run(r),
+          }, lucide('play', 'ic btn-ic'), isRunning ? 'Active' : 'Run'))));
+    }
+  };
+
+  const loadRecipes = () => api('/recipes').then((list) => {
+    lastRecipeList = list;
+    recipesById.clear(); for (const r of list) recipesById.set(r.id, r);
+    renderRecipeCards();
   }).catch(() => {});
-  /* One recipe as a file, handed to the phone's share sheet where there is one -- to a friend,
-     to Files, to a message -- and downloaded where there is not. The same file Import reads. */
+
   const shareRecipe = async (r) => {
     const doc = { app: 'pifire-c', kind: 'recipes', format: 1, created: Date.now() / 1000, recipes: [{ ...r, id: undefined }] };
     const name = `${(r.name || 'recipe').replace(/[^\w-]+/g, '-').toLowerCase()}.pifire-recipe.json`;
@@ -1214,32 +1258,21 @@ export function renderCook(view) {
     loadRecipes();
   }
 
-  /* What happened is behind the bell, which keeps it across devices and clears it on all of them
-     at once. A second, shorter copy on this page could only ever disagree with it. */
+  let lastActiveState = '';
   const update = (s) => {
     if (!s) return;
     const rc = s.recipe;
+    const activeKey = `${!!rc.active}|${rc.id ?? ''}`;
+    if (activeKey !== lastActiveState) {
+      lastActiveState = activeKey;
+      renderRecipeCards();
+    }
     runCard.hidden = !rc.active;
     if (rc.active) {
-      /* While a recipe runs, this card is the page: what it is doing, how long until it needs you,
-         and -- when it needs you now -- one button the width of the card, because the moment it is
-         asking for something is the moment nothing else on the screen matters. */
-      /* the DOM's replaceChildren() writes a null out as the word "null", unlike el(); nothing
-         optional goes to it unfiltered */
-      /* The run card is the recipe's own timeline, live: every step on the rail with its mark,
-         the ones behind it ticked off, the one running it says what it is waiting for -- the
-         climb to the set point, the clock, the probe, or you -- and the ones ahead dimmed. A
-         thin grey bar said none of that and looked like nothing else on these screens. */
       const rec = recipesById.get(rc.id);
       if (!rec) { fetchRecipes(); }
       const stepIx = rc.step ?? 0;
       const flags = rc.flags || [];
-      const u = degUnit();
-      /* One row per step: its mark, one line of title with the live state folded in for the one
-         running, and on the right the overrides the cook can set for the run -- marks only, the
-         way Edit and Play sit on a recipe's row. Pause holds the step at its end until the cook
-         continues; Skip passes the step over when the run reaches it; Auto answers a step's
-         prompt by itself. A tap sets it, a second tap clears it. */
       const rail = el('div', { class: 'run-rail' });
       const setFlag = (i, f) => cmd({ cmd: 'recipe', op: 'flag', step: i, flag: flags[i] === f ? 'none' : f });
       const wantsPrompt = (st) => JSON.stringify(st.ends || '').includes('"prompt"');
@@ -1278,26 +1311,9 @@ export function renderCook(view) {
             ? el('button', { class: 'btn primary block', type: 'button', onclick: () => cmd({ cmd: 'recipe', op: 'next' }) }, 'Continue')
             : null,
         el('div', { class: 'form-actions' },
-          el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => {
+          el('button', { class: 'btn sm danger', type: 'button', onclick: async () => {
             if (await confirmDialog('Stop Recipe?', 'Grill stays in the current step mode.', 'Stop Recipe', true)) cmd({ cmd: 'recipe', op: 'stop' });
           } }, 'Stop Recipe'))].filter(Boolean));
-    }
-    const t = s.timer;
-    timerCard.innerHTML = '';
-    if (t.running) {
-      const pct = Math.max(0, Math.min(100, 100 - (t.remaining / Math.max(1, t.duration)) * 100));
-      timerCard.append(
-        el('div', { class: 'cg-timer-kicker' }, `${t.paused ? 'PAUSED' : 'COOKING TIMER'} · ${(AFTER.find((a) => a[0] === t.after)?.[1] || 'NOTIFY').toUpperCase()}`),
-        el('div', { class: 'cg-timer-clock' }, fmtDur(t.remaining)),
-        el('div', { class: 'cg-heat-track' }, el('div', { class: 'cg-heat-fill', style: `width:${pct.toFixed(1)}%` })),
-        el('div', { class: 'cg-timer-acts' },
-          el('button', { class: 'btn danger cg-t-stop', type: 'button', onclick: () => cmd({ cmd: 'timer', op: 'cancel' }) }, lucide('square', 'ic btn-ic'), ' Stop'),
-          el('button', { class: 'btn primary cg-t-main', type: 'button', onclick: () => cmd({ cmd: 'timer', op: t.paused ? 'resume' : 'pause' }) }, lucide(t.paused ? 'play' : 'pause', 'ic btn-ic'), t.paused ? ' Resume' : ' Pause')));
-    } else {
-      timerCard.append(
-        el('div', { class: 'cg-timer-kicker' }, 'COOKING TIMER'),
-        el('div', { class: 'cg-timer-clock idle' }, '00:00'),
-        el('button', { class: 'btn primary block', type: 'button', onclick: async () => { const r = await timerDialog(); if (r) cmd({ cmd: 'timer', op: 'start', ...r }); } }, lucide('timer', 'ic btn-ic'), ' Start Timer'));
     }
   };
   update(PF.status);

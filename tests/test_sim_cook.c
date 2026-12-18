@@ -1487,14 +1487,16 @@ static void test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors(
 	double flank_sear = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 0, "Beef", "Rare", 21.6, false) * 9.0 / 5.0;
 	double flank_foil = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 0, "Beef", "Rare", 21.6, true) * 9.0 / 5.0;
 	double ribeye_sear = pf_carryover_physics_c(pf_f_to_c(122), pf_f_to_c(425), pf_f_to_c(425), 0, "Beef", "Medium rare", 38.1, false) * 9.0 / 5.0;
+	double strip_500 = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(500), pf_f_to_c(500), 0, "Beef", "Rare", 25.4, false) * 9.0 / 5.0;
 	double ribeye_smoke = pf_carryover_physics_c(pf_f_to_c(132), pf_f_to_c(225), pf_f_to_c(225), 0, "Beef", "Medium rare", 38.1, false) * 9.0 / 5.0;
 	double roast_325 = pf_carryover_physics_c(pf_f_to_c(120), pf_f_to_c(325), pf_f_to_c(325), 0, "Beef", "Medium rare", 101.6, false) * 9.0 / 5.0;
 	double brisket_225 = pf_carryover_physics_c(pf_f_to_c(203), pf_f_to_c(225), pf_f_to_c(225), 0, "Brisket", "Probe tender", 82.0, false) * 9.0 / 5.0;
 
-	printf("1D physics carryover (F): 0.5in=%.1f, 0.85in=%.1f (foil=%.1f), 1.5in@425=%.1f, 1.5in@225=%.1f, 4in_roast@325=%.1f, brisket@225=%.1f\n",
-	       thin_sear, flank_sear, flank_foil, ribeye_sear, ribeye_smoke, roast_325, brisket_225);
+	printf("1D physics carryover (F): 0.5in=%.1f, 0.85in=%.1f (foil=%.1f), 1in@500=%.1f, 1.5in@425=%.1f, 1.5in@225=%.1f, 4in_roast@325=%.1f, brisket@225=%.1f\n",
+	       thin_sear, flank_sear, flank_foil, strip_500, ribeye_sear, ribeye_smoke, roast_325, brisket_225);
 
 	TEST_ASSERT_TRUE_MESSAGE(thin_sear < flank_sear && flank_sear < ribeye_sear, "thicker steak carries more heat inward than thin steak");
+	TEST_ASSERT_TRUE_MESSAGE(strip_500 >= 18.0 && strip_500 <= 28.0, "1in NY strip seared at 500 F carries ~20-25 F on rest");
 	TEST_ASSERT_TRUE_MESSAGE(ribeye_smoke < 5.0 && ribeye_sear > 10.0, "hot sear (>350 F) carries far more than 225 F reverse sear");
 	TEST_ASSERT_TRUE_MESSAGE(flank_foil > flank_sear + 3.0, "foil/cooler rest traps heat and increases carryover vs open board");
 	TEST_ASSERT_TRUE_MESSAGE(roast_325 >= 11.0 && roast_325 <= 20.0, "4in prime rib at 325 F carries ~12-16 F");
@@ -1552,6 +1554,31 @@ static void test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors(
 	}
 	printf("brisket stalled at 163 F heading to 203 F in 225 F pit: ETA %.0f min\n", np->eta_s / 60.0);
 	TEST_ASSERT_TRUE_MESSAGE(np->eta_s > 1800.0, "wet-bulb PDE keeps a realistic multi-hour ETA alive during the 163 F BBQ stall");
+
+	/* 6. Initial thermal penetration lag: 1" NY strip placed at 50 F on a 500 F setpoint grill
+	 * (pit momentarily dipped to 420 F from opening lid) with flat 0-slope probe for 4 minutes.
+	 * Prediction must start from the 500 F setpoint and keep a valid ETA & carryover throughout the lag. */
+	pf_notify nt2; pf_notify_init(&nt2);
+	nt2.pit_temp_c = pf_f_to_c(420.0);
+	nt2.cook_temp_c = pf_f_to_c(500.0);
+	pf_sensors s2; memset(&s2, 0, sizeof s2);
+	s2.n = 1; s2.primary = -1;
+	strcpy(s2.p[0].label, "P1"); strcpy(s2.p[0].name, "Probe 1"); s2.p[0].valid = true; s2.p[0].companion = -1;
+	pf_notify_sync(&nt2, &s2);
+	pf_notify_set_rest(&nt2, "P1", pf_f_to_c(125.0), PF_AFTER_NONE);
+	pf_notify_set_target_note(&nt2, "P1", "Beef", "Rare", pf_f_to_c(125.0));
+	pf_notify_set_target_opts(&nt2, "P1", 25.4, false);
+	double t2 = 1000;
+	for (int i = 0; i < 80; i++) {   /* 4 minutes of flat 50 F center probe during thermal lag */
+		t2 += 3;
+		s2.p[0].temp_c = pf_f_to_c(50.0);
+		pf_notify_tick(&nt2, &s2, PF_MODE_HOLD, t2, PF_UNITS_F);
+	}
+	const pf_notify_probe *np2 = pf_notify_find(&nt2, "P1");
+	double pull_lag_f = pf_c_to_f(np2->target_c);
+	printf("1in NY strip @ 500 F setpoint during 4 min flat penetration lag: pull=%.1f F, ETA=%.1f min\n", pull_lag_f, np2->eta_s / 60.0);
+	TEST_ASSERT_TRUE_MESSAGE(np2->eta_s > 60.0 && np2->eta_s < 3600.0, "ETA remains valid during initial thermal penetration lag");
+	TEST_ASSERT_TRUE_MESSAGE(pull_lag_f >= 96.0 && pull_lag_f <= 108.0, "500 F setpoint anchors pull temp around ~101 F for 125 F target");
 }
 
 int main(void)

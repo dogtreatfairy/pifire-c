@@ -14,7 +14,7 @@
 #define ETA_INTERVAL_S 3.0
 #define ETA_RECALC_S   20.0
 
-#define CARRY_MODEL_MAX_C   14.0   /* 25 F: a thick cut off a very hot grill */
+#define CARRY_MODEL_MAX_C   16.0   /* ~29 F: a thick or high-sear cut off a 500 F grill */
 #define CARRY_LEARNED_MAX_C 20.0
 #define CARRY_FADE_RATE_C_S 0.004  /* about 0.4 F a minute */
 #define CARRY_SMOOTH_S      300.0  /* slow decay time constant on brief flip/lid dips */
@@ -129,14 +129,17 @@ static meat_thermo thermo_for(const char *meat, const char *done, double thick_m
 	return (meat_thermo){ .k = 0.46, .alpha = 1.25e-7, .m = roast_geom ? 0.65 : 0.0, .evap_mult = 1.0, .contact = roast_geom ? 0.30 : 0.50 };
 }
 
-/* Pellet smoker sear factor: above 350 F (176.7 C) grates & radiant deflector operate in sear mode. */
+/* Pellet smoker sear factor: above 350 F (176.7 C) grates & radiant deflector operate in sear mode.
+ * Above 425 F radiant heat (sigma*T^4) and hot grate contact intensify sharply up through 500+ F. */
 static double sear_factor_c(double temp_c)
 {
 	if (!isfinite(temp_c)) return 0.0;
 	double f = pf_c_to_f(temp_c);
 	if (f <= 340.0) return 0.0;
 	if (f < 350.0) return 0.35 * (f - 340.0) / 10.0;
-	return fmin(1.25, 0.35 + (f - 350.0) / 80.0);
+	double base = 0.35 + (f - 350.0) / 80.0;
+	if (f > 425.0) base += (f - 425.0) * 0.014;
+	return fmin(2.80, base);
 }
 
 /* Probe tip thermistor averages across its ~3.5 mm active sensing length near the center. */
@@ -195,21 +198,24 @@ static void pde_step(double T[PDE_NODES], double *w_surf, double rest_elapsed_s,
 	} else {
 		T_bc = env_c;
 		double rad = 0.032 * fmax(0.0, env_c - 90.0);
-		h_bc = (12.0 + rad + 24.0 * sear_fac) * pf_clamp(flux_gain, 0.55, 1.85);
-		double boil_knee = 83.0 + 3.5 * fmin(1.0, sear_fac) + pf_clamp((T[0] - 72.0) * 0.85, 0.0, 12.5);
+		h_bc = (12.0 + rad + 24.0 * sear_fac) * pf_clamp(flux_gain, 0.55, 2.20);
+		double dry_f = fmin(1.0, fmax(0.0, sear_fac - 1.0));
+		double dry_sear = fmax(0.0, sear_fac - 1.0) * (1.0 - w);
+		double boil_wet = 1.0 - 0.75 * dry_f * (1.0 - w);
+		double boil_knee = 83.0 + 3.5 * fmin(1.0, sear_fac) + 32.0 * dry_sear + pf_clamp((T[0] - 72.0) * 0.85, 0.0, 12.5);
 		if (Ts > 48.0) {
 			double vp_drive = exp(fmin(4.0, (Ts - 65.0) / 12.5));
 			double q_wet = 400.0 * mt->evap_mult * w * vp_drive;
-			double q_boil = Ts > boil_knee ? 1600.0 * pow((Ts - boil_knee) / 5.0, 1.5) : 0.0;
+			double q_boil = Ts > boil_knee ? 1600.0 * boil_wet * pow((Ts - boil_knee) / 5.0, 1.5) : 0.0;
 			q_evap = q_wet + q_boil;
 			double max_in = fmax(0.0, h_bc * (T_bc - 63.0));
 			if (q_evap > 1.02 * max_in + 260.0) q_evap = 1.02 * max_in + 260.0;
-			if (Ts > boil_knee) dq_dT = 420.0 * fmax(0.2, (Ts - boil_knee) / 5.0);
+			if (Ts > boil_knee) dq_dT = 420.0 * boil_wet * fmax(0.2, (Ts - boil_knee) / 5.0);
 			else dq_dT = q_evap / 12.5;
 		}
 		double v_over_a = L_m / (m + 1.0);
-		double res_J_m2 = 2.26e6 * (0.0006 + 0.22 * v_over_a) * (1.0 - 0.55 * fmin(1.0, sear_fac));
-		double dw = (fmin(q_evap, 1800.0) * dt) / fmax(1e4, res_J_m2);
+		double res_J_m2 = 2.26e6 * (0.0006 + 0.22 * v_over_a) * fmax(0.18, 1.0 - 0.55 * fmin(1.45, sear_fac));
+		double dw = (fmin(q_evap, 2600.0) * dt) / fmax(1e4, res_J_m2);
 		*w_surf = fmax(0.008, w - dw);
 	}
 
@@ -218,16 +224,18 @@ static void pde_step(double T[PDE_NODES], double *w_surf, double rest_elapsed_s,
 	double probe_fin = (is_rest && !insulated && thin_ex > 0)
 	                 ? (0.75 / pow(fmax(L_m, 0.004), 1.0 - m)) * pow(thin_ex, 1.5) : 0.0;
 
+	double surf_cap = 99.0 + 75.0 * fmax(0.0, sear_fac - 1.0) * (1.0 - w);
 	for (int i = 0; i < PDE_NODES; i++) {
 		double Ci_dt = rho_cp * V[i] / dt;
 		double gL = i > 0 ? G[i - 1] : 0.0;
 		double gR = i < PDE_NODES - 1 ? G[i] : 0.0;
-		double boil_damp = (!is_rest && T[i] > 99.0) ? 50.0 * Ci_dt : 0.0;
+		double node_cap = (i == PDE_NODES - 1) ? surf_cap : 99.0;
+		double boil_damp = (!is_rest && T[i] > node_cap) ? 50.0 * Ci_dt : 0.0;
 		double fin_i = (is_rest && i <= 2) ? probe_fin * A_surf : 0.0;
 		a[i] = -gL;
 		b[i] = Ci_dt + gL + gR + boil_damp + fin_i;
 		c[i] = -gR;
-		d[i] = Ci_dt * T[i] + boil_damp * 99.0 + fin_i * 25.0;
+		d[i] = Ci_dt * T[i] + boil_damp * node_cap + fin_i * 25.0;
 	}
 	b[PDE_NODES - 1] += A_surf * (h_bc + dq_dT);
 	d[PDE_NODES - 1] += A_surf * (h_bc * T_bc - q_evap + dq_dT * Ts);
@@ -330,7 +338,7 @@ double pf_carryover_physics_c(double centre_c, double cook_c, double setpoint_c,
 	double r_pde = (pde_probe_temp(T, L_m) - prev) / dt;
 	double fg = 1.0;
 	if (thickness_mm > 0 && rate_c_s > 0.002 && r_pde > 0.0005) {
-		fg = pf_clamp(rate_c_s / r_pde, 0.60, 1.75);
+		fg = pf_clamp(rate_c_s / r_pde, 0.60, 2.20);
 		/* Re-integrate the cooking profile under the observed surface heat-flux multiplier `fg`
 		 * so intense direct sear builds its true steeper outer thermal gradient before resting. */
 		for (int i = 0; i < PDE_NODES; i++) T[i] = start_c;
@@ -594,10 +602,12 @@ double pf_notify_rest_pull_c(double rest_c, double rate_c_s, double centre_c, do
  * spots / sear zones while preventing early cold-meat steam boundary layers from understating pit heat). */
 static double effective_cook_temp_c(const pf_notify *n, const pf_sensors *s, int si, const pf_notify_probe *p)
 {
-	double grill_c = NAN;
-	if (isfinite(n->pit_temp_c) && n->pit_temp_c > 0) grill_c = n->pit_temp_c;
-	else if (n->cook_temp_c > 0) grill_c = n->cook_temp_c;
-	else if (s->primary >= 0 && s->primary < s->n && s->p[s->primary].valid) grill_c = s->p[s->primary].temp_c;
+	double sp_c = (n->cook_temp_c > 0 && isfinite(n->cook_temp_c)) ? n->cook_temp_c : NAN;
+	double pit_c = (isfinite(n->pit_temp_c) && n->pit_temp_c > 0) ? n->pit_temp_c
+	             : (s->primary >= 0 && s->primary < s->n && s->p[s->primary].valid) ? s->p[s->primary].temp_c : NAN;
+	/* Anchor forward prediction to the grill setpoint when set (so preheating or lid-open dips
+	 * don't under-predict), while allowing higher live pit temperatures (overshoot/sear) through. */
+	double grill_c = isfinite(sp_c) ? (isfinite(pit_c) ? fmax(sp_c, pit_c) : sp_c) : pit_c;
 
 	int a = s->p[si].companion;
 	bool amb_ok = a >= 0 && a < s->n && s->p[a].valid && isfinite(s->p[a].temp_c);
@@ -758,7 +768,7 @@ static double active_thickness_mm(pf_notify_probe *p, double r_short, double r_l
 	return p->pull_thick_mm;
 }
 
-static double combine_eta(double e_slope, double e_pde, double cur_c)
+static double combine_eta(double e_slope, double e_pde, double cur_c, bool has_climbed)
 {
 	bool in_stall_zone = cur_c >= pf_f_to_c(145.0) && cur_c <= pf_f_to_c(176.0);
 	if (e_slope > 0 && e_pde > 0) {
@@ -768,9 +778,10 @@ static double combine_eta(double e_slope, double e_pde, double cur_c)
 		return wp * e_pde + (1.0 - wp) * e_slope;
 	}
 	if (e_slope > 0) return e_slope;
-	/* During an active evaporative stall (slope ~ 0 in 145-176 F) or initial thermal lag (< 90 s),
-	 * keep the wet-bulb PDE countdown active instead of dropping ETA to -1. */
-	if (e_pde > 0 && in_stall_zone) return e_pde;
+	/* During initial thermal penetration lag (before heat reaches the center probe, so slope is
+	 * still ~0) or an active evaporative stall (145-176 F), keep the setpoint-driven 1D PDE
+	 * countdown active instead of blanking ETA to -1. */
+	if (e_pde > 0 && (!has_climbed || in_stall_zone)) return e_pde;
 	return -1;
 }
 
@@ -782,6 +793,7 @@ static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, doubl
 	double cur_c = n > 0 ? lin[n - 1] : 0;
 	double L_m = pf_clamp(eff_mm, 8.0, 180.0) / 2000.0;
 	meat_thermo mt = thermo_for(p->meat, p->done, eff_mm);
+	bool has_climbed = p->max_rate_c_s >= 0.0015;   /* ~0.16 F/min: heat has reached the center probe */
 
 	p->eta_step_s = -1;
 	p->next_step[0] = 0;
@@ -790,18 +802,15 @@ static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, doubl
 		if (!p->steps[k].fired && (!next || p->steps[k].temp_c < next->temp_c)) next = &p->steps[k];
 	if (next) {
 		double es_slope = pf_notify_estimate_eta_to(lin, n, next->temp_c, ETA_INTERVAL_S, cook_c);
-		double es_pde = (p->pde_init && n >= 10) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, next->temp_c) : -1;
-		double es = combine_eta(es_slope, es_pde, cur_c);
+		double es_pde = (p->pde_init && n >= 1) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, next->temp_c) : -1;
+		double es = combine_eta(es_slope, es_pde, cur_c, has_climbed);
 		if (es >= 0) p->eta_step_s = es;
 		snprintf(p->next_step, sizeof p->next_step, "%s", next->name);
 	}
 
 	double e_slope = pf_notify_estimate_eta_to(lin, n, p->target_c, ETA_INTERVAL_S, cook_c);
-	double e_pde = (p->pde_init && n >= 10) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->target_c) : -1;
-	/* Early cook (< 20 samples) when thickness & pit temp are known: provide immediate physics ETA */
-	if (e_slope < 0 && n >= 3 && n < 20 && p->pde_init && p->thickness_mm > 0 && e_pde < 0)
-		e_pde = predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->target_c);
-	double e = (n < 20 && p->thickness_mm > 0 && e_pde > 0) ? e_pde : combine_eta(e_slope, e_pde, cur_c);
+	double e_pde = (p->pde_init && n >= 1) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->target_c) : -1;
+	double e = combine_eta(e_slope, e_pde, cur_c, has_climbed);
 	if (e < 0) { p->eta_s = -1; return; }
 	double prev = p->eta_s > 0 ? p->eta_s - ETA_RECALC_S : -1;
 	p->eta_s = prev > 0 ? 0.6 * e + 0.4 * prev : e;
@@ -986,8 +995,9 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				} else {
 					raw = pf_clamp(simulate_rest_rise_c(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, p->rest_insulated), 0.0, CARRY_MODEL_MAX_C);
 				}
-				/* When explicit thickness was NOT given and probe is stalled near target, fade carryover gently */
-				if (!(p->thickness_mm > 0) && p->hist_len >= 50 && rate_best < CARRY_FADE_RATE_C_S)
+				/* When explicit thickness was NOT given and a climb has stalled near target, fade carryover gently.
+				 * Only fade once the meat has actually started climbing (never during initial penetration lag). */
+				if (!(p->thickness_mm > 0) && p->hist_len >= 50 && p->max_rate_c_s >= CARRY_FADE_RATE_C_S && rate_best < CARRY_FADE_RATE_C_S)
 					raw *= rate_best / CARRY_FADE_RATE_C_S;
 			} else {
 				raw = pf_carryover_model_c(rate_best, t, cook_c);

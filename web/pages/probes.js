@@ -304,7 +304,7 @@ export async function renderProbes(view, opts = {}) {
       const valUnit = el('small', {}, degUnit());
       const row = el('button', { class: 'cg-chamber-row', type: 'button', onclick: () => openProbe(p.label) },
         el('div', { style: 'min-width:0' },
-          el('div', { class: 'cg-chamber-kicker' }, 'GRILL CHAMBER'),
+          el('div', { class: 'cg-chamber-kicker' }, 'PIT CHAMBER'),
           el('div', { class: 'cg-grill-name' }, p.name),
           subEl),
         el('div', { class: 'cg-chamber-row-val' }, valNum, valUnit));
@@ -318,23 +318,33 @@ export async function renderProbes(view, opts = {}) {
     }
 
     if (others.length) {
+      const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+      const sortedOthers = [...others].sort((a, b) => natCmp(a.name, b.name) || natCmp(a.label, b.label));
+      const fmtShort = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`; };
+      const vertBatt = (pct) => {
+        const fillH = pct > 0 ? Math.max(1, Math.min(7, Math.round((7 * Math.min(100, pct)) / 100))) : 0;
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 8 13');
+        svg.setAttribute('class', 'cg-vbatt');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.innerHTML = `<rect x="2" y="0" width="4" height="2" fill="currentColor"/><rect x="0.5" y="2.5" width="7" height="10" fill="none" stroke="currentColor" stroke-width="1"/>${fillH > 0 ? `<rect x="2" y="${4 + (7 - fillH)}" width="4" height="${fillH}" fill="currentColor"/>` : ''}`;
+        return svg;
+      };
+
       const hdr = el('div', { class: 'cg-sec-hdr', style: 'margin-top:8px;margin-bottom:6px' },
-        el('span', {}, `Probes (${others.length})`),
+        el('span', {}, `Probes (${sortedOthers.length})`),
         hidden.length ? el('span', {}, `${hidden.length} hidden`) : null);
-      const grid = el('div', { class: `cg-probe-grid${others.length === 1 ? ' cols-1' : others.length >= 5 ? ' cols-3' : ''}` });
+      const grid = el('div', { class: `cg-probe-grid${sortedOthers.length === 1 ? ' cols-1' : (sortedOthers.length === 3 || sortedOthers.length >= 5) ? ' cols-3' : ''}` });
       table.append(hdr, grid);
 
-      for (const p of others) {
+      for (const p of sortedOthers) {
         const wireless = isWireless(p.device);
-        const btSlot = el('span', { class: 'pc-bt' }, wireless ? btIcon() : null);
+        const nameEl = el('span', { class: 'cg-pname' }, (p.name || '?').toUpperCase());
         const linksSlot = el('span', { class: 'cg-plinks' });
-        const tNum = el('span', {}, '—');
-        const tUnit = el('small', {}, '');
-        const etaEl = el('span', { class: 'cg-peta' });
-        const barFill = el('i');
-        const bar = el('div', { class: 'cg-pbar' }, barFill);
-        const goalEl = el('span', { class: 'cg-pgoal' });
-        const stepEl = el('span', { class: 'cg-pstep' });
+        const tempEl = el('div', { class: 'cg-ptemp' }, '--');
+        const blEl = el('span', { class: 'cg-pbl' });
+        const brEl = el('span', { class: 'cg-pbr' });
 
         const card = el('button', {
           class: `cg-pcard${p.enabled === false ? ' invalid' : ''}`,
@@ -342,23 +352,18 @@ export async function renderProbes(view, opts = {}) {
           style: p.enabled === false ? 'opacity:0.5' : null,
           onclick: () => (p.enabled === false ? editProbe(p) : openProbe(p.label)),
         },
-          el('div', { class: 'cg-pcard-head' },
-            el('span', { class: 'cg-pname' }, btSlot, el('span', {}, p.name)),
-            linksSlot),
-          el('div', { class: 'cg-ptemp-row' },
-            el('span', { class: 'cg-ptemp' }, tNum, tUnit),
-            etaEl),
-          bar,
-          el('div', { class: 'cg-pfoot' }, goalEl, stepEl));
+          el('div', { class: 'cg-pcard-head' }, nameEl, linksSlot),
+          tempEl,
+          el('div', { class: 'cg-pfoot' }, blEl, brEl));
         grid.append(card);
 
         updaters.push(() => {
           const live = PF.status?.probes?.find((x) => x.label === p.label);
           if (p.enabled === false) {
-            tNum.textContent = 'Off'; tUnit.textContent = '';
-            bar.hidden = true; etaEl.hidden = true;
-            goalEl.textContent = 'Disabled'; goalEl.classList.add('muted');
-            stepEl.hidden = true;
+            tempEl.textContent = 'Off';
+            blEl.textContent = 'Disabled';
+            blEl.className = 'cg-pbl';
+            brEl.textContent = '';
             return;
           }
           const valid = !!live?.valid;
@@ -368,29 +373,29 @@ export async function renderProbes(view, opts = {}) {
           const over = hit ? live.temp - live.target : 0;
           const level = !hit ? '' : over >= 2 * step ? 'hit-way' : over >= step ? 'hit-over' : 'hit-done';
           card.className = `cg-pcard${valid ? '' : ' invalid'}${has ? ' has-target' : ''}${hit ? ` hit ${level}` : ''}${live?.alert ? ' alert' : ''}`;
-          tNum.textContent = valid ? fmtTemp(live.temp) : '—';
-          tUnit.textContent = valid ? degUnit() : '';
+          tempEl.textContent = valid ? fmtTemp(live.temp) : '--';
 
           if (wireless) {
-            const lk = `${valid ? live?.signal ?? 0 : -1}|${live?.battery ?? ''}`;
+            const lk = `${valid ? live?.signal ?? 0 : 0}`;
             if (linksSlot.dataset.k !== lk) {
               linksSlot.dataset.k = lk;
-              linksSlot.replaceChildren(...[sigBars(valid ? Math.max(0, Math.min(4, live?.signal ?? 0)) : 0), battIcon(live?.battery)].filter(Boolean));
+              linksSlot.replaceChildren(...[btIcon(), sigBars(valid ? Math.max(0, Math.min(4, live?.signal ?? 0)) : 0)].filter(Boolean));
             }
           }
-          const etaText = !has ? '' : hit ? 'Done' : live.eta_s > 0 ? fmtEta(live.eta_s).replace('< 1 min', '<1m').replace(' min', 'm') : '';
-          etaEl.textContent = etaText; etaEl.hidden = !etaText;
 
-          bar.hidden = !has;
-          if (has) {
-            const base = PF.units === 'C' ? 15 : 55;
-            const pct = valid ? Math.max(4, Math.min(100, ((live.temp - base) / Math.max(1, live.target - base)) * 100)) : 0;
-            barFill.style.width = `${pct.toFixed(1)}%`;
+          const hasBat = wireless && live?.battery != null && live.battery >= 0;
+          const hasEta = !live?.alert && has && !hit && live?.eta_s > 0;
+          const showBat = hasBat && !live?.alert && (!hasEta || showBatPhase);
+          const blKey = live?.alert ? `A:${live.alert}` : showBat ? `B:${live.battery}` : hasEta ? `E:${fmtShort(live.eta_s)}` : '';
+          if (blEl.dataset.k !== blKey) {
+            blEl.dataset.k = blKey;
+            blEl.className = `cg-pbl${showBat ? (live.battery <= 20 ? ' crit' : ' bat') : ''}`;
+            if (live?.alert) blEl.replaceChildren(document.createTextNode(live.alert.toUpperCase()));
+            else if (showBat) blEl.replaceChildren(vertBatt(live.battery), document.createTextNode(`${live.battery}%`));
+            else if (hasEta) blEl.replaceChildren(document.createTextNode(fmtShort(live.eta_s)));
+            else blEl.replaceChildren();
           }
-          goalEl.textContent = has ? `Goal ${fmtTemp(live.target)}°` : (valid ? 'Set target' : 'No reading');
-          goalEl.classList.toggle('muted', !has);
-          const st = live?.alert || (live?.next_step) || (has && live?.done) || '';
-          stepEl.textContent = st; stepEl.hidden = !st;
+          brEl.textContent = has ? `${fmtTemp(live.target)}` : '';
         });
       }
     }
@@ -445,6 +450,12 @@ export async function renderProbes(view, opts = {}) {
       }));
   }, { title: 'Show Probes', back: 'Probes' }).then(async (r) => { if (r === 'save') await save(); renderTable(); });
 
+  let showBatPhase = false;
+  const batTimer = setInterval(() => {
+    if (document.hidden) return;
+    showBatPhase = !showBatPhase;
+    for (const u of updaters) u();
+  }, 4000);
   const renderAll = () => { renderTable(); };
   renderAll();
   const offStatus = onStatus(() => { for (const u of updaters) u(); });
@@ -466,7 +477,7 @@ export async function renderProbes(view, opts = {}) {
       el('button', { class: 'btn primary cg-main-cta', type: 'button', onclick: () => pairBluetooth() }, lucide('plus', 'ic btn-ic'), el('span', {}, 'Add Probe')));
     view.append(el('div', { class: 'cg-probes-page' }, table, dock));
   }
-  return offStatus;
+  return () => { offStatus(); clearInterval(batTimer); };
 }
 
 /* Probe profiles have a settings page of their own.

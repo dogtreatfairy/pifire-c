@@ -46,8 +46,11 @@ export function renderHistory(view) {
   let cookFiles = [];
 
   const toolbar = el('div', { class: 'cg-hist-toolbar' });
+  const filterBar = el('div', { class: 'cg-chart-filters', role: 'group', 'aria-label': 'Tracked probes' });
   const chartWrap = el('div', { class: 'cg-chart-wrap' });
-  const chartCard = el('div', { class: 'cg-chart-card' }, chartWrap);
+  const chartCard = el('div', { class: 'cg-chart-card' }, filterBar, chartWrap);
+  const hiddenProbes = new Set();
+  const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
   const predStrip = el('div', { class: 'cg-pred-strip' });
   const cookFilesBtn = el('button', { class: 'btn', type: 'button' }, lucide('folder', 'ic btn-ic'), el('span', {}, 'Cook Files'));
   const exportLink = el('a', { class: 'btn' }, lucide('download', 'ic btn-ic'), el('span', {}, 'Export'));
@@ -277,31 +280,49 @@ export function renderHistory(view) {
     let ci = 0;
     const names = Object.keys(h.probes || {});
     const primary = PF.status?.probes.find((p) => p.role === 'Primary')?.label;
-    names.sort((a, b) => (a === primary ? -1 : b === primary ? 1 : 0));
+    names.sort((a, b) => {
+      if (a === primary) return -1;
+      if (b === primary) return 1;
+      const na = PF.status?.probes.find((p) => p.label === a)?.name || a;
+      const nb = PF.status?.probes.find((p) => p.label === b)?.name || b;
+      return natCmp(na, nb) || natCmp(a, b);
+    });
 
     const predEndpoints = [];
+    const seriesByKey = new Map();
+    const filterItems = [];
+    const addSeries = (key, sObj, dArr) => {
+      const idx = series.length;
+      series.push(sObj);
+      data.push(dArr);
+      if (!seriesByKey.has(key)) seriesByKey.set(key, []);
+      seriesByKey.get(key).push(idx);
+    };
+
     for (const label of names) {
       const color = COLORS[ci++ % COLORS.length];
       const pr = PF.status?.probes.find((p) => p.label === label);
-      series.push({
+      const shown = !hiddenProbes.has(label);
+      filterItems.push({ key: label, name: pr?.name || label, color });
+      addSeries(label, {
         label: pr?.name || label,
         stroke: color,
         width: label === primary ? 2.5 : 1.8,
         spanGaps: false,
+        show: shown,
         value: (u, v) => (v == null ? '—' : `${v.toFixed(0)}${degUnit()}`),
-      });
-      data.push(fitHist(h.probes[label].temp));
+      }, fitHist(h.probes[label].temp));
 
       const tg = fitHist(h.probes[label].target).map((v) => (v > 0 ? v : null));
       if (tg.some((v) => v != null)) {
-        series.push({
+        addSeries(label, {
           label: `${pr?.name || label} goal`,
           stroke: color,
           dash: [3, 4],
           width: 1,
-          value: (u, v) => (v == null ? '—' : `${v.toFixed(0)}°`),
-        });
-        data.push(tg);
+          show: shown,
+          value: (u, v) => (v == null ? '—' : `${v.toFixed(0)}`),
+        }, tg);
       }
 
       // Add dashed future prediction curve for this probe
@@ -322,22 +343,52 @@ export function renderHistory(view) {
             pArr[i] = null;
           }
         }
-        series.push({
+        addSeries(label, {
           label: `${pr?.name || label} pred`,
           stroke: color,
           dash: [6, 4],
           width: 2,
+          show: shown,
           value: (u, v) => (v == null ? '—' : `~${v.toFixed(0)}${degUnit()}`),
-        });
-        data.push(pArr);
-        predEndpoints.push({ ts: Math.min(pred.targetTs, t[totalLen - 1]), temp: endTemp, color, label: `${fmtTemp(endTemp)}°` });
+        }, pArr);
+        predEndpoints.push({ key: label, ts: Math.min(pred.targetTs, t[totalLen - 1]), temp: endTemp, color, label: `${fmtTemp(endTemp)}` });
       }
     }
 
     if (sp.some((v) => v != null)) {
-      series.push({ label: 'Set point', stroke: 'rgba(247,244,241,0.55)', dash: [6, 4], width: 1.3, value: (u, v) => (v == null ? '—' : `${v.toFixed(0)}°`) });
-      data.push(sp);
+      const spKey = '__setpoint__';
+      filterItems.push({ key: spKey, name: 'Set Point', color: 'rgba(247,244,241,0.75)', dashed: true });
+      addSeries(spKey, {
+        label: 'Set point',
+        stroke: 'rgba(247,244,241,0.55)',
+        dash: [6, 4],
+        width: 1.3,
+        show: !hiddenProbes.has(spKey),
+        value: (u, v) => (v == null ? '—' : `${v.toFixed(0)}`),
+      }, sp);
     }
+
+    /* Clean, tappable probe filter chips above the chart (replaces uPlot's messy legend table) */
+    filterBar.replaceChildren(...filterItems.map((it) => {
+      const active = !hiddenProbes.has(it.key);
+      const chip = el('button', {
+        type: 'button',
+        class: `cg-cf-chip${active ? ' on' : ''}`,
+        style: `--cf-col:${it.color}`,
+        'aria-pressed': String(active),
+        onclick: () => {
+          const nowOn = hiddenProbes.has(it.key);
+          if (nowOn) hiddenProbes.delete(it.key); else hiddenProbes.add(it.key);
+          chip.classList.toggle('on', nowOn);
+          chip.setAttribute('aria-pressed', String(nowOn));
+          if (plot) {
+            for (const idx of seriesByKey.get(it.key) || []) plot.setSeries(idx, { show: nowOn });
+          }
+        },
+      }, el('span', { class: `cg-cf-dot${it.dashed ? ' dash' : ''}` }), el('span', {}, it.name));
+      return chip;
+    }));
+    filterBar.hidden = !filterItems.length;
 
     // Plugin to draw vertical NOW line and predicted target endpoint dots
     const predPlugin = {
@@ -361,6 +412,7 @@ export function renderHistory(view) {
             ctx.fillText('NOW', xNow + 4, top + 12);
 
             for (const ep of predEndpoints) {
+              if (hiddenProbes.has(ep.key)) continue;
               const ex = u.valToPos(ep.ts, 'x', true);
               const ey = u.valToPos(ep.temp, 'y', true);
               ctx.beginPath();
@@ -377,7 +429,7 @@ export function renderHistory(view) {
       },
     };
 
-    const availH = Math.max(180, (chartWrap.clientHeight || 260) - 64);
+    const availH = Math.max(180, (chartWrap.clientHeight || 260) - 8);
     const opts = {
       width: chartWrap.clientWidth || 340,
       height: availH,
@@ -389,7 +441,7 @@ export function renderHistory(view) {
         { stroke: '#8F8882', grid: { stroke: 'rgba(255,255,255,0.06)' }, size: 42, values: (u, vals) => vals.map((v) => `${v}°`) },
       ],
       scales: { x: { time: true }, y: { range: (u, min, max) => [Math.max(0, Math.floor((min - 10) / 25) * 25), Math.ceil((max + 15) / 25) * 25] } },
-      legend: { live: true },
+      legend: { show: false },
     };
 
     if (plot) { plot.destroy(); plot = null; }
@@ -411,7 +463,7 @@ export function renderHistory(view) {
   load();
   const ro = new ResizeObserver(() => {
     if (plot && chartWrap.clientWidth > 0) {
-      const h = Math.max(180, (chartWrap.clientHeight || 260) - 64);
+      const h = Math.max(180, (chartWrap.clientHeight || 260) - 8);
       plot.setSize({ width: chartWrap.clientWidth, height: h });
     }
   });
