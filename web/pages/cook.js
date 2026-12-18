@@ -1,4 +1,4 @@
-import { PF, el, api, cmd, onStatus, fmtTemp, fmtTime, degUnit, fmtDur, dialog, pushScreen, numberDialog, toast, confirmDialog, segmented, actionBtn, itemRow, iconBtn, actionBar, patchSettings, screenActions } from '../app.js';
+import { PF, el, api, cmd, onStatus, fmtTemp, fmtTime, degUnit, fmtDur, dialog, pushScreen, numberDialog, toast, confirmDialog, segmented, selectBox, actionBtn, itemRow, iconBtn, actionBar, patchSettings, screenActions } from '../app.js';
 import { fmtEta, btIcon, sigBars, battIcon } from './probes.js';
 import { icon as lucide, MODE_ICON } from '../icons.js';
 /* The same condition cards, rows and picker the notification editor is made of. A step ending is
@@ -799,10 +799,10 @@ const blankEnds = () => ({ op: 'all', conditions: [] });
    "after the lid opens, or I confirm" is how a cook says it, and a row reading "Lid Opened is on"
    is not. Underneath they are the prompt and lid facts the daemon already evaluates. */
 const CARRY = [
-  ['auto', 'Immediately'],
-  ['prompt', 'On Confirm'],
-  ['lid_or', 'On Lid Open or Confirm'],
-  ['lid_and', 'On Lid Open, Then Confirm'],
+  ['auto', 'Proceed to Next Step'],
+  ['prompt', 'Pause for Confirmation'],
+  ['lid_or', 'Pause Until Lid Open or Confirm'],
+  ['lid_and', 'Pause Until Lid Open, Then Confirm'],
 ];
 const HANDOVER = new Set(['prompt', 'lid']);
 
@@ -810,21 +810,41 @@ const HANDOVER = new Set(['prompt', 'lid']);
    editor shows it as two things: the list of conditions, joined by AND or OR, and how it carries
    on. Splitting is what makes the built-in ribs step read as "3 h or 160 F, then wait for the lid
    or me" instead of a nest of groups. */
+function isHandNode(n) {
+  if (!n) return false;
+  if (n.trait && HANDOVER.has(n.trait)) return true;
+  return Array.isArray(n.conditions) && n.conditions.length > 0 && n.conditions.every((k) => k.trait && HANDOVER.has(k.trait));
+}
+
 function splitEnding(tree) {
   const out = { when: { op: 'all', conditions: [] }, carry: 'auto' };
   if (!tree) return out;
-  const leaves = (n, acc) => { if (Array.isArray(n?.conditions)) n.conditions.forEach((k) => leaves(k, acc)); else if (n?.trait) acc.push(n); return acc; };
-  const hand = leaves(tree, []).filter((n) => HANDOVER.has(n.trait));
-  const hasPrompt = hand.some((n) => n.trait === 'prompt'), hasLid = hand.some((n) => n.trait === 'lid');
-  /* the group holding the handover, if it is a group, says how the two join */
-  const findHandGroup = (n) => Array.isArray(n?.conditions) && n.conditions.length && n.conditions.every((k) => k.trait && HANDOVER.has(k.trait)) ? n
-    : Array.isArray(n?.conditions) ? n.conditions.map(findHandGroup).find(Boolean) : null;
-  const hg = findHandGroup(tree);
-  out.carry = hasLid && hasPrompt ? (hg?.op === 'all' ? 'lid_and' : 'lid_or') : hasPrompt || hasLid ? 'prompt' : 'auto';
-  /* everything else is the list; if it was a group of its own, keep its AND / OR */
-  const rest = Array.isArray(tree.conditions) ? tree.conditions.filter((k) => !(k.trait && HANDOVER.has(k.trait)) && k !== hg) : (tree.trait && !HANDOVER.has(tree.trait) ? [tree] : []);
-  if (rest.length === 1 && Array.isArray(rest[0].conditions)) out.when = { op: rest[0].op === 'any' ? 'any' : 'all', conditions: leaves(rest[0], []).filter((n) => !HANDOVER.has(n.trait)) };
-  else out.when = { op: tree.op === 'any' ? 'any' : 'all', conditions: rest.flatMap((k) => leaves(k, [])).filter((n) => !HANDOVER.has(n.trait)) };
+  const detectCarry = (h) => {
+    if (!h) return 'auto';
+    if (h.trait === 'prompt' || h.trait === 'lid') return 'prompt';
+    const hasP = h.conditions?.some((k) => k.trait === 'prompt');
+    const hasL = h.conditions?.some((k) => k.trait === 'lid');
+    if (hasP && hasL) return h.op === 'all' ? 'lid_and' : 'lid_or';
+    return hasP || hasL ? 'prompt' : 'auto';
+  };
+  if (isHandNode(tree)) {
+    out.carry = detectCarry(tree);
+    return out;
+  }
+  if (Array.isArray(tree.conditions) && tree.op !== 'any') {
+    const handNodes = tree.conditions.filter(isHandNode);
+    const rest = tree.conditions.filter((k) => !isHandNode(k));
+    if (handNodes.length) {
+      out.carry = detectCarry(handNodes[0]);
+      if (rest.length === 1) {
+        out.when = Array.isArray(rest[0].conditions) ? rest[0] : { op: 'all', conditions: [rest[0]] };
+      } else {
+        out.when = { op: 'all', conditions: rest };
+      }
+      return out;
+    }
+  }
+  out.when = Array.isArray(tree.conditions) ? tree : { op: 'all', conditions: [tree] };
   return out;
 }
 function joinEnding(when, carry) {
@@ -854,15 +874,15 @@ function endingTerm(n) {
   const u = degUnit();
   const v = n.value;
   if (n.trait === 'elapsed') return ['timer', fmtSecs(v)];
-  if (n.trait === 'pit_temp') return ['flame', `pit ${v}${u}`];
-  if (n.trait === 'all_probes_done') return ['circle-check', 'all probes reach target'];
-  if (n.trait === 'any_probe_done') return ['circle-check', 'first probe reaches target'];
-  if (n.trait === 'food_max') return ['thermometer', `${v}${u} probe`];
-  if (n.trait === 'food_min') return ['thermometer', `all probes ${v}${u}`];
-  if (n.trait === 'food_avg') return ['thermometer', `probes average ${v}${u}`];
-  if (n.trait === 'food_rested') return ['thermometer', `${v}${u} probe, rested`];
-  if (n.trait === 'food_eta') return ['hourglass', `probe within ${fmtSecs(v)} of target`];
-  if (n.trait === 'food_battery') return ['battery', `probe battery ${OP_SYM[n.op] || n.op} ${v}%`];
+  if (n.trait === 'pit_temp') return ['flame', `Pit ${v}${u}`];
+  if (n.trait === 'all_probes_done') return ['circle-check', 'All probes at target'];
+  if (n.trait === 'any_probe_done') return ['circle-check', 'First probe at target'];
+  if (n.trait === 'food_max') return ['thermometer', `Probe ${v}${u}`];
+  if (n.trait === 'food_min') return ['thermometer', `All probes ${v}${u}`];
+  if (n.trait === 'food_avg') return ['thermometer', `Probe avg ${v}${u}`];
+  if (n.trait === 'food_rested') return ['thermometer', `Rested ${v}${u}`];
+  if (n.trait === 'food_eta') return ['hourglass', `${fmtSecs(v)} remaining`];
+  if (n.trait === 'food_battery') return ['battery', `Battery ${OP_SYM[n.op] || n.op} ${v}%`];
   return [condIcon(n, 'step'), describeNode(n, 'step', false)];
 }
 const inl = (name) => lucide(name, 'ic inl');
@@ -876,7 +896,7 @@ function endingNodes(when) {
   });
   return out;
 }
-const CARRY_SAID = { prompt: 'awaits confirm', lid_or: 'awaits confirm or lid', lid_and: 'awaits lid, then confirm' };
+const CARRY_SAID = { prompt: 'requires confirmation', lid_or: 'wait for lid or confirm', lid_and: 'wait for lid, then confirm' };
 function stepHead(s) {
   if (s.mode === 'Startup') return 'Startup' + (s.setpoint ? ` to ${s.setpoint}` : '');
   if (s.mode === 'Shutdown') return 'Finish';
@@ -897,9 +917,9 @@ function handoverEvents(s) {
   const c = splitEnding(s.ends).carry;
   const out = [];
   if (s.message) out.push({ icons: ['message-square'], text: s.message, cls: 'msg' });
-  if (c === 'prompt') out.push({ icons: ['hand'], text: 'Await Confirm', cls: 'wait' });
-  if (c === 'lid_or') out.push({ icons: ['hand'], text: 'Await Confirm or Lid', cls: 'wait' });
-  if (c === 'lid_and') out.push({ icons: ['door-open'], text: 'Await Lid, Then Confirm', cls: 'wait' });
+  if (c === 'prompt') out.push({ icons: ['hand'], text: 'Requires Confirmation', cls: 'wait' });
+  if (c === 'lid_or') out.push({ icons: ['hand'], text: 'Wait for Lid Open or Confirmation', cls: 'wait' });
+  if (c === 'lid_and') out.push({ icons: ['door-open'], text: 'Wait for Lid Open, Then Confirm', cls: 'wait' });
   return out;
 }
 
@@ -939,99 +959,256 @@ const blankStep = () => ({ mode: 'Hold', setpoint: PF.units === 'C' ? 110 : 225,
    which is the one screen in the app that looked like a form someone had bolted on. */
 const STAGE_MODES = [['Hold', 'Hold'], ['Smoke', 'Smoke'], ['Shutdown', 'Finish']];
 
-/* Parse a step's `when` condition tree into a plain-English trigger preset for easy editing. */
-function detectTrigger(when) {
-  const conds = when?.conditions || [];
-  if (!conds.length) return { kind: 'manual', mins: 4, temp: PF.units === 'C' ? 190 : 400 };
-  if (conds.length === 1) {
-    const c = conds[0];
-    if (c.trait === 'all_probes_done') return { kind: 'all_done', mins: 4, temp: PF.units === 'C' ? 52 : 125 };
-    if (c.trait === 'any_probe_done') return { kind: 'any_done', mins: 4, temp: PF.units === 'C' ? 52 : 125 };
-    if (c.trait === 'pit_temp' && c.op === '>=') return { kind: 'pit_temp', mins: 4, temp: Math.round(c.value || 0) };
-    if (c.trait === 'elapsed' && c.op === '>=') return { kind: 'time', mins: Math.max(1, Math.round((c.value || 60) / 60)), temp: PF.units === 'C' ? 74 : 165 };
-    if (c.trait === 'food_max' && c.op === '>=') return { kind: 'probe_any', mins: 4, temp: Math.round(c.value || 0) };
-    if (c.trait === 'food_min' && c.op === '>=') return { kind: 'probe_all', mins: 4, temp: Math.round(c.value || 0) };
-    if (c.trait === 'food_rested' && c.op === '>=') return { kind: 'probe_rested', mins: 4, temp: Math.round(c.value || 0) };
+const defaultLeaf = (group = 'probe') => {
+  const isC = PF.units === 'C';
+  return {
+    kind: group,
+    scope: group === 'probe' ? 'first' : 'all',
+    metric: group === 'probe' ? 'temp' : 'target',
+    mins: 15,
+    temp: group === 'pit' ? (isC ? 205 : 400) : (isC ? 74 : 165),
+  };
+};
+
+/* Recursively parse a daemon condition tree into a composable AND/OR UI tree. */
+function parseCondTree(n) {
+  const isC = PF.units === 'C';
+  if (!n) return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
+  if (Array.isArray(n.conditions)) {
+    const kids = n.conditions.map(parseCondTree);
+    if (!kids.length) return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
+    if (kids.length === 1) return kids[0];
+    return { kind: n.op === 'any' ? 'or' : 'and', children: kids };
   }
-  if (conds.length === 2 && when.op === 'any') {
-    const elC = conds.find((c) => c.trait === 'elapsed' && c.op === '>=');
-    const prC = conds.find((c) => c.trait === 'food_max' && c.op === '>=');
-    if (elC && prC) return { kind: 'time_or_probe', mins: Math.max(1, Math.round((elC.value || 60) / 60)), temp: Math.round(prC.value || 0) };
-  }
-  return { kind: 'custom', mins: 4, temp: PF.units === 'C' ? 74 : 165 };
+  if (n.trait === 'prompt') return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
+  if (n.trait === 'all_probes_done') return { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125 };
+  if (n.trait === 'any_probe_done') return { kind: 'probe', scope: 'first', metric: 'target', mins: 15, temp: isC ? 52 : 125 };
+  if (n.trait === 'pit_temp' && n.op === '>=') return { kind: 'pit', scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
+  if (n.trait === 'elapsed' && n.op === '>=') return { kind: 'timer', scope: 'all', metric: 'temp', mins: Math.max(1, Math.round((n.value || 60) / 60)), temp: isC ? 74 : 165 };
+  if (n.trait === 'food_max' && n.op === '>=') return { kind: 'probe', scope: 'first', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
+  if (n.trait === 'food_min' && n.op === '>=') return { kind: 'probe', scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
+  if (n.trait === 'food_avg' && n.op === '>=') return { kind: 'probe', scope: 'avg', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
+  if (n.trait === 'food_rested' && n.op === '>=') return { kind: 'probe', scope: 'first', metric: 'rested', mins: 15, temp: Math.round(n.value || 0) };
+  return { kind: 'raw', raw: n };
 }
 
-function buildWhenFromTrigger(tr) {
-  switch (tr.kind) {
-    case 'all_done': return { op: 'all', conditions: [{ trait: 'all_probes_done', op: 'is_on' }] };
-    case 'any_done': return { op: 'all', conditions: [{ trait: 'any_probe_done', op: 'is_on' }] };
-    case 'pit_temp': return { op: 'all', conditions: [{ trait: 'pit_temp', op: '>=', value: tr.temp }] };
-    case 'time': return { op: 'all', conditions: [{ trait: 'elapsed', op: '>=', value: Math.max(1, tr.mins) * 60 }] };
-    case 'probe_any': return { op: 'all', conditions: [{ trait: 'food_max', op: '>=', value: tr.temp }] };
-    case 'probe_all': return { op: 'all', conditions: [{ trait: 'food_min', op: '>=', value: tr.temp }] };
-    case 'probe_rested': return { op: 'all', conditions: [{ trait: 'food_rested', op: '>=', value: tr.temp }] };
-    case 'time_or_probe': return { op: 'any', conditions: [{ trait: 'elapsed', op: '>=', value: Math.max(1, tr.mins) * 60 }, { trait: 'food_max', op: '>=', value: tr.temp }] };
-    default: return { op: 'all', conditions: [] };
+function buildCondTree(node, isRoot = true) {
+  if (!node) return isRoot ? { op: 'all', conditions: [] } : null;
+  if (node.kind === 'raw') return isRoot ? { op: 'all', conditions: [node.raw] } : node.raw;
+  if (node.kind === 'and' || node.kind === 'or') {
+    const kids = (node.children || []).map((k) => buildCondTree(k, false)).filter(Boolean);
+    return { op: node.kind === 'or' ? 'any' : 'all', conditions: kids };
   }
+  if (node.kind === 'manual') {
+    return isRoot ? { op: 'all', conditions: [] } : { trait: 'prompt', op: 'is_on' };
+  }
+  let leaf = null;
+  if (node.kind === 'pit') leaf = { trait: 'pit_temp', op: '>=', value: node.temp || 0 };
+  else if (node.kind === 'timer') leaf = { trait: 'elapsed', op: '>=', value: Math.max(1, node.mins || 1) * 60 };
+  else if (node.kind === 'probe') {
+    if (node.metric === 'target') leaf = { trait: node.scope === 'first' ? 'any_probe_done' : 'all_probes_done', op: 'is_on' };
+    else if (node.metric === 'rested') leaf = { trait: 'food_rested', op: '>=', value: node.temp || 0 };
+    else leaf = { trait: node.scope === 'first' ? 'food_max' : node.scope === 'avg' ? 'food_avg' : 'food_min', op: '>=', value: node.temp || 0 };
+  }
+  if (!leaf) return isRoot ? { op: 'all', conditions: [] } : null;
+  return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
 }
 
-const TRIGGER_KINDS = [
-  ['pit_temp', 'When pit reaches temperature'],
-  ['time', 'After X minutes'],
-  ['probe_any', 'When any probe reaches temp'],
-  ['probe_all', 'When all probes reach temp'],
-  ['time_or_probe', 'After X minutes OR probe temp'],
-  ['all_done', 'When all selected probes hit their cook targets'],
-  ['any_done', 'When first probe hits its cook target'],
-  ['probe_rested', 'When probe predicted rest hits temp'],
-  ['manual', 'Manual (wait for me to continue)'],
+function describeCondTree(node, nested = false) {
+  const u = degUnit();
+  if (!node) return 'Manual';
+  if (node.kind === 'raw') return endingTerm(node.raw)[1];
+  if (node.kind === 'and' || node.kind === 'or') {
+    const parts = (node.children || []).map((k) => describeCondTree(k, true)).filter(Boolean);
+    if (!parts.length) return node.kind.toUpperCase();
+    const s = parts.join(node.kind === 'or' ? ' or ' : ' and ');
+    return nested && parts.length > 1 ? `(${s})` : s;
+  }
+  if (node.kind === 'manual') return 'Manual';
+  if (node.kind === 'pit') return `Pit ${node.temp || 0}${u}`;
+  if (node.kind === 'timer') return fmtSecs(Math.max(1, node.mins || 1) * 60);
+  if (node.kind === 'probe') {
+    const who = node.scope === 'first' ? 'Probe' : node.scope === 'avg' ? 'Probe avg' : 'All probes';
+    if (node.metric === 'target') return `${who} reach target`;
+    if (node.metric === 'rested') return `${who} rested ${node.temp || 0}${u}`;
+    return `${who} ${node.temp || 0}${u}`;
+  }
+  return 'Condition';
+}
+
+function describeTriggerPills(tr, carry) {
+  const whenPill = describeCondTree(tr, false);
+  const thenPill = CARRY.find(([v]) => v === carry)?.[1] || 'Proceed to Next Step';
+  return { whenPill, thenPill };
+}
+
+const NODE_KINDS = [
+  ['probe', 'Food Probe'],
+  ['pit', 'Pit Temperature'],
+  ['timer', 'Timer'],
+  ['manual', 'Manual Input'],
+  ['and', 'AND — All of these'],
+  ['or', 'OR — Any of these'],
 ];
+const PROBE_SCOPES = [
+  ['first', 'First'],
+  ['avg', 'Average'],
+  ['all', 'All / Last'],
+];
+
+/* Convert daemon recipe steps into a flat linear timeline of atomic steps:
+ *   - { type: 'startup' }
+ *   - { type: 'mode', mode: 'Hold'|'Smoke', setpoint, s_plus }
+ *   - { type: 'wait', _e, _tr, message, lead_min, lead_message }
+ *   - { type: 'finish', mode: 'Shutdown'|'Stop', message }
+ */
+function stepsToTimeline(steps) {
+  const items = [];
+  let prev = null;
+  for (const s of (steps || [])) {
+    if (s.mode === 'Startup') {
+      items.push({ type: 'startup' });
+      continue;
+    }
+    if (s.mode === 'Shutdown' || s.mode === 'Stop') {
+      items.push({ type: 'finish', mode: s.mode, message: s.message || '' });
+      continue;
+    }
+    const mode = s.mode === 'Smoke' ? 'Smoke' : 'Hold';
+    const sp = mode === 'Hold' ? (s.setpoint || (PF.units === 'C' ? 110 : 225)) : 0;
+    const spPlus = !!s.s_plus;
+    const sameMode = prev && prev.mode === mode && prev.setpoint === sp && prev.s_plus === spPlus;
+    if (!sameMode) {
+      items.push({ type: 'mode', mode, setpoint: sp, s_plus: spPlus });
+      prev = { mode, setpoint: sp, s_plus: spPlus };
+    }
+    const e = splitEnding(s.ends);
+    const hasCond = (e.when?.conditions?.length || 0) > 0 || e.carry !== 'auto' || !!s.message || !!s.lead_min || !!s.lead_message;
+    if (hasCond) {
+      items.push({
+        type: 'wait',
+        _e: e,
+        _tr: parseCondTree(e.when),
+        alertOn: !!s.message,
+        message: s.message || '',
+        lead_min: s.lead_min || 0,
+        lead_message: s.lead_message || '',
+      });
+    }
+  }
+  return items;
+}
+
+function timelineToSteps(items) {
+  const out = [];
+  let cur = { mode: 'Hold', setpoint: PF.units === 'C' ? 110 : 225, s_plus: false };
+  let pendingMode = null;
+
+  const flushPending = () => {
+    if (!pendingMode) return;
+    out.push({
+      mode: pendingMode.mode,
+      setpoint: pendingMode.mode === 'Hold' ? pendingMode.setpoint : 0,
+      s_plus: !!pendingMode.s_plus,
+      ends: blankEnds(),
+      message: '',
+    });
+    pendingMode = null;
+  };
+
+  for (const it of items) {
+    if (it.type === 'startup') {
+      flushPending();
+      out.push({ mode: 'Startup' });
+    } else if (it.type === 'mode') {
+      flushPending();
+      cur = { mode: it.mode, setpoint: it.mode === 'Hold' ? (it.setpoint || 0) : 0, s_plus: !!it.s_plus };
+      pendingMode = cur;
+    } else if (it.type === 'wait') {
+      const m = pendingMode || cur;
+      pendingMode = null;
+      const when = buildCondTree(it._tr, true);
+      const st = {
+        mode: m.mode,
+        setpoint: m.mode === 'Hold' ? m.setpoint : 0,
+        s_plus: !!m.s_plus,
+        ends: joinEnding(when, it._e.carry),
+        message: it.message || '',
+      };
+      if (it.lead_min) st.lead_min = it.lead_min;
+      if (it.lead_message) st.lead_message = it.lead_message;
+      out.push(st);
+    } else if (it.type === 'finish') {
+      flushPending();
+      const st = { mode: it.mode || 'Shutdown' };
+      if (it.message) st.message = it.message;
+      out.push(st);
+    }
+  }
+  flushPending();
+  return out;
+}
+
+const MODE_ONLY = [['Hold', 'Hold'], ['Smoke', 'Smoke']];
 
 function recipeEditor(rec0, isNew) {
   const rec = structuredClone(rec0);
   rec.steps ||= [];
   rec.units = PF.units;   /* the numbers on screen are in the unit shown, and are stored as such */
+  const items = stepsToTimeline(rec.steps);
 
   return pushScreen((close) => {
     const wrap = el('div', { class: 'sheet' });
     let ready = false;
-    const touched = () => { if (ready) wrap.dispatchEvent(new CustomEvent('pf-dirty', { bubbles: true })); };
+    const syncRec = () => { rec.steps = timelineToSteps(items); };
+    const touched = () => { syncRec(); if (ready) wrap.dispatchEvent(new CustomEvent('pf-dirty', { bubbles: true })); };
     const body = el('div');
-    let openIdx = isNew ? 1 : -1;
+    let openIdx = isNew ? Math.min(2, items.length - 1) : -1;
     const spPresets = PF.units === 'C' ? [80, 107, 120, 135, 150, 175, 205, 230, 260] : [180, 225, 250, 275, 300, 350, 400, 450, 500];
 
-    const stepCard = (s, i, redraw, glyphNode) => {
-      const isStart = s.mode === 'Startup';
-      const isEnd = s.mode === 'Shutdown' || s.mode === 'Stop';
-      const canUp = !isStart && !isEnd && i > 0 && rec.steps[i - 1].mode !== 'Startup';
-      const canDown = !isStart && !isEnd && i < rec.steps.length - 1 && rec.steps[i + 1].mode !== 'Shutdown' && rec.steps[i + 1].mode !== 'Stop';
-      const det = el('details', { class: 'fold cond-card', open: i === openIdx });
-      const title = el('span', { class: 'cc-title' });
+    const stepSummaryText = (it) => {
+      if (it.type === 'startup') return { main: 'Startup', sub: 'Ignite grill if cold' };
+      if (it.type === 'finish') return { main: it.mode === 'Stop' ? 'Stop' : 'Finish', sub: it.message || 'Shut down grill' };
+      if (it.type === 'mode') {
+        const main = it.mode === 'Hold' ? `Hold ${it.setpoint || 0}${degUnit()}` : 'Smoke';
+        return { main, sub: it.s_plus ? 'Set pit mode · Smoke+' : 'Set pit mode' };
+      }
+      const { whenPill, thenPill } = describeTriggerPills(it._tr, it._e.carry);
+      const actions = [];
+      if (it.alertOn || it.message) actions.push(it.message ? `Alert ("${it.message}")` : 'Alert user');
+      actions.push(thenPill);
+      return { main: `When ${whenPill}`, sub: actions.join(' · ') };
+    };
+
+    const stepCard = (it, i, redraw) => {
+      const isStart = it.type === 'startup';
+      const isEnd = it.type === 'finish';
+      const canUp = !isStart && !isEnd && i > 0 && items[i - 1].type !== 'startup';
+      const canDown = !isStart && !isEnd && i < items.length - 1 && items[i + 1].type !== 'finish';
+      const det = el('details', { class: 'fold cg-tl-card', open: i === openIdx });
+      const titleMain = el('div', { class: 'cg-tl-main' });
+      const titleSub = el('div', { class: 'cg-tl-sub' });
+      const retitle = () => {
+        const { main, sub } = stepSummaryText(it);
+        titleMain.textContent = main;
+        titleSub.textContent = sub;
+      };
+      const changed = () => { touched(); retitle(); };
+
       const move = (dir) => (e) => {
         e.preventDefault(); e.stopPropagation();
         const j = i + dir;
-        if (j < 0 || j >= rec.steps.length) return;
-        const [item] = rec.steps.splice(i, 1);
-        rec.steps.splice(j, 0, item);
+        if (j < 0 || j >= items.length) return;
+        const [moved] = items.splice(i, 1);
+        items.splice(j, 0, moved);
         openIdx = det.open ? j : -1;
         touched(); redraw();
       };
-      const acts = el('span', { class: 'cc-step-acts' });
-      if (!isStart && !isEnd) {
-        acts.append(
-          iconBtn('chevron-up', 'Move Step Up', { disabled: !canUp, onclick: move(-1) }),
-          iconBtn('chevron-down', 'Move Step Down', { disabled: !canDown, onclick: move(1) }));
-      }
-      if (!isStart) {
-        acts.append(iconBtn('trash-2', 'Remove Step', { class: 'danger cc-del',
-          onclick: (e) => { e.preventDefault(); e.stopPropagation(); rec.steps.splice(i, 1); openIdx = -1; touched(); redraw(); } }));
-      }
-      const head = el('summary', { class: 'cc-head' },
-        el('span', { class: 'cc-glyph' }, glyphNode), title, acts);
-      const inner = el('div', { class: 'cc-body' });
+
+      const head = el('summary', { class: 'cg-tl-head' },
+        el('div', { class: 'cg-tl-titles' }, titleMain, titleSub));
+      const inner = el('div', { class: 'cg-tl-body' });
       det.append(head, inner);
-      const retitle = () => { title.replaceChildren(...stepTitleNodes(s)); if (!title.childNodes.length) title.textContent = 'New Step'; };
-      const changed = () => { touched(); retitle(); };
 
       const field = (label, node, help) => el('div', { class: 'field' },
         el('label', {}, label), help ? el('div', { class: 'help' }, help) : null, node);
@@ -1039,126 +1216,222 @@ function recipeEditor(rec0, isNew) {
         type: 'text', inputmode: 'decimal', value: get() || '', ...extra,
         onchange: (e) => { set(parseFloat(e.target.value) || 0); changed(); } });
 
-      const draw = () => {
+      const drawInner = () => {
         inner.innerHTML = '';
-        if (isStart) {
+        if (it.type === 'startup') {
           inner.append(el('p', { class: 'help', style: 'margin:0' }, 'Automatically ignites the grill if starting from cold (skipped if already lit).'));
-          retitle();
-          return;
-        }
-        inner.append(field('Mode', segmented(STAGE_MODES, s.mode, (v) => { s.mode = v; changed(); draw(); })));
-        if (s.mode === 'Hold') {
-          const spInput = num(() => s.setpoint, (v) => (s.setpoint = v));
-          const chips = el('div', { class: 'cg-rec-presets' }, ...spPresets.map((v) =>
-            el('button', {
-              type: 'button',
-              class: `cg-sr-btn${Number(s.setpoint) === v ? ' on' : ''}`,
-              onclick: () => { s.setpoint = v; spInput.value = String(v); changed(); draw(); },
-            }, String(v))));
-          inner.append(field(`Pit Setpoint (${degUnit()})`, el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, spInput, chips)));
-        }
-        if (s.mode === 'Hold' || s.mode === 'Smoke') {
+        } else if (it.type === 'finish') {
+          inner.append(
+            el('p', { class: 'help', style: 'margin:0' }, 'Begins the grill shutdown cool-down cycle.'),
+            field('Completion Alert', el('input', { type: 'text', value: it.message || '', placeholder: 'Optional notification when cook finishes',
+              onchange: (e) => { it.message = e.target.value; changed(); } })));
+        } else if (it.type === 'mode') {
+          inner.append(field('Mode', segmented(MODE_ONLY, it.mode, (v) => { it.mode = v; changed(); drawInner(); })));
+          if (it.mode === 'Hold') {
+            const syncChips = () => {
+              for (const b of chips.children) b.classList.toggle('on', Number(it.setpoint) === Number(b.textContent));
+            };
+            const spInput = num(() => it.setpoint, (v) => { it.setpoint = v; syncChips(); });
+            const chips = el('div', { class: 'cg-rec-presets' }, ...spPresets.map((v) =>
+              el('button', {
+                type: 'button',
+                class: `cg-sr-btn${Number(it.setpoint) === v ? ' on' : ''}`,
+                onclick: () => { it.setpoint = v; spInput.value = String(v); syncChips(); changed(); },
+              }, String(v))));
+            inner.append(field(`Pit Setpoint (${degUnit()})`, el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, spInput, chips)));
+          }
           inner.append(el('label', { class: 'toggle' },
             el('div', {}, el('div', {}, 'Smoke+')),
-            el('span', { class: 'switch' }, el('input', { type: 'checkbox', checked: !!s.s_plus,
-              onchange: (e) => { s.s_plus = e.target.checked; changed(); } }), el('span'))));
-
-          s._e ||= splitEnding(s.ends);
-          s._tr ||= detectTrigger(s._e.when);
-          const sync = () => {
-            if (s._tr.kind !== 'custom') s._e.when = buildWhenFromTrigger(s._tr);
-            s.ends = joinEnding(s._e.when, s._e.carry);
+            el('span', { class: 'switch' }, el('input', { type: 'checkbox', checked: !!it.s_plus,
+              onchange: (e) => { it.s_plus = e.target.checked; changed(); } }), el('span'))));
+        } else if (it.type === 'wait') {
+          const syncWait = () => {
+            it._e.when = buildCondTree(it._tr, true);
             changed();
           };
+          const renderNode = (node, depth, onRemove) => {
+            const isGroup = node.kind === 'and' || node.kind === 'or';
+            const wrapEl = el('div', { class: depth === 0 ? 'cg-cond-root' : `cg-cond-box${isGroup ? ' grp' : ''} d${Math.min(depth, 3)}` });
+            const kindOpts = node.kind === 'raw' ? [...NODE_KINDS, ['raw', 'Custom']] : NODE_KINDS;
+            const kindSel = selectBox(kindOpts, node.kind, (nextKind) => {
+              const wasGroup = node.kind === 'and' || node.kind === 'or';
+              const willBeGroup = nextKind === 'and' || nextKind === 'or';
+              if (!wasGroup && willBeGroup) {
+                const prevLeaf = { ...node };
+                node.kind = nextKind;
+                node.children = [prevLeaf, defaultLeaf(prevLeaf.kind === 'timer' ? 'probe' : 'timer')];
+              } else if (wasGroup && !willBeGroup) {
+                const firstLeaf = node.children?.find((k) => k.kind !== 'and' && k.kind !== 'or') || defaultLeaf(nextKind);
+                Object.assign(node, defaultLeaf(nextKind), firstLeaf, { kind: nextKind });
+                delete node.children;
+              } else {
+                node.kind = nextKind;
+                if (nextKind === 'pit') {
+                  const prevMode = items.slice(0, i).reverse().find((x) => x.type === 'mode' && x.mode === 'Hold');
+                  if (prevMode?.setpoint > 0) node.temp = Math.round(prevMode.setpoint);
+                }
+                if (nextKind === 'manual' && depth === 0 && it._e.carry === 'auto') it._e.carry = 'prompt';
+              }
+              syncWait(); drawInner();
+            });
 
-          const trigOpts = s._tr.kind === 'custom' ? [...TRIGGER_KINDS, ['custom', 'Custom condition tree']] : TRIGGER_KINDS;
-          const trigSel = el('select', {
-            onchange: (e) => {
-              const k = e.target.value;
-              s._tr.kind = k;
-              if (k === 'pit_temp' && s.setpoint > 0) s._tr.temp = Math.round(s.setpoint);
-              if (k === 'manual' && s._e.carry === 'auto') s._e.carry = 'prompt';
-              sync(); draw();
-            },
-          }, trigOpts.map(([v, l]) => el('option', { value: v, selected: s._tr.kind === v }, l)));
-          inner.append(field('Advance When', trigSel));
+            const headRow = el('div', { class: 'cg-node-head' },
+              kindSel,
+              onRemove ? el('button', {
+                type: 'button', class: 'cg-cond-rm', 'aria-label': 'Remove Condition',
+                onclick: onRemove,
+              }, lucide('x')) : null);
+            wrapEl.append(headRow);
 
-          if (s._tr.kind === 'time' || s._tr.kind === 'time_or_probe') {
-            inner.append(field('Duration (minutes)', num(() => s._tr.mins, (v) => { s._tr.mins = Math.max(1, Math.round(v)); sync(); }, { placeholder: 'e.g. 4' })));
-          }
-          if (['pit_temp', 'probe_any', 'probe_all', 'probe_rested', 'time_or_probe'].includes(s._tr.kind)) {
-            const lbl = s._tr.kind === 'pit_temp' ? `Pit Temperature (${degUnit()})` : `Probe Temperature (${degUnit()})`;
-            inner.append(field(lbl, num(() => s._tr.temp, (v) => { s._tr.temp = Math.round(v); sync(); }, { placeholder: 'e.g. 125' })));
-          }
-          if (s._tr.kind === 'all_done') {
-            inner.append(el('p', { class: 'help', style: 'margin:-4px 0 8px' }, 'Each selected probe alerts individually when its predicted rest hits its target. Advances automatically when the last probe finishes.'));
-          }
-          if (s._tr.kind === 'custom') {
-            inner.append(el('div', { class: 'field' }, el('label', {}, 'Custom Conditions'),
-              condNode(s._e.when, 'step', sync, null, 0, { flat: true, exclude: ['prompt', 'lid'] })));
-          }
+            if (isGroup) {
+              node.children ||= [defaultLeaf('probe'), defaultLeaf('timer')];
+              const list = el('div', { class: 'cg-grp-list' });
+              node.children.forEach((child, ci) => {
+                if (ci > 0) {
+                  list.append(el('div', { class: 'cg-grp-sep' },
+                    el('span', { class: 'cg-grp-op' }, node.kind === 'or' ? 'OR' : 'AND')));
+                }
+                list.append(renderNode(child, depth + 1, node.children.length > 1 ? () => {
+                  node.children.splice(ci, 1);
+                  syncWait(); drawInner();
+                } : null));
+              });
+              list.append(el('button', {
+                type: 'button',
+                class: 'btn xs ghost cg-add-cond',
+                onclick: () => {
+                  const next = node.children.some((x) => x.kind === 'timer') ? 'probe' : 'timer';
+                  node.children.push(defaultLeaf(next));
+                  syncWait(); drawInner();
+                },
+              }, lucide('plus'), 'Add Condition'));
+              wrapEl.append(list);
+            } else if (node.kind === 'probe') {
+              const metricOpts = node.scope === 'avg'
+                ? [['temp', 'Temp']]
+                : node.scope === 'all'
+                  ? [['target', 'Cook Target'], ['temp', 'Temp']]
+                  : [['target', 'Cook Target'], ['temp', 'Temp'], ['rested', 'Rested']];
+              if (!metricOpts.some(([v]) => v === node.metric)) node.metric = metricOpts[0][0];
+              wrapEl.append(el('div', { class: 'cg-ha-grid' },
+                field('Probe', selectBox(PROBE_SCOPES, node.scope || 'first', (sc) => {
+                  node.scope = sc;
+                  if (sc === 'avg' && node.metric !== 'temp') node.metric = 'temp';
+                  if (sc === 'all' && node.metric === 'rested') node.metric = 'target';
+                  syncWait(); drawInner();
+                })),
+                field('Condition', selectBox(metricOpts, node.metric, (v) => {
+                  node.metric = v; syncWait(); drawInner();
+                }))));
+              if (node.metric !== 'target') {
+                const lbl = node.metric === 'rested' ? `Predicted Rest Target (${degUnit()})` : `Target Temperature (${degUnit()})`;
+                wrapEl.append(field(lbl, num(() => node.temp, (v) => { node.temp = Math.round(v); syncWait(); }, { placeholder: 'e.g. 125' })));
+              } else {
+                const note = node.scope === 'all'
+                  ? 'Alerts each probe at its removal temp; finishes when the last probe is done.'
+                  : 'Triggers when the first selected probe reaches its removal temp.';
+                wrapEl.append(el('p', { class: 'help', style: 'margin:0' }, note));
+              }
+            } else if (node.kind === 'pit') {
+              wrapEl.append(field(`Pit Temperature Reaches (${degUnit()})`,
+                num(() => node.temp, (v) => { node.temp = Math.round(v); syncWait(); }, { placeholder: 'e.g. 400' })));
+            } else if (node.kind === 'timer') {
+              wrapEl.append(field('Duration (minutes)',
+                num(() => node.mins, (v) => { node.mins = Math.max(1, Math.round(v)); syncWait(); }, { placeholder: 'e.g. 4' })));
+            } else if (node.kind === 'manual') {
+              wrapEl.append(el('p', { class: 'help', style: 'margin:0' }, depth === 0 ? 'Holds until manually confirmed or advanced.' : 'Triggers on user confirmation.'));
+            } else if (node.kind === 'raw') {
+              wrapEl.append(el('div', { class: 'field' }, el('label', {}, 'Custom Condition'),
+                condNode(node.raw, 'step', syncWait, null, 0, { flat: true, exclude: ['prompt', 'lid'] })));
+            }
+            return wrapEl;
+          };
 
-          inner.append(field('Then', el('select', { onchange: (e) => { s._e.carry = e.target.value; sync(); } },
-            CARRY.map(([v, l]) => el('option', { value: v, selected: s._e.carry === v }, l)))));
+          inner.append(el('div', { class: 'cg-tl-sec-lbl' }, 'When'), renderNode(it._tr, 0, null));
+
+          const actBox = el('div', { class: 'cg-tl-actions' },
+            el('div', { class: 'cg-tl-sec-lbl' }, 'Actions'),
+            el('label', { class: 'toggle' },
+              el('div', {}, el('div', {}, 'Alert User')),
+              el('span', { class: 'switch' }, el('input', {
+                type: 'checkbox',
+                checked: !!(it.alertOn || it.message),
+                onchange: (e) => {
+                  it.alertOn = e.target.checked;
+                  if (!it.alertOn) { it.message = ''; it.lead_min = 0; it.lead_message = ''; }
+                  changed(); drawInner();
+                },
+              }), el('span'))),
+            (it.alertOn || it.message) ? field('Alert Message', el('input', {
+              type: 'text', value: it.message || '', placeholder: 'e.g., Flip steaks / Remove from heat',
+              onchange: (e) => { it.message = e.target.value; changed(); },
+            })) : null,
+            field('Next Action', selectBox(CARRY, it._e.carry, (v) => { it._e.carry = v; syncWait(); })),
+            (it.alertOn || it.message) ? el('details', { class: 'fold cg-ha-sub' }, el('summary', {}, el('span', {}, 'Pre-Step Warning')),
+              el('div', { class: 'cg-ha-sub-body' },
+                field('Minutes Before', num(() => it.lead_min, (v) => (it.lead_min = v), { placeholder: '0' })),
+                field('Warning Message', el('input', { type: 'text', value: it.lead_message || '', placeholder: 'e.g., Prep foil or tray',
+                  onchange: (e) => { it.lead_message = e.target.value; changed(); } })))) : null);
+          inner.append(actBox);
         }
-        inner.append(field('Alert Message', el('input', { type: 'text', value: s.message || '', placeholder: 'e.g. Put steaks on / Flip steaks',
-          onchange: (e) => { s.message = e.target.value; changed(); } }), 'Notification shown when this stage completes'));
-        inner.append(el('details', { class: 'fold' }, el('summary', {}, el('span', {}, 'Advance Warning')),
-          el('div', { class: 'card tight' },
-            field('Minutes Before', num(() => s.lead_min, (v) => (s.lead_min = v), { placeholder: '0' })),
-            field('Warning', el('input', { type: 'text', value: s.lead_message || '', placeholder: 'e.g. Prep foil',
-              onchange: (e) => { s.lead_message = e.target.value; changed(); } })))));
+        if (!isStart) {
+          const foot = el('div', { class: 'cg-tl-foot' });
+          if (!isEnd) {
+            foot.append(
+              el('button', { type: 'button', class: 'btn xs ghost', disabled: !canUp, onclick: move(-1) }, lucide('chevron-up'), 'Up'),
+              el('button', { type: 'button', class: 'btn xs ghost', disabled: !canDown, onclick: move(1) }, lucide('chevron-down'), 'Down'));
+          }
+          foot.append(el('button', {
+            type: 'button', class: 'btn xs ghost danger', style: 'margin-left:auto',
+            onclick: (e) => { e.preventDefault(); e.stopPropagation(); items.splice(i, 1); openIdx = -1; touched(); redraw(); },
+          }, lucide('trash-2'), 'Remove'));
+          inner.append(foot);
+        }
         retitle();
       };
-      draw();
+      drawInner();
       return det;
     };
 
-    const addStageDialog = () => {
+    const addStepDialog = () => {
       const isC = PF.units === 'C';
-      const insert = (stepObj) => {
-        const last = rec.steps[rec.steps.length - 1];
-        const at = last && (last.mode === 'Shutdown' || last.mode === 'Stop') ? rec.steps.length - 1 : rec.steps.length;
-        rec.steps.splice(at, 0, stepObj);
+      const insert = (item) => {
+        const last = items[items.length - 1];
+        const at = last && last.type === 'finish' ? items.length - 1 : items.length;
+        items.splice(at, 0, item);
         openIdx = at;
         touched(); draw();
       };
+      const hasFinish = items.some((x) => x.type === 'finish');
       dialog((close) => el('div', {},
-        el('h3', {}, 'Add Stage'),
-        el('p', { class: 'help' }, 'Pick a stage template — you can adjust temperatures, timers, and alerts right after.'),
+        el('h3', {}, 'Add Step'),
+        el('p', { class: 'help' }, 'Build your cook step by step: set a grill mode, then add a wait condition.'),
         el('div', { class: 'opts' },
           el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
-            const t = isC ? 205 : 400;
-            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [{ trait: 'pit_temp', op: '>=', value: t }] }, 'prompt'), message: 'Grill preheated — put food on and confirm' });
-          } }, 'Preheat & Wait for Confirm'),
-          el('button', { class: 'btn', type: 'button', onclick: () => {
-            close();
-            const t = isC ? 205 : 400;
-            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [{ trait: 'elapsed', op: '>=', value: 240 }] }, 'prompt'), message: 'Flip food and confirm' });
-          } }, 'Timed / Flip Stage (Alert & Wait)'),
+            insert({ type: 'mode', mode: 'Hold', setpoint: isC ? 110 : 225, s_plus: false });
+          } }, 'Set Mode & Temperature (Hold / Smoke)'),
           el('button', { class: 'btn primary', type: 'button', onclick: () => {
             close();
-            const t = isC ? 205 : 400;
-            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [{ trait: 'all_probes_done', op: 'is_on' }] }, 'auto'), message: 'All probes reached target' });
-          } }, 'Cook Until All Probes Hit Target'),
-          el('button', { class: 'btn', type: 'button', onclick: () => {
-            close();
-            insert({ mode: 'Smoke', ends: joinEnding({ op: 'all', conditions: [{ trait: 'elapsed', op: '>=', value: 3600 }] }, 'auto'), message: '' });
-          } }, 'Smoke Stage'),
+            const tr = { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125 };
+            insert({ type: 'wait', _e: { when: buildCondTree(tr, true), carry: 'auto' }, _tr: tr, alertOn: true, message: '', lead_min: 0, lead_message: '' });
+          } }, 'Wait for Condition (Probe / Pit / Timer / Manual)'),
           el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
             const t = isC ? 66 : 150;
-            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [] }, 'prompt'), message: 'Keeping warm' });
-          } }, 'Keep Warm'),
-          el('button', { class: 'btn', type: 'button', onclick: () => {
+            insert({ type: 'mode', mode: 'Hold', setpoint: t, s_plus: false });
+          } }, 'Keep Warm (150°F / 66°C)'),
+          !hasFinish ? el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
-            insert(blankStep());
-          } }, 'Custom Hold Stage')),
+            items.push({ type: 'finish', mode: 'Shutdown', message: '' });
+            openIdx = items.length - 1;
+            touched(); draw();
+          } }, 'Finish / Shutdown') : null),
         el('button', { class: 'btn ghost block', type: 'button', onclick: () => close() }, 'Cancel')));
     };
 
     const draw = () => {
+      syncRec();
       body.innerHTML = '';
       body.append(
         el('div', { class: 'field' }, el('label', {}, 'Name'),
@@ -1167,25 +1440,30 @@ function recipeEditor(rec0, isNew) {
         el('div', { class: 'field' }, el('label', {}, 'Description'),
           el('input', { type: 'text', value: rec.description || '', placeholder: 'Optional',
             onchange: (e) => { rec.description = e.target.value; touched(); } })));
-      const steps = el('div', { class: 'card tight' }, el('div', { class: 'field' }, el('label', {}, 'Stages')));
+      const stepsWrap = el('div', { class: 'cg-tl-wrap' });
       for (const iss of shapeIssues(rec.steps)) {
-        steps.append(el('div', { class: 'notice warn' },
+        stepsWrap.append(el('div', { class: 'notice warn' },
           el('span', { class: 'grow' }, iss.text),
           el('button', { class: 'btn xs ghost', type: 'button',
-            onclick: () => { iss.apply(); touched(); draw(); } }, iss.fix)));
+            onclick: () => {
+              iss.apply();
+              items.splice(0, items.length, ...stepsToTimeline(rec.steps));
+              touched(); draw();
+            } }, iss.fix)));
       }
-      const tl = el('div', { class: 'tl' });
-      rec.steps.forEach((s, i) => {
-        const cooks = s.mode === 'Hold' || s.mode === 'Smoke';
-        tl.append(el('div', { class: `tl-item${cooks ? '' : ' tl-end'}` }, stepCard(s, i, draw, lucide(MODE_ICON[s.mode] || 'crosshair'))));
-        if (cooks) for (const ev of handoverEvents(s)) {
-          tl.append(el('div', { class: 'tl-hand' }, el('span', { class: `tl-flag ${ev.cls}` }, ev.icons.map((n) => lucide(n))), el('span', {}, ev.text)));
-        }
+      const tl = el('div', { class: 'cg-ha-flow' });
+      items.forEach((it, i) => {
+        const isLast = i === items.length - 1;
+        tl.append(el('div', { class: `cg-ha-step${isLast ? ' last' : ''}` },
+          el('div', { class: 'cg-ha-rail', 'aria-hidden': 'true' },
+            el('span', { class: `cg-ha-node ${it.type}` }, String(i + 1)),
+            !isLast ? el('span', { class: 'cg-ha-line' }) : null),
+          stepCard(it, i, draw)));
       });
-      steps.append(tl);
-      if (!rec.steps.length) steps.append(el('div', { class: 'muted', style: 'padding:6px 2px' }, 'No Stages'));
-      steps.append(el('div', { class: 'cc-add' }, actionBtn('add', 'Add Stage', { onclick: addStageDialog })));
-      body.append(steps);
+      stepsWrap.append(tl);
+      if (!items.length) stepsWrap.append(el('div', { class: 'muted', style: 'padding:6px 2px' }, 'No Steps'));
+      stepsWrap.append(el('div', { class: 'cc-add' }, actionBtn('add', 'Add Step', { onclick: addStepDialog })));
+      body.append(stepsWrap);
     };
     draw();
 
@@ -1202,6 +1480,7 @@ function recipeEditor(rec0, isNew) {
         deleteTitle: 'Delete Recipe',
         onCancel: dismiss,
         onSave: async () => {
+          syncRec();
           if (!rec.name?.trim()) { toast('Name Required', true); return; }
           const issues = shapeIssues(rec.steps);
           const needStart = issues.find((i) => i.code === 'no_startup');
@@ -1215,7 +1494,7 @@ function recipeEditor(rec0, isNew) {
         },
         dirty: isNew,
       }));
-    const snapshot = () => { const c = structuredClone(rec); for (const st of c.steps) { delete st._e; delete st._tr; } return JSON.stringify(c); };
+    const snapshot = () => { syncRec(); const c = structuredClone(rec); for (const st of c.steps) { delete st._e; delete st._tr; } return JSON.stringify(c); };
     let base = snapshot();
     setTimeout(() => { ready = true; base = snapshot(); }, 0);
     return wrap;
@@ -1316,20 +1595,16 @@ export function renderCook(view) {
             el('span', { class: 'switch' }, sw, el('span'))));
 
           if (item.use) {
-            const meatSel = el('select', {
-              onchange: (e) => {
-                item.meat = e.target.value;
-                const pl = PRESETS[item.meat];
-                if (pl?.length) {
-                  item.done = pl[0].name;
-                  item.thickIn = pl[0].thick || 1.0;
-                }
-                draw();
-              },
-            },
-              el('option', { value: 'None', selected: item.meat === 'None' }, 'No Target'),
-              ...meatNames.map((m) => el('option', { value: m, selected: item.meat === m }, m)),
-              el('option', { value: 'Custom', selected: item.meat === 'Custom' }, 'Custom Temp'));
+            const meatOpts = [['None', 'No Target'], ...meatNames.map((m) => [m, m]), ['Custom', 'Custom Temp']];
+            const meatSel = selectBox(meatOpts, item.meat, (v) => {
+              item.meat = v;
+              const pl = PRESETS[item.meat];
+              if (pl?.length) {
+                item.done = pl[0].name;
+                item.thickIn = pl[0].thick || 1.0;
+              }
+              draw();
+            });
 
             const row = el('div', { class: 'cg-run-probe-fields' },
               el('div', { class: 'field' }, el('label', {}, 'Meat'), meatSel));
@@ -1338,20 +1613,23 @@ export function renderCook(view) {
               const pl = PRESETS[item.meat];
               const curP = pl.find((x) => x.name === item.done) || pl[0];
               item.done = curP.name;
-              const doneSel = el('select', {
-                onchange: (e) => {
-                  item.done = e.target.value;
+              const doneSel = selectBox(
+                pl.map((d) => [d.name, `${d.name} (${toUser(d.to)}${degUnit()})`]),
+                item.done,
+                (v) => {
+                  item.done = v;
                   const chosen = pl.find((x) => x.name === item.done);
                   if (chosen) item.thickIn = chosen.thick || 1.0;
                   draw();
-                },
-              }, pl.map((d) => el('option', { value: d.name, selected: d.name === item.done }, `${d.name} (${toUser(d.to)}${degUnit()})`)));
+                });
               row.append(el('div', { class: 'field' }, el('label', {}, 'Doneness'), doneSel));
 
               if (curP.carry > 0) {
-                const thSel = el('select', {
-                  onchange: (e) => { item.thickIn = Number(e.target.value); },
-                }, thickOptsIn.map((iv) => el('option', { value: String(iv), selected: Math.abs(iv - item.thickIn) < 0.13 }, fmtThick(toUserThick(iv)))));
+                const closestThick = thickOptsIn.reduce((a, b) => Math.abs(b - item.thickIn) < Math.abs(a - item.thickIn) ? b : a, thickOptsIn[0]);
+                const thSel = selectBox(
+                  thickOptsIn.map((iv) => [String(iv), fmtThick(toUserThick(iv))]),
+                  String(closestThick),
+                  (v) => { item.thickIn = Number(v); });
                 row.append(el('div', { class: 'field' }, el('label', {}, 'Thickness'), thSel));
               }
             } else if (item.meat === 'Custom') {

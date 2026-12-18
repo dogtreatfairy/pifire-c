@@ -331,7 +331,7 @@ small, .muted { color: var(--muted); }
 .field label { font-size: var(--fs-md); font-weight: 500; }
 .field .help { font-size: var(--fs-xs); color: var(--muted); }
 .field input:not([type="checkbox"]), .field select, .field textarea {
-  font: inherit; color: var(--text); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 10px 12px; width: 100%;
+  font: inherit; font-size: max(16px, 1rem); color: var(--text); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 10px 12px; width: 100%;
 }
 .field input:focus-visible, .field select:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
 .field input:user-invalid { border-color: var(--danger); }
@@ -812,7 +812,7 @@ legend { font-weight: 600; margin-bottom: 6px; }
 .rule-preview .pv-title { font-weight: 700; font-size: var(--fs-md); }
 .rule-preview .pv-body { color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; }
 .rule-preview .meta { font-size: var(--fs-xs); color: var(--muted); margin-top: 6px; }
-.rule-edit textarea { width: 100%; box-sizing: border-box; font: inherit; background: var(--surface2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; }
+.rule-edit textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: max(16px, 1rem); background: var(--surface2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; }
 
 /* Every disclosure in the app looks like a disclosure in this app.
  *
@@ -1455,7 +1455,7 @@ main.view:has(> .screen-actions) { padding-bottom: calc(var(--tab-h) + env(safe-
 .custom-target .ct-row { display: grid; grid-template-columns: 1fr 1.4fr; gap: var(--sp-2); }
 .custom-target .field { display: flex; flex-direction: column; gap: 4px; margin: 0; min-width: 0; padding: 0; border-top: 0; }
 .custom-target .field span { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
-.custom-target input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; color: var(--text); font: inherit; font-size: var(--fs-md); }
+.custom-target input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; color: var(--text); font: inherit; font-size: max(16px, 1rem); }
 .tsteps .ios-list { margin-bottom: 4px; }
 .chip-btn { min-width: 0; border: 1px solid var(--line); background: transparent; border-radius: var(--r-pill); padding: 7px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip-btn.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -3205,18 +3205,40 @@ form > .field:first-child, form > .toggle:first-child {
 .field input:not([type="checkbox"]),
 .field select,
 .field textarea,
+.ui-select,
 .ios-list .row select,
 .ios-list .row .row-input {
-  background: var(--bg);
+  background-color: var(--bg);
   border: 1px solid var(--line2);
   border-radius: var(--r-md);
   color: var(--text);
-  font-size: 14px;
+  font-size: max(16px, 1rem);
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.field select,
+.ui-select,
+.ios-list .row select {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: var(--h-field);
+  padding: 0 34px 0 12px;
+  line-height: normal;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239A938D' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 16px 16px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: pointer;
 }
 .field input:not([type="checkbox"]):focus,
 .field select:focus,
 .field textarea:focus,
+.ui-select:focus,
+.ios-list .row select:focus,
 .ios-list .row .row-input:focus {
   outline: none;
   border-color: var(--accent);
@@ -4576,4 +4598,291 @@ form > .field:first-child, form > .toggle:first-child {
   margin: 0 !important;
   padding: 0 !important;
   border: 0 !important;
+}
+.cg-tl-wrap {
+  margin-top: 14px;
+}
+.cg-ha-flow {
+  display: flex;
+  flex-direction: column;
+}
+.cg-ha-step {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.cg-ha-step:not(.last) {
+  padding-bottom: 14px;
+}
+.cg-ha-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 0;
+}
+.cg-ha-node {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1.5px solid var(--line2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.cg-ha-node.mode {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.cg-ha-line {
+  width: 2px;
+  flex: 1 1 auto;
+  margin-top: 4px;
+  margin-bottom: -10px;
+  background: var(--line2);
+  border-radius: 1px;
+}
+.cg-tl-card {
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  overflow: hidden;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.cg-tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px !important;
+  cursor: pointer;
+}
+.cg-tl-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cg-tl-foot .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cg-tl-foot .btn .ic {
+  width: 14px;
+  height: 14px;
+}
+.cg-tl-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cg-tl-main {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-tl-sub {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-tl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-top: 1px solid var(--line);
+}
+.cg-tl-body > .field,
+.cg-ha-grid > .field,
+.cg-ha-sub-body > .field {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.cg-tl-body > .toggle,
+.cg-tl-actions > .toggle {
+  margin: 0;
+  padding: 2px 0 0;
+  border: 0;
+}
+.cg-tl-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.cg-tl-actions > .field {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.cg-tl-sec-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-ha-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.cg-ha-tiles.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cg-cond-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cg-cond-root > .field,
+.cg-cond-box > .field {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.cg-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cg-node-head > .ui-select {
+  flex: 1 1 auto;
+}
+.cg-grp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line2);
+}
+.cg-grp-sep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cg-grp-sep::before,
+.cg-grp-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.cg-grp-op {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--accent-ink);
+}
+.cg-cond-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.cg-cond-box.grp {
+  background: color-mix(in oklab, var(--surface2) 45%, var(--bg));
+}
+.cg-cond-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: var(--h-field);
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+.cg-cond-rm .ic { width: 15px; height: 15px; }
+.cg-add-cond {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cg-add-cond .ic { width: 14px; height: 14px; }
+.cg-ha-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 9px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.cg-ha-tile .ic { width: 16px; height: 16px; }
+.cg-ha-tile.on {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  color: var(--text);
+}
+.cg-ha-tile.on .ic { color: var(--accent-ink); }
+.cg-ha-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  gap: 8px;
+}
+.cg-ha-grid .ui-select {
+  padding: 0 28px 0 10px;
+  background-position: right 8px center;
+}
+.cg-ha-sub {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.cg-ha-sub > summary {
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cg-ha-sub-body {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+/* Prevent iOS Safari / mobile browser auto-zoom when focusing inputs/selects (< 16px)
+   and prevent double-tap zoom on buttons/controls. */
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+  font-size: max(16px, 1rem);
+}
+html, body, button, a, input, select, textarea, summary, label {
+  touch-action: manipulation;
 }

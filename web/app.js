@@ -951,6 +951,16 @@ export function segmented(options, value, onchange, { hug = false } = {}) {
   return wrap;
 }
 
+/* Shared design-system dropdown control: consistent height, padding, 16px+ mobile font,
+   and crisp right-aligned chevron across every page. */
+export function selectBox(options, value, onchange, extra = {}) {
+  return el('select', {
+    ...extra,
+    class: `ui-select${extra.class ? ` ${extra.class}` : ''}`,
+    onchange: (e) => onchange?.(e.target.value, e),
+  }, options.map(([v, label]) => el('option', { value: v, selected: String(v) === String(value) }, label)));
+}
+
 // ---------- iOS-style grouped list: [icon tile][title / subtitle][chevron] ----------
 export function listGroup(title, rows, footer) {
   const list = el('div', { class: 'ios-list' }, ...rows.filter(Boolean).map((r) => {
