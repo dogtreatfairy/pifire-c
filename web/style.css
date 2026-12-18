@@ -4540,3 +4540,40 @@ form > .field:first-child, form > .toggle:first-child {
   flex-wrap: wrap;
   gap: 5px;
 }
+.cg-rec-presets .cg-sr-btn {
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 30px;
+  cursor: pointer;
+}
+.cg-rec-presets .cg-sr-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.cg-run-probes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cg-run-probe.on {
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--line));
+}
+.cg-run-probe-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.cg-run-probe-fields .field {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}

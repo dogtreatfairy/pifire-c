@@ -132,10 +132,12 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		/* A recipe step, asked about while it is running. These only exist inside the facts a step
 		 * is evaluated against, which is why they are not in the status the UI receives. */
 		{ "step", "elapsed", "step.elapsed" },
+		{ "step", "pit_temp", "step.pit_temp" },
 		{ "step", "food_max", "step.food_max" }, { "step", "food_min", "step.food_min" },
 		{ "step", "food_rested", "step.food_rested" },
 		{ "step", "food_avg", "step.food_avg" }, { "step", "food_battery", "step.food_battery" },
 		{ "step", "food_eta", "step.food_eta" },
+		{ "step", "all_probes_done", "step.all_probes_done" }, { "step", "any_probe_done", "step.any_probe_done" },
 		{ "step", "prompt", "step.prompt" }, { "step", "lid", "step.lid" },
 	};
 	if (!strcmp(domain, "grill") && (!strcmp(trait, "temp") || !strcmp(trait, "over"))) {
@@ -915,12 +917,15 @@ static const struct trait_def TRAIT_TABLE[] = {
 		 * "Rested" is the hottest one plus the climb it will still do off the heat, so a step that
 		 * ends at 205 rested ends where the meat finishes rather than where it came off. */
 		{ "step", "elapsed", "duration", "s", "Time In This Step", false },
+		{ "step", "pit_temp", "temperature", "deg", "Pit Temperature", false },
 		{ "step", "food_max", "temperature", "deg", "Hottest Food Probe", false },
 		{ "step", "food_min", "temperature", "deg", "Coolest Food Probe", false },
 		{ "step", "food_rested", "temperature", "deg", "Hottest Food Probe, Rested", false },
 		{ "step", "food_avg", "temperature", "deg", "Average Food Probe", false },
 		{ "step", "food_battery", "percent", "%", "Lowest Food Probe Battery", false },
 		{ "step", "food_eta", "duration", "s", "Soonest Food Probe To Its Target", false },
+		{ "step", "all_probes_done", "bool", "", "All Selected Probes Reached Target", false },
+		{ "step", "any_probe_done", "bool", "", "Any Selected Probe Reached Target", false },
 		{ "step", "prompt", "bool", "", "You Confirmed", false },
 		{ "step", "lid", "bool", "", "Lid Opened", false },
 	

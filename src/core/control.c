@@ -874,13 +874,13 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
  * the coolest, and the hottest plus the climb it will still do once it is off the heat. Any one of
  * them getting there is the hottest; all of them is the coolest; where the meat finishes rather
  * than where it came off is the rested one. NAN when nothing is in the meat. */
-typedef struct { double hi, lo, avg, rested, battery, eta; } food_stats;
+typedef struct { double hi, lo, avg, rested, battery, eta; bool all_done, any_done; } food_stats;
 
 static food_stats food_numbers(pf_control *c)
 {
-	food_stats f = { NAN, NAN, NAN, NAN, NAN, -1 };
+	food_stats f = { NAN, NAN, NAN, NAN, NAN, -1, false, false };
 	double sum = 0, rate_at_hi = 0;
-	int n = 0;
+	int n = 0, targeted = 0, reached = 0;
 	for (int i = 0; i < c->sensors.n; i++) {
 		const pf_probe_reading *p = &c->sensors.p[i];
 		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use) continue;
@@ -889,12 +889,17 @@ static food_stats food_numbers(pf_control *c)
 		if (p->wireless && p->battery >= 0 && (isnan(f.battery) || p->battery < f.battery)) f.battery = p->battery;
 		const pf_notify_probe *np = pf_notify_find(&c->notify, p->label);
 		if (np && np->eta_s >= 0 && (f.eta < 0 || np->eta_s < f.eta)) f.eta = np->eta_s;
+		if (np && np->target_c > 0) {
+			targeted++;
+			if (np->reached || (p->valid && p->temp_c >= np->target_c)) reached++;
+		}
 		if (!p->valid) continue;
 		if (isnan(f.hi) || p->temp_c > f.hi) { f.hi = p->temp_c; rate_at_hi = pf_notify_probe_rate(&c->notify, p->label); }
 		if (isnan(f.lo) || p->temp_c < f.lo) f.lo = p->temp_c;
 		sum += p->temp_c; n++;
 	}
 	if (n) { f.avg = sum / n; f.rested = f.hi + pf_carryover_c(rate_at_hi); }
+	if (targeted > 0) { f.all_done = (reached == targeted); f.any_done = (reached > 0); }
 	return f;
 }
 
@@ -950,12 +955,15 @@ static cJSON *step_facts(pf_control *c, double now, bool as_if_answered)
 	food_stats f = food_numbers(c);
 	cJSON *st = cJSON_AddObjectToObject(o, "step");
 	cJSON_AddNumberToObject(st, "elapsed", step_elapsed(c, now));
+	if (c->pit_valid) cJSON_AddNumberToObject(st, "pit_temp", c->pit_c);
 	if (!isnan(f.hi)) cJSON_AddNumberToObject(st, "food_max", f.hi);
 	if (!isnan(f.lo)) cJSON_AddNumberToObject(st, "food_min", f.lo);
 	if (!isnan(f.avg)) cJSON_AddNumberToObject(st, "food_avg", f.avg);
 	if (!isnan(f.rested)) cJSON_AddNumberToObject(st, "food_rested", f.rested);
 	if (!isnan(f.battery)) cJSON_AddNumberToObject(st, "food_battery", f.battery);
 	if (f.eta >= 0) cJSON_AddNumberToObject(st, "food_eta", f.eta);
+	cJSON_AddBoolToObject(st, "all_probes_done", f.all_done);
+	cJSON_AddBoolToObject(st, "any_probe_done", f.any_done);
 	cJSON_AddBoolToObject(st, "prompt", as_if_answered || c->recipe.prompt_given);
 	cJSON_AddBoolToObject(st, "lid", as_if_answered || c->recipe.lid_seen);
 	return o;
