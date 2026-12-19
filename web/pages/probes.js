@@ -294,10 +294,18 @@ export async function renderProbes(view, opts = {}) {
       return;
     }
 
-    // ---- Zero-scroll Cyber Grills Probes view ----
-    const primaries = shown.filter((p) => p.type === 'Primary');
-    const others = shown.filter((p) => p.type !== 'Primary');
+    // ---- Zero-scroll Cyber Grills Probes view (categorized: Pit, Food, Ambient) ----
+    const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+    const sortP = (arr) => [...arr].sort((a, b) => natCmp(a.name, b.name) || natCmp(a.label, b.label));
+    const primaries = sortP(shown.filter((p) => p.type === 'Primary'));
+    const foods = sortP(shown.filter((p) => (p.type || 'Food') === 'Food'));
+    const ambients = sortP(shown.filter((p) => p.type === 'Aux'));
 
+    if (primaries.length) {
+      table.append(el('div', { class: 'cg-sec-hdr', style: 'margin-bottom:6px' },
+        el('span', {}, `Pit (${primaries.length})`),
+        hidden.length ? el('span', {}, `${hidden.length} hidden`) : null));
+    }
     for (const p of primaries) {
       const subEl = el('div', { class: 'cg-grill-sub' }, 'Pit temperature');
       const valNum = el('span', {}, '—');
@@ -317,28 +325,26 @@ export async function renderProbes(view, opts = {}) {
       });
     }
 
-    if (others.length) {
-      const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
-      const sortedOthers = [...others].sort((a, b) => natCmp(a.name, b.name) || natCmp(a.label, b.label));
-      const fmtShort = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`; };
-      const vertBatt = (pct) => {
-        const fillH = pct > 0 ? Math.max(1, Math.min(7, Math.round((7 * Math.min(100, pct)) / 100))) : 0;
-        const ns = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(ns, 'svg');
-        svg.setAttribute('viewBox', '0 0 8 13');
-        svg.setAttribute('class', 'cg-vbatt');
-        svg.setAttribute('aria-hidden', 'true');
-        svg.innerHTML = `<rect x="2" y="0" width="4" height="2" fill="currentColor"/><rect x="0.5" y="2.5" width="7" height="10" fill="none" stroke="currentColor" stroke-width="1"/>${fillH > 0 ? `<rect x="2" y="${4 + (7 - fillH)}" width="4" height="${fillH}" fill="currentColor"/>` : ''}`;
-        return svg;
-      };
+    const fmtShort = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`; };
+    const vertBatt = (pct) => {
+      const fillH = pct > 0 ? Math.max(1, Math.min(7, Math.round((7 * Math.min(100, pct)) / 100))) : 0;
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 8 13');
+      svg.setAttribute('class', 'cg-vbatt');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.innerHTML = `<rect x="2" y="0" width="4" height="2" fill="currentColor"/><rect x="0.5" y="2.5" width="7" height="10" fill="none" stroke="currentColor" stroke-width="1"/>${fillH > 0 ? `<rect x="2" y="${4 + (7 - fillH)}" width="4" height="${fillH}" fill="currentColor"/>` : ''}`;
+      return svg;
+    };
 
-      const hdr = el('div', { class: 'cg-sec-hdr', style: 'margin-top:8px;margin-bottom:6px' },
-        el('span', {}, `Probes (${sortedOthers.length})`),
-        hidden.length ? el('span', {}, `${hidden.length} hidden`) : null);
-      const grid = el('div', { class: `cg-probe-grid${sortedOthers.length === 1 ? ' cols-1' : (sortedOthers.length === 3 || sortedOthers.length >= 5) ? ' cols-3' : ''}` });
+    const renderGroup = (title, list) => {
+      if (!list.length) return;
+      const hdr = el('div', { class: 'cg-sec-hdr', style: 'margin-top:10px;margin-bottom:6px' },
+        el('span', {}, `${title} (${list.length})`));
+      const grid = el('div', { class: `cg-probe-grid${list.length === 1 ? ' cols-1' : (list.length === 3 || list.length >= 5) ? ' cols-3' : ''}` });
       table.append(hdr, grid);
 
-      for (const p of sortedOthers) {
+      for (const p of list) {
         const wireless = isWireless(p.device);
         const nameEl = el('span', { class: 'cg-pname' }, (p.name || '?').toUpperCase());
         const linksSlot = el('span', { class: 'cg-plinks' });
@@ -384,13 +390,17 @@ export async function renderProbes(view, opts = {}) {
           }
 
           const hasBat = wireless && live?.battery != null && live.battery >= 0;
-          const hasEta = !live?.alert && has && !hit && live?.eta_s > 0;
-          const showBat = hasBat && !live?.alert && (!hasEta || showBatPhase);
-          const blKey = live?.alert ? `A:${live.alert}` : showBat ? `B:${live.battery}` : hasEta ? `E:${fmtShort(live.eta_s)}` : '';
+          const restLbl = live?.resting
+            ? (live.rest_done ? 'REST DONE' : live.rest_remaining_s > 0 ? `REST ${fmtShort(live.rest_remaining_s)}` : 'RESTING')
+            : '';
+          const hasEta = !live?.alert && !live?.resting && has && !hit && live?.eta_s > 0;
+          const showBat = hasBat && !live?.alert && !live?.resting && (!hasEta || showBatPhase);
+          const blKey = restLbl ? `R:${restLbl}` : live?.alert ? `A:${live.alert}` : showBat ? `B:${live.battery}` : hasEta ? `E:${fmtShort(live.eta_s)}` : '';
           if (blEl.dataset.k !== blKey) {
             blEl.dataset.k = blKey;
             blEl.className = `cg-pbl${showBat ? (live.battery <= 20 ? ' crit' : ' bat') : ''}`;
-            if (live?.alert) blEl.replaceChildren(document.createTextNode(live.alert.toUpperCase()));
+            if (restLbl) blEl.replaceChildren(document.createTextNode(restLbl));
+            else if (live?.alert) blEl.replaceChildren(document.createTextNode(live.alert.toUpperCase()));
             else if (showBat) blEl.replaceChildren(vertBatt(live.battery), document.createTextNode(`${live.battery}%`));
             else if (hasEta) blEl.replaceChildren(document.createTextNode(fmtShort(live.eta_s)));
             else blEl.replaceChildren();
@@ -398,7 +408,10 @@ export async function renderProbes(view, opts = {}) {
           brEl.textContent = has ? `${fmtTemp(live.target)}` : '';
         });
       }
-    }
+    };
+
+    renderGroup('Food', foods);
+    renderGroup('Ambient', ambients);
 
     if (!map.probe_info.length) table.append(el('p', { class: 'help' }, 'No Probes'));
     else if (!shown.length) table.append(el('p', { class: 'help' }, 'No probes selected in Filter.'));

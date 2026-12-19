@@ -1507,11 +1507,11 @@ static void test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors(
 	double flank_intense = pf_carryover_physics_c(pf_f_to_c(115), pf_f_to_c(380), pf_f_to_c(380), 16.0 * 5.0 / 9.0 / 60.0, "Beef", "Rare", 21.6, false);
 	TEST_ASSERT_TRUE_MESSAGE(flank_intense > flank_gentle, "with cut thickness known, faster climb rate means higher surface heat flux -> greater carryover");
 
-	/* 3. USDA FSIS Appendix A pasteurization pull floors */
-	TEST_ASSERT_DOUBLE_WITHIN(0.1, 150.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Chicken", "Juicy breast", pf_f_to_c(155))));
-	TEST_ASSERT_DOUBLE_WITHIN(0.1, 155.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Chicken", "Classic breast", pf_f_to_c(165))));
-	TEST_ASSERT_DOUBLE_WITHIN(0.1, 155.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Turkey", "Whole bird", pf_f_to_c(165))));
-	TEST_ASSERT_DOUBLE_WITHIN(0.1, 152.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Sausage", "Cooked through", pf_f_to_c(160))));
+	/* 3. Poultry and ground/sausage meats must always use remove-at temperature (never pull early for carryover) */
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 155.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Chicken", "Juicy breast", pf_f_to_c(155))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 165.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Chicken", "Classic breast", pf_f_to_c(165))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 165.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Turkey", "Whole bird", pf_f_to_c(165))));
+	TEST_ASSERT_DOUBLE_WITHIN(0.1, 160.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Sausage", "Cooked through", pf_f_to_c(160))));
 	TEST_ASSERT_DOUBLE_WITHIN(0.1, 135.0, pf_c_to_f(pf_notify_safe_pull_floor_c("Pork", "Chops and loin", pf_f_to_c(145))));
 
 	/* 4. Wireless companion ambient depressed by evaporative steam (230 F) while pit RTD is 385 F:

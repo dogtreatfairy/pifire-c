@@ -19,6 +19,7 @@ typedef enum {
 	PF_CMD_CLEAR_ERROR,
 	PF_CMD_NOTIFY_TARGET,  /* str = probe label, num = target (user units, 0 clears), aux = after-action */
 	PF_CMD_NOTIFY_LIMITS,  /* str = label, num = high, num2 = low (user units, 0 = off) */
+	PF_CMD_PROBE_REST,     /* str = label, flag = true to enter rest phase, false to end rest */
 	PF_CMD_TIMER_START,    /* num = seconds, aux = after-action */
 	PF_CMD_TIMER_PAUSE,
 	PF_CMD_TIMER_RESUME,
@@ -56,6 +57,7 @@ typedef struct {
 	char meat[24], done[24];   /* PF_CMD_NOTIFY_TARGET: what the target is for, e.g. Beef, Medium rare */
 	double thickness;          /* PF_CMD_NOTIFY_TARGET: cut thickness in user units (in for F, cm for C; 0 = preset default) */
 	bool rest_insulated;       /* PF_CMD_NOTIFY_TARGET: true = foil/cooler insulated rest, false = open board */
+	int rest_min;              /* PF_CMD_NOTIFY_TARGET: resting duration in minutes (0 = none) */
 } pf_cmd;
 
 void pf_cmdq_init(void);

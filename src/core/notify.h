@@ -44,6 +44,10 @@ typedef struct {
 	double amb_on; bool removed; int removed_n;
 	double thickness_mm;     /* full cut thickness in mm (0 = smart preset default) */
 	bool rest_insulated;     /* true = foil/cooler insulated rest, false = open board */
+	int rest_min;            /* configured rest duration in minutes (0 = none) */
+	bool resting;            /* true once removed from heat (auto ambient drop or manual) */
+	bool rest_done;          /* true once rest timer completes */
+	double rest_end_t;       /* monotonic timestamp when rest completes (0 = untimed rest) */
 	/* 8-node 1D radial finite-volume transient heat + wet-bulb moisture observer */
 	double pde_T[8];
 	double pde_w;
@@ -100,6 +104,8 @@ int  pf_notify_set_target(pf_notify *n, const char *label, double target_c, int 
 void pf_notify_set_target_note(pf_notify *n, const char *label, const char *meat, const char *done, double finish_c);
 /* Optional cut thickness in mm (0 = smart preset default) and resting style (true = foil/cooler). */
 void pf_notify_set_target_opts(pf_notify *n, const char *label, double thickness_mm, bool rest_insulated);
+void pf_notify_set_rest_min(pf_notify *n, const char *label, int rest_min);
+int  pf_notify_set_resting(pf_notify *n, const char *label, bool start, double now);
 double pf_notify_default_thickness_mm(const char *meat, const char *done);
 /* USDA FSIS Appendix A minimum safe pull temperature (C) for poultry, ground/comminuted meats & pork. */
 double pf_notify_safe_pull_floor_c(const char *meat, const char *done, double rest_c);

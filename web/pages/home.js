@@ -122,7 +122,7 @@ function probeCard(label) {
   c.tempVal = el('div', { class: 'cg-ptemp' }, '--');
   c.bl = el('span', { class: 'cg-pbl' });
   c.br = el('span', { class: 'cg-pbr' });
-  c.root = el('button', { class: 'cg-pcard', type: 'button', onclick: () => openProbe(label) },
+  c.root = el('button', { class: 'cg-pcard', type: 'button', onclick: () => openProbe(label, { returnOnSet: true }) },
     el('div', { class: 'cg-pcard-head' }, c.name, c.links),
     c.tempVal,
     el('div', { class: 'cg-pfoot' }, c.bl, c.br));
@@ -150,15 +150,20 @@ function updateProbeCard(c, p, showBatPhase = false) {
   /* Center: big centered reading (matches grill display) */
   setText(c.tempVal, p.valid ? fmtTemp(p.temp) : '--');
 
-  /* Bottom-left: alert > cycling ETA / vertical battery every 4s */
+  /* Bottom-left: resting > alert > cycling ETA / vertical battery every 4s */
   const hasBat = p.wireless && p.battery != null && p.battery >= 0;
-  const hasEta = !p.alert && has && !hit && p.eta_s > 0;
-  const showBat = hasBat && !p.alert && (!hasEta || showBatPhase);
-  const blKey = p.alert ? `A:${p.alert}` : showBat ? `B:${p.battery}` : hasEta ? `E:${fmtShortEta(p.eta_s)}` : '';
+  const restLbl = p.resting
+    ? (p.rest_done ? 'REST DONE' : p.rest_remaining_s > 0 ? `REST ${fmtShortEta(p.rest_remaining_s)}` : 'RESTING')
+    : '';
+  const hasEta = !p.alert && !p.resting && has && !hit && p.eta_s > 0;
+  const showBat = hasBat && !p.alert && !p.resting && (!hasEta || showBatPhase);
+  const blKey = restLbl ? `R:${restLbl}` : p.alert ? `A:${p.alert}` : showBat ? `B:${p.battery}` : hasEta ? `E:${fmtShortEta(p.eta_s)}` : '';
   if (c.bl.dataset.k !== blKey) {
     c.bl.dataset.k = blKey;
     c.bl.className = `cg-pbl${showBat ? (p.battery <= 20 ? ' crit' : ' bat') : ''}`;
-    if (p.alert) {
+    if (restLbl) {
+      c.bl.replaceChildren(document.createTextNode(restLbl));
+    } else if (p.alert) {
       c.bl.replaceChildren(document.createTextNode(p.alert.toUpperCase()));
     } else if (showBat) {
       c.bl.replaceChildren(vertBattSvg(p.battery), document.createTextNode(`${p.battery}%`));
@@ -531,7 +536,7 @@ export function renderHome(view) {
       vCls = 'cg-sp-val plain';
       vClick = () => pmodePicker(s);
     } else if (s.mode === 'Startup' || s.mode === 'Relight') {
-      mTxt = s.mode;
+      mTxt = s.mode === 'Startup' && s.smart_start?.proven ? 'Start 2/2' : s.mode;
       vTxt = modeRemTop > 0 ? fmtClk(modeRemTop) : (sp > 0 ? `${fmtTemp(sp)}` : '');
       vCls = modeRemTop > 0 ? 'cg-sp-val plain' : 'cg-sp-val';
     } else if (s.mode === 'Shutdown') {

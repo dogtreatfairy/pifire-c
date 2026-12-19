@@ -299,9 +299,9 @@ int pf_safety_tick(pf_control *c, double now)
 	if ((m == PF_MODE_SMOKE || m == PF_MODE_HOLD) && c->pit_valid) {
 		bool hold = m == PF_MODE_HOLD;
 		double work = hold ? c->setpoint_c : cfg->smoke_min_c;
-		/* the lid for as long as a cook at the meat plausibly takes, as the notifications allow it:
-		 * a fall that is still going after that is not the lid */
-		bool lid = c->lid_open || (c->lid_event && now - c->lid_event_t < LID_ALLOW_S);
+		/* the lid (and the gentle recovery right after it) for as long as a cook at the meat
+		 * plausibly takes: a fall that is still going after that is not the lid */
+		bool lid = c->lid_open || c->lid_recovering || (c->lid_event && now - c->lid_event_t < LID_ALLOW_S);
 		bool paused = lid || c->autotune.active;
 
 		/* a set point lowered below the pit starts a coast */
@@ -325,6 +325,12 @@ int pf_safety_tick(pf_control *c, double now)
 			s->progress_c = c->pit_c;
 			s->progress_t = now;
 			s->fall_since = 0;
+			/* Anchor peak to the current pit during lid open/recovery so flame-out supervision
+			 * resumes from the post-lid temperature instead of immediately tripping against the
+			 * pre-lid peak before the pit finishes climbing back to setpoint. */
+			if (lid && !(hold ? c->target_reached : s->reached)) {
+				s->peak_c = isfinite(s->fire_c) ? s->fire_c : c->pit_c;
+			}
 		} else {
 			/* The fire is judged on the pit filtered over half a minute, and the peak is that filtered
 			 * pit's. A fresh fire flares: on this grill the raw pit went 183, 202, 227, 178 F in ten

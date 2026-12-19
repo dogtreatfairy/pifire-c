@@ -323,7 +323,13 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 			cJSON_AddNumberToObject(po, "thickness", th_u);
 		}
 		if (s->notify[i].rest_insulated) cJSON_AddBoolToObject(po, "rest_insulated", true);
-		if (s->notify[i].resting) { cJSON_AddBoolToObject(po, "resting", true); cJSON_AddNumberToObject(po, "rest_peak", r1(conv(s->notify[i].rest_peak_c, units))); }
+		if (s->notify[i].rest_min > 0) cJSON_AddNumberToObject(po, "rest_min", s->notify[i].rest_min);
+		if (s->notify[i].resting) {
+			cJSON_AddBoolToObject(po, "resting", true);
+			if (s->notify[i].rest_done) cJSON_AddBoolToObject(po, "rest_done", true);
+			if (s->notify[i].rest_remaining_s >= 0) cJSON_AddNumberToObject(po, "rest_remaining_s", round(s->notify[i].rest_remaining_s));
+			if (s->notify[i].rest_peak_c > 0) cJSON_AddNumberToObject(po, "rest_peak", r1(conv(s->notify[i].rest_peak_c, units)));
+		}
 		cJSON_AddNumberToObject(po, "eta_s", s->notify[i].eta_s);
 		cJSON_AddNumberToObject(po, "eta_step_s", s->notify[i].eta_step_s);
 		if (s->notify[i].next_step[0]) cJSON_AddStringToObject(po, "next_step", s->notify[i].next_step);

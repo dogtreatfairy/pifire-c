@@ -697,7 +697,7 @@ enum { DB_FOCUS_NONE = 0, DB_FOCUS_SETPOINT, DB_FOCUS_HOPPER };
 static int g_hop_h;
 static int g_sp_h;   /* the set point, or Smoke's P-mode: whatever a press there changes */
 
-static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, const char *mode, const char *units, int x, int y, int w, int h, bool compact, int focus)
+static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, const char *mode, const char *units, bool blink, int x, int y, int w, int h, bool compact, int focus)
 {
 	(void)focus;
 	(void)primary;
@@ -726,6 +726,8 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 	uint16_t mcol = g->th.text;
 	uint16_t vcol = g->th.text;
 
+	bool trans_mode = false;
+	uint16_t trans_fill = g->th.accent;
 	if (!strcmp(mode, "Hold") && sp > 0) {
 		snprintf(mstr, sizeof mstr, "Hold");
 		snprintf(vstr, sizeof vstr, "%.0f", sp);
@@ -735,14 +737,22 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 		snprintf(mstr, sizeof mstr, "Smoke");
 		snprintf(vstr, sizeof vstr, "P-%d", pf_set_int("cycle_data.PMode", 2) % 100);
 	} else if (!strcmp(mode, "Startup") || !strcmp(mode, "Relight")) {
-		snprintf(mstr, sizeof mstr, "%s", !strcmp(mode, "Relight") ? "Relight" : "Startup");
+		bool proven = pf_json_bool((cJSON *)s, "smart_start.proven", false);
+		if (!strcmp(mode, "Relight")) snprintf(mstr, sizeof mstr, "Relight");
+		else snprintf(mstr, sizeof mstr, "%s", proven ? "Start 2/2" : "Startup");
 		if (remaining > 0) fmt_clock(vstr, sizeof vstr, remaining);
+		trans_mode = true;
+		trans_fill = g->th.accent;
 	} else if (!strcmp(mode, "Shutdown")) {
 		snprintf(mstr, sizeof mstr, "Finish");
 		if (remaining > 0) fmt_clock(vstr, sizeof vstr, remaining);
+		trans_mode = true;
+		trans_fill = g->th.info;
 	} else if (!strcmp(mode, "Prime")) {
 		snprintf(mstr, sizeof mstr, "Prime");
 		if (remaining > 0) fmt_clock(vstr, sizeof vstr, remaining);
+		trans_mode = true;
+		trans_fill = g->th.accent;
 	} else if (!strcmp(mode, "Error")) {
 		snprintf(mstr, sizeof mstr, "%.10s", pf_json_str((cJSON *)s, "safety.error_code", "ERROR"));
 		mcol = g->th.danger;
@@ -760,17 +770,26 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 	int mpx = mode_px;
 	while (mpx > 12 && pf_gfx_text_width(B, mpx, mstr) > w - 8) mpx--;
 	mode_h = pf_gfx_line_height(B, mpx);
-	pf_gfx_text_center(g, B, mpx, cx, y + (top_h - mode_h) / 2, mstr, mcol);
+	if (trans_mode && !blink) {
+		pf_gfx_rect(g, x, y, w, top_h, trans_fill);
+		pf_gfx_text_center(g, B, mpx, cx, y + (top_h - mode_h) / 2, mstr, on_fill_text(g, trans_fill));
+	} else {
+		pf_gfx_text_center(g, B, mpx, cx, y + (top_h - mode_h) / 2, mstr, trans_mode ? trans_fill : mcol);
+	}
 
 	bool lid_open = pf_json_bool((cJSON *)s, "lid_open", false);
 	bool lid_rec = pf_json_bool((cJSON *)s, "lid_recovering", false);
 	if (lid_open || lid_rec) {
 		uint16_t fill = lid_open ? g->th.danger : g->th.info;
 		const char *lbl = lid_open ? "LID OPEN" : "RECOVER";
-		pf_gfx_rect(g, x, bot_y, w, bot_h, fill);
 		int lpx = 18;
 		while (lpx > 12 && pf_gfx_text_width(B, lpx, lbl) > w - 8) lpx--;
-		pf_gfx_text_center(g, B, lpx, cx, bot_y + (bot_h - pf_gfx_line_height(B, lpx)) / 2, lbl, on_fill_text(g, fill));
+		if (!blink) {
+			pf_gfx_rect(g, x, bot_y, w, bot_h, fill);
+			pf_gfx_text_center(g, B, lpx, cx, bot_y + (bot_h - pf_gfx_line_height(B, lpx)) / 2, lbl, on_fill_text(g, fill));
+		} else {
+			pf_gfx_text_center(g, B, lpx, cx, bot_y + (bot_h - pf_gfx_line_height(B, lpx)) / 2, lbl, fill);
+		}
 	} else if (vstr[0]) {
 		int vpx = val_px;
 		while (vpx > 16 && pf_gfx_text_width(B, vpx, vstr) > w - 8) vpx -= 2;
@@ -966,7 +985,7 @@ static void render_main(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 	int x2 = 2 * cw;
 	if (landscape) {
 		pf_gfx_rect(g, x2, mid_top, 1, mid_h, g->th.line);
-		draw_datablock(g, s, primary, mode, units, x2 + 1, mid_top, W - x2 - 1, mid_h, true, DB_FOCUS_NONE);
+		draw_datablock(g, s, primary, mode, units, ui->blink, x2 + 1, mid_top, W - x2 - 1, mid_h, true, DB_FOCUS_NONE);
 		int pit_big = 140;
 		while (pit_big > 60 && pf_gfx_line_height(B, pit_big) > mid_h - 4) pit_big -= 2;
 		int pit_maxw = x2 - 12;
@@ -977,7 +996,7 @@ static void render_main(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 		if (nf == 0) pf_gfx_text(g, R, 16, 8, top + 22, "No food probes enabled", g->th.muted);
 	} else {
 		draw_pit(g, primary, units, mode, W / 2, mid_top + 8, 128, W - 16, false);
-		draw_datablock(g, s, primary, mode, units, 0, 178, W, top - 179, false, DB_FOCUS_NONE);
+		draw_datablock(g, s, primary, mode, units, ui->blink, 0, 178, W, top - 179, false, DB_FOCUS_NONE);
 	}
 	/* Squared-off uniform 3-slot probe table along the bottom */
 	int table_h = H - top;

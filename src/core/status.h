@@ -61,7 +61,10 @@ typedef struct {
 		double rest_c;             /* a rest-to target: the rest wanted; target is then the moving take-off */
 		double thickness_mm;       /* full cut thickness in mm (0 = default) */
 		bool rest_insulated;       /* true = foil/cooler insulated rest */
-		bool resting;              /* off the heat, by its ambient sensor, and being watched through the rest */
+		int rest_min;              /* configured rest time in minutes (0 = untimed) */
+		bool resting;              /* off the heat (auto ambient drop or manual), in rest phase */
+		bool rest_done;            /* rest timer completed */
+		double rest_remaining_s;   /* seconds remaining in rest timer (-1 if untimed) */
 		double rest_peak_c;
 		/* the named temperatures on the way to the target, and what each has already said */
 		int nsteps; struct { char name[24]; double temp_c; bool fired; } steps[PF_MAX_STEPS];

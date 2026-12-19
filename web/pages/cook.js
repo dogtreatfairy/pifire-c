@@ -24,44 +24,44 @@ import { buildDock } from './home.js';
  * Ribs, Crispy Wings). `thick` is the default full cut thickness in inches for the thickness prompt. */
 const PRESETS = {
   Beef: [
-    { name: 'Rare', desc: 'Cool red center', to: 125, carry: 10, thick: 1.0, steps: [['Flip', 100]] },
-    { name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 10, thick: 1.25, steps: [['Flip', 110]] },
-    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 9, thick: 1.25, steps: [['Flip', 120]] },
-    { name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 8, thick: 1.25, steps: [['Flip', 130]] },
-    { name: 'Well done', desc: 'Cooked through', to: 165, carry: 7, thick: 1.25, steps: [['Flip', 140]] },
+    { name: 'Rare', desc: 'Cool red center', to: 125, carry: 10, restType: 'rest_to', restMin: 5, thick: 1.0, steps: [['Flip', 100]] },
+    { name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 10, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 110]] },
+    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 9, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
+    { name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 8, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 130]] },
+    { name: 'Well done', desc: 'Cooked through', to: 165, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 140]] },
   ],
   Brisket: [
-    { name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, thick: 3.25, steps: [['Spritz', 150]] },
-    { name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, thick: 3.25, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, restType: 'remove_at', restMin: 0, thick: 3.25, steps: [['Spritz', 150]] },
+    { name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, restType: 'remove_at', restMin: 60, thick: 3.25, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Pork: [
-    { name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 6, thick: 1.25, steps: [['Flip', 120]] },
-    { name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, thick: 4.5, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 6, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
+    { name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, restType: 'remove_at', restMin: 30, thick: 4.5, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Ribs: [
-    { name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
-    { name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, restType: 'remove_at', restMin: 15, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
+    { name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, restType: 'remove_at', restMin: 15, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Chicken: [
-    { name: 'Juicy breast', desc: 'Pasteurized juicy rest', to: 155, carry: 4, thick: 1.25, steps: [['Flip', 135]] },
-    { name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 5, thick: 1.25, steps: [['Flip', 145]] },
-    { name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 5, thick: 1.0, steps: [['Flip', 155]] },
-    { name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, thick: 0.75, steps: [['Flip', 155]] },
+    { name: 'Juicy breast', desc: 'Remove at 155°F · juicy white meat', to: 155, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 135]] },
+    { name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 145]] },
+    { name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.0, steps: [['Flip', 155]] },
+    { name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, restType: 'remove_at', restMin: 5, thick: 0.75, steps: [['Flip', 155]] },
   ],
   Turkey: [
-    { name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 6, thick: 2.5, steps: [['Baste', 140]] },
-    { name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 8, thick: 3.0, steps: [['Baste', 145]] },
+    { name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 0, restType: 'remove_at', restMin: 15, thick: 2.5, steps: [['Baste', 140]] },
+    { name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 0, restType: 'remove_at', restMin: 20, thick: 3.0, steps: [['Baste', 145]] },
   ],
   Lamb: [
-    { name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 7, thick: 1.25, steps: [['Flip', 110]] },
-    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 7, thick: 1.25, steps: [['Flip', 120]] },
+    { name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 110]] },
+    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
   ],
   Fish: [
-    { name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 6, thick: 1.0, steps: [] },
-    { name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 5, thick: 1.0, steps: [] },
+    { name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 5, restType: 'rest_to', restMin: 3, thick: 1.0, steps: [] },
+    { name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 0, restType: 'remove_at', restMin: 3, thick: 1.0, steps: [] },
   ],
   Sausage: [
-    { name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 6, thick: 1.25, steps: [['Flip', 140]] },
+    { name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 140]] },
   ],
 };
 const DONENESS_SWATCH = {
@@ -80,34 +80,25 @@ const fmtThick = (v) => (PF.units === 'C' ? `${Number(v.toFixed(1))} cm` : `${Nu
 
 /* Prompts for Cut Thickness (and optional Open Board vs Foil/Cooler resting method) so the 1D
  * radial heat-transfer & wet-bulb model knows exact cut geometry from the very first second. */
-export async function promptCutOptions(q, { title, defaultIn = 1.25, isRest = true } = {}) {
+export async function promptCutOptions(q, { title, defaultTemp = 0, defaultIn = 1.25, isRest = true, restMin = 5 } = {}) {
   return dialog((close) => {
     const isC = PF.units === 'C';
+    const u = degUnit();
     const tu = thickUnit();
     const step = isC ? 0.5 : 0.25;
     const minT = isC ? 1.0 : 0.25;
     const maxT = isC ? 18.0 : 7.0;
     const initVal = q?.thickness > 0 ? q.thickness : toUserThick(defaultIn);
+    let targetMode = isRest ? 'rest_to' : 'remove_at';
     let restKind = q?.rest_insulated ? 'foil' : 'board';
 
-    const st = PF.status || {};
-    const pitP = (st.probes || []).find((x) => x.role === 'Primary' && x.valid);
-    const holdLike = st.mode === 'Hold' || ((st.mode === 'Startup' || st.mode === 'Relight') && st.next_mode === 'Hold');
-    const sp = holdLike && st.setpoint > 0 ? st.setpoint : 0;
-    const amb = q?.ambient?.valid ? q.ambient.temp : 0;
-    const effCook = Math.max(sp, pitP ? pitP.temp : 0, amb || 0);
-    const searThresh = isC ? 177 : 350;
-    const heatNote = effCook >= searThresh
-      ? `Sear heat (>${searThresh}${degUnit()}) · Steep outer gradient & larger carryover`
-      : effCook > 0
-        ? `Pit ~${Math.round(effCook)}${degUnit()} · Dynamic 1D heat & wet-bulb model`
-        : 'Dynamic 1D heat & wet-bulb carryover model';
-
+    const tempIn = el('input', { type: 'text', inputmode: 'decimal', value: String(Math.round(defaultTemp || (isC ? 57 : 135))), 'aria-label': `Cook temperature (${u})` });
+    const restIn = el('input', { type: 'text', inputmode: 'numeric', value: String(restMin ?? 5), 'aria-label': 'Rest time (minutes)' });
     const tv = el('input', { type: 'text', inputmode: 'decimal', value: String(initVal), 'aria-label': `Cut thickness (${tu})` });
     const chipsWrap = el('div', { class: 'presets', style: 'margin:8px 0 4px' });
     const presets = isC
       ? [[1.5, '1.5 cm'], [2.0, '2 cm'], [2.5, '2.5 cm'], [3.0, '3 cm'], [4.0, '4 cm'], [5.0, '5 cm'], [7.5, '7.5 cm'], [11.5, '11.5 cm']]
-      : [[0.5, '0.5" Thin'], [0.75, '0.75" Flank'], [1.0, '1"'], [1.25, '1.25"'], [1.5, '1.5"'], [2.0, '2"'], [3.0, '3" Roast'], [4.5, '4.5" Large']];
+      : [[0.5, '0.5"'], [0.75, '0.75"'], [1.0, '1"'], [1.25, '1.25"'], [1.5, '1.5"'], [2.0, '2"'], [3.0, '3"'], [4.5, '4.5"']];
 
     const syncChips = () => {
       const cur = parseFloat(tv.value);
@@ -130,31 +121,52 @@ export async function promptCutOptions(q, { title, defaultIn = 1.25, isRest = tr
     };
     syncChips();
 
+    const envField = el('div', { class: 'field', hidden: targetMode !== 'rest_to' },
+      el('label', {}, 'Resting Environment'),
+      segmented([['board', 'Open Board'], ['foil', 'Foil / Cooler']], restKind, (v) => (restKind = v)),
+      el('div', { class: 'help', style: 'margin-top:4px' }, 'Open board vents steam; foil or cooler traps heat and pulls earlier.'));
+
     return el('form', {
       class: 'sheet',
       onsubmit: (e) => {
         e.preventDefault();
+        const tVal = parseFloat(tempIn.value);
+        if (Number.isNaN(tVal) || tVal <= 0) { tempIn.focus(); return; }
         const v = parseFloat(tv.value);
         if (Number.isNaN(v) || v <= 0) { tv.focus(); return; }
-        close({ thickness: Math.min(maxT, Math.max(minT, v)), rest_insulated: isRest && restKind === 'foil' });
+        const rMin = Math.max(0, Math.round(parseFloat(restIn.value) || 0));
+        const useRest = targetMode === 'rest_to';
+        close({
+          targetTemp: Math.round(tVal),
+          isRest: useRest,
+          thickness: Math.min(maxT, Math.max(minT, v)),
+          rest_min: rMin,
+          rest_insulated: useRest && restKind === 'foil',
+        });
       },
     },
       el('div', { class: 'sheet-head' },
         el('div', {},
-          el('h3', {}, title || 'Cut Thickness'),
-          el('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, heatNote))),
-      el('div', { class: 'field', style: 'border-top:0;padding-top:4px' },
+          el('h3', {}, title || 'Cook Target Options'),
+          el('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, 'Auto-filled from preset — customize any value for this cook.'))),
+      el('div', { class: 'cg-ha-grid', style: 'margin-top:4px' },
+        el('div', { class: 'field', style: 'border-top:0;padding:0' }, el('label', {}, `Cook Temp (${u})`), tempIn),
+        el('div', { class: 'field', style: 'border-top:0;padding:0' }, el('label', {}, 'Rest Time (min)'), restIn)),
+      el('div', { class: 'field' },
+        el('label', {}, 'Target Type'),
+        segmented([['rest_to', 'Rest To'], ['remove_at', 'Remove At']], targetMode, (v) => {
+          targetMode = v;
+          envField.hidden = targetMode !== 'rest_to';
+        })),
+      el('div', { class: 'field' },
         el('label', {}, `Cut Thickness (${tu})`),
-        el('div', { class: 'num-input', style: 'margin-top:6px' },
+        el('div', { class: 'num-input', style: 'margin-top:4px' },
           el('button', { class: 'btn', type: 'button', onclick: () => bump(-1) }, '−'),
           tv,
           el('span', { class: 'muted' }, tu),
           el('button', { class: 'btn', type: 'button', onclick: () => bump(+1) }, '+')),
         chipsWrap),
-      isRest ? el('div', { class: 'field' },
-        el('label', {}, 'Resting Environment'),
-        segmented([['board', 'Open Board'], ['foil', 'Foil / Cooler']], restKind, (v) => (restKind = v)),
-        el('div', { class: 'help', style: 'margin-top:6px' }, 'Open board vents steam; foil or cooler traps heat and pulls earlier.')) : null,
+      envField,
       el('div', { class: 'btnrow' },
         el('button', { class: 'btn ghost', type: 'button', onclick: () => close(null) }, 'Cancel'),
         el('button', { class: 'btn primary', type: 'submit' }, 'Set Target')));
@@ -448,9 +460,9 @@ function probeDetailChart(q, histPts) {
 /* Dedicated full-screen Probe Detail & Target view: opens on any probe tap.
    Always shows the probe's live temperature, its chart & prediction curve,
    and asks / lets you pick a culinary or custom target right underneath. */
-export function probeSheet(label) {
+export function probeSheet(label, { returnOnSet = false } = {}) {
   const getQ = () => PF.status?.probes?.find((x) => x.label === label);
-  const backLabel = document.documentElement.dataset.page === 'probes' ? 'Probes' : 'Cook';
+  const backLabel = document.documentElement.dataset.page === 'probes' ? 'Probes' : 'Home';
 
   return pushScreen((close) => {
     const root = el('div', { class: 'cg-pview' });
@@ -508,21 +520,29 @@ export function probeSheet(label) {
       chartSlot.replaceChildren(probeDetailChart(q, histPts));
     };
 
-    const applyPreset = async (q, pull, meat, done, rest, steps, restTo = 0, defaultIn = 1.25) => {
+    const applyPreset = async (q, pull, meat, done, rest, steps, restTo = 0, defaultIn = 1.25, restMin = 5) => {
+      const defTemp = restTo || pull;
       const opts = await promptCutOptions(q, {
-        title: [meat, done || 'Custom', `${restTo || pull}${degUnit()}`].filter(Boolean).join(' · '),
+        title: [meat, done || 'Custom'].filter(Boolean).join(' · '),
+        defaultTemp: defTemp,
         defaultIn,
         isRest: restTo > 0,
+        restMin,
       });
       if (!opts) return;
       const curSteps = steps.map(([n, t]) => ({ name: n, temp: t }));
       await saveProbeSteps(q.label, curSteps);
       await cmd({
         cmd: 'target', label: q.label,
-        ...opts,
-        ...(restTo ? { rest: restTo, after, meat, done } : { target: pull, after, meat, done, finish: rest || 0 }),
+        thickness: opts.thickness,
+        rest_insulated: opts.rest_insulated,
+        rest_min: opts.rest_min,
+        ...(opts.isRest
+          ? { rest: opts.targetTemp, after, meat, done }
+          : { target: opts.targetTemp, after, meat, done, finish: 0 }),
       });
-      toast(`${q.name} → ${done || `${pull}${degUnit()}`}`);
+      toast(`${q.name} → ${done || `${opts.targetTemp}${degUnit()}`}`);
+      if (returnOnSet) { close(); return; }
       showPicker = false;
       setTimeout(() => { drawBody(); drawChart(); }, 250);
     };
@@ -556,9 +576,10 @@ export function probeSheet(label) {
         const readyAt = etaMin > 0 ? fmtTime(Math.round(Date.now() / 60000) * 60 + etaMin * 60) : '';
         if (mode === 'Startup' || mode === 'Relight') {
           const etaTxt = etaMin > 0 ? ` · ${etaLbl} (Est. ${readyAt})` : '';
+          const stageLbl = mode === 'Relight' ? 'Relighting' : (st.smart_start?.proven ? 'Startup 2/2 · Heating' : 'Starting up');
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
-            el('div', {}, el('strong', {}, `${mode === 'Relight' ? 'Relighting' : 'Starting up'}${modeRem > 0 ? ` · ${fmtDur(modeRem)}` : '…'}`),
-              el('div', {}, el('span', {}, `${st.smartstart?.proven ? 'Fire lit · warming up' : 'Starting up'}${etaTxt}`)))));
+            el('div', {}, el('strong', {}, `${stageLbl}${modeRem > 0 ? ` · ${fmtDur(modeRem)}` : '…'}`),
+              el('div', {}, el('span', {}, `${st.smart_start?.proven ? 'Fire lit · climbing to temp' : 'Igniting pellets'}${etaTxt}`)))));
         } else if (mode === 'Hold' && etaMin > 0 && q.valid && curSp - q.temp > (isC ? 3 : 5)) {
           bodySlot.append(el('div', { class: 'cg-pview-prompt' },
             el('div', {}, el('strong', {}, `Heating to ${fmtTemp(curSp)}${u} · ${etaLbl}`),
@@ -603,21 +624,45 @@ export function probeSheet(label) {
           } }, 'Acknowledge')));
       }
 
+      if (q.resting) {
+        const rem = q.rest_remaining_s > 0 ? fmtDur(q.rest_remaining_s) : '';
+        const restHead = q.rest_done ? 'Rest Complete' : rem ? `Resting · ${rem} left` : 'Resting off heat';
+        const restSub = [
+          q.rest_peak > 0 ? `Peak ${fmtTemp(q.rest_peak)}${u}` : null,
+          q.rest > 0 ? `Target ${fmtTemp(q.rest)}${u}` : null,
+        ].filter(Boolean).join(' · ') || 'Monitoring carryover';
+        bodySlot.append(el('div', { class: 'cg-pview-prompt', style: 'border-color:var(--ok)' },
+          el('div', {},
+            el('strong', { style: 'color:var(--ok-ink)' }, restHead),
+            el('div', {}, el('span', {}, restSub))),
+          el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
+            await cmd({ cmd: 'probe_rest', label: q.label, start: false });
+            toast('Rest ended');
+            setTimeout(drawBody, 250);
+          } }, 'Finish Rest')));
+      }
+
       const has = q.target > 0;
       if (!has) {
         bodySlot.append(el('div', { class: 'cg-pview-prompt' },
           el('div', {}, el('strong', {}, 'Set a target for this probe?'), el('div', {}, el('span', {}, 'Pick a cut and doneness below to track progress & ETA.')))));
       } else {
         const cutBits = [
-          q.rest > 0 ? `Pull at ${fmtTemp(q.target)}${u}, rests to ${fmtTemp(q.rest)}${u}` : `Alert at ${fmtTemp(q.target)}${u}`,
+          q.rest > 0 ? `Pull at ${fmtTemp(q.target)}${u}, rests to ${fmtTemp(q.rest)}${u}` : `Remove at ${fmtTemp(q.target)}${u}`,
           q.thickness > 0 ? `${fmtThick(q.thickness)} cut` : null,
+          q.rest_min > 0 ? `${q.rest_min}m rest` : null,
           q.rest > 0 && q.rest_insulated ? 'Foil/cooler' : null,
         ].filter(Boolean).join(' · ');
         bodySlot.append(el('div', { class: 'cg-pview-prompt' },
           el('div', {},
-            el('strong', {}, `${[q.meat, q.done].filter(Boolean).join(' · ') || 'Target'} · ${fmtTemp(q.target)}${u}`),
+            el('strong', {}, `${[q.meat, q.done].filter(Boolean).join(' · ') || 'Target'} · ${fmtTemp(q.rest || q.target)}${u}`),
             el('div', {}, el('span', {}, cutBits))),
-          el('div', { style: 'display:flex;gap:6px;flex:none' },
+          el('div', { style: 'display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end' },
+            !q.resting ? el('button', { class: 'btn sm', type: 'button', onclick: async () => {
+              await cmd({ cmd: 'probe_rest', label: q.label, start: true });
+              toast(`${q.name} resting`);
+              setTimeout(drawBody, 250);
+            } }, 'Removed') : null,
             el('button', { class: 'btn sm', type: 'button', onclick: () => { showPicker = !showPicker; drawBody(); } }, showPicker ? 'Hide' : 'Change'),
             iconBtn('trash-2', 'Clear Target', { class: 'danger', onclick: async () => {
               await saveProbeSteps(q.label, []);
@@ -669,14 +714,16 @@ export function probeSheet(label) {
           }
           for (const d of PRESETS[m]) {
             const done = toUser(d.to), pull = toUser(d.to - d.carry), coast = d.coast ? toUser(d.to + d.coast) : 0;
-            const rest = d.carry > 0 ? done : coast;
+            const isRest = d.restType === 'rest_to';
+            const rest = isRest ? done : coast;
             const steps = d.steps.map(([n, t]) => [n, toUser(t)]);
             const sw = DONENESS_SWATCH[d.name] || '#FF7A00';
             const isSel = q.meat === m && q.done === d.name;
-            const sub = [d.desc, steps.length ? steps.map(([n, t]) => `${n} ${t}°`).join(' · ') : null].filter(Boolean).join(' · ');
+            const typeTag = isRest ? 'Rest to' : 'Remove at';
+            const sub = [d.desc, `${typeTag} ${done}°`, d.restMin ? `${d.restMin}m rest` : null].filter(Boolean).join(' · ');
             list.append(el('button', {
               class: `cg-target-card${isSel ? ' selected' : ''}`, type: 'button',
-              onclick: () => applyPreset(q, pull, m, d.name, rest, steps, d.carry > 0 ? done : 0, d.thick || 1.25),
+              onclick: () => applyPreset(q, done, m, d.name, rest, steps, isRest ? done : 0, d.thick || 1.25, d.restMin ?? 5),
             },
               el('span', { class: 'done-swatch', style: `background:radial-gradient(circle at 35% 35%, ${sw}, color-mix(in oklab, ${sw} 45%, #120B08))` }),
               el('div', { class: 'done-main' },
@@ -750,10 +797,10 @@ export function probeSheet(label) {
 }
 
 /* Tapping ANY probe opens the Probe Detail & Target screen with its chart and target picker. */
-export async function openProbe(label) {
+export async function openProbe(label, opts = {}) {
   const q = PF.status?.probes?.find((x) => x.label === label);
   if (!q) return;
-  return probeSheet(label);
+  return probeSheet(label, opts);
 }
 
 export async function limitsDialog(p) {
@@ -1566,13 +1613,15 @@ export function renderCook(view) {
       const defMeat = hasMeat ? p.meat : (p.target > 0 ? 'Custom' : 'Beef');
       const presetList = PRESETS[defMeat] || [];
       const matched = hasMeat ? (presetList.find((x) => x.name === p.done) || presetList[0]) : presetList[0];
-      const defThickIn = p.thickness > 0 ? Math.round((p.thickness / 25.4) * 4) / 4 : (matched?.thick || 1.0);
+      const defThickIn = p.thickness > 0 ? (PF.units === 'C' ? Math.round((p.thickness / 2.54) * 4) / 4 : p.thickness) : (matched?.thick || 1.0);
       return {
         probe: p,
         use: p.in_use || p.valid,
         meat: p.target > 0 || p.valid ? defMeat : 'None',
         done: matched ? matched.name : '',
-        customTemp: p.target > 0 ? Math.round(p.target) : toUser(135),
+        restType: matched ? matched.restType : (p.rest > 0 ? 'rest_to' : 'remove_at'),
+        restMin: p.rest_min > 0 ? p.rest_min : (matched?.restMin ?? 5),
+        customTemp: p.rest > 0 ? Math.round(p.rest) : (p.target > 0 ? Math.round(p.target) : toUser(135)),
         thickIn: defThickIn,
       };
     });
@@ -1602,6 +1651,8 @@ export function renderCook(view) {
               if (pl?.length) {
                 item.done = pl[0].name;
                 item.thickIn = pl[0].thick || 1.0;
+                item.restType = pl[0].restType || 'remove_at';
+                item.restMin = pl[0].restMin ?? 5;
               }
               draw();
             });
@@ -1619,12 +1670,28 @@ export function renderCook(view) {
                 (v) => {
                   item.done = v;
                   const chosen = pl.find((x) => x.name === item.done);
-                  if (chosen) item.thickIn = chosen.thick || 1.0;
+                  if (chosen) {
+                    item.thickIn = chosen.thick || 1.0;
+                    item.restType = chosen.restType || 'remove_at';
+                    item.restMin = chosen.restMin ?? 5;
+                  }
                   draw();
                 });
               row.append(el('div', { class: 'field' }, el('label', {}, 'Doneness'), doneSel));
 
-              if (curP.carry > 0) {
+              const typeSel = selectBox(
+                [['rest_to', 'Rest To'], ['remove_at', 'Remove At']],
+                item.restType || 'remove_at',
+                (v) => { item.restType = v; draw(); });
+              row.append(el('div', { class: 'field' }, el('label', {}, 'Target Type'), typeSel));
+
+              const rMinIn = el('input', {
+                type: 'text', inputmode: 'numeric', value: String(item.restMin ?? 5),
+                onchange: (e) => { item.restMin = Math.max(0, Math.round(parseFloat(e.target.value) || 0)); },
+              });
+              row.append(el('div', { class: 'field' }, el('label', {}, 'Rest (min)'), rMinIn));
+
+              if (item.restType === 'rest_to') {
                 const closestThick = thickOptsIn.reduce((a, b) => Math.abs(b - item.thickIn) < Math.abs(a - item.thickIn) ? b : a, thickOptsIn[0]);
                 const thSel = selectBox(
                   thickOptsIn.map((iv) => [String(iv), fmtThick(toUserThick(iv))]),
@@ -1638,6 +1705,16 @@ export function renderCook(view) {
                 onchange: (e) => { item.customTemp = Math.round(parseFloat(e.target.value) || 0); },
               });
               row.append(el('div', { class: 'field' }, el('label', {}, `Target (${degUnit()})`), tIn));
+              const typeSel = selectBox(
+                [['rest_to', 'Rest To'], ['remove_at', 'Remove At']],
+                item.restType || 'remove_at',
+                (v) => { item.restType = v; });
+              row.append(el('div', { class: 'field' }, el('label', {}, 'Target Type'), typeSel));
+              const rMinIn = el('input', {
+                type: 'text', inputmode: 'numeric', value: String(item.restMin ?? 5),
+                onchange: (e) => { item.restMin = Math.max(0, Math.round(parseFloat(e.target.value) || 0)); },
+              });
+              row.append(el('div', { class: 'field' }, el('label', {}, 'Rest (min)'), rMinIn));
             }
             card.append(row);
           }
@@ -1667,15 +1744,23 @@ export function renderCook(view) {
       if (PRESETS[item.meat]) {
         const d = PRESETS[item.meat].find((x) => x.name === item.done) || PRESETS[item.meat][0];
         const tempU = toUser(d.to);
-        const thickMm = Math.round((item.thickIn || d.thick || 1.0) * 25.4);
+        const isRest = item.restType === 'rest_to';
         await cmd({
           cmd: 'target', label: item.probe.label,
-          thickness: thickMm, rest_insulated: false,
-          ...(d.carry > 0 ? { rest: tempU, after: 0, meat: item.meat, done: d.name }
-                          : { target: tempU, after: 0, meat: item.meat, done: d.name, finish: 0 }),
+          thickness: toUserThick(item.thickIn || d.thick || 1.0),
+          rest_insulated: false,
+          rest_min: item.restMin ?? d.restMin ?? 0,
+          ...(isRest ? { rest: tempU, after: 0, meat: item.meat, done: d.name }
+                     : { target: tempU, after: 0, meat: item.meat, done: d.name, finish: 0 }),
         });
       } else if (item.meat === 'Custom' && item.customTemp > 0) {
-        await cmd({ cmd: 'target', label: item.probe.label, target: item.customTemp, after: 0, meat: 'Custom', done: '', finish: 0 });
+        const isRest = item.restType === 'rest_to';
+        await cmd({
+          cmd: 'target', label: item.probe.label,
+          rest_min: item.restMin ?? 0,
+          ...(isRest ? { rest: item.customTemp, after: 0, meat: 'Custom', done: '' }
+                     : { target: item.customTemp, after: 0, meat: 'Custom', done: '', finish: 0 }),
+        });
       }
     }
     cmd({ cmd: 'recipe', op: 'start', id: r.id });

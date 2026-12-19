@@ -81,18 +81,11 @@ double pf_notify_safe_pull_floor_c(const char *meat, const char *done, double re
 	const char *m = meat ? meat : "";
 	const char *d = done ? done : "";
 	double floor_c = 0;
-	if (!strcasecmp(m, "Chicken") || !strcasecmp(m, "Turkey")) {
-		if (rest_c >= pf_f_to_c(170.0) || contains_icase(d, "thigh"))
-			floor_c = pf_f_to_c(162.0);        /* dark meat collagen + instant lethality */
-		else if (rest_c >= pf_f_to_c(164.0))
-			floor_c = pf_f_to_c(155.0);        /* 68.3 C: 7-log Salmonella lethality in ~50 s */
-		else if (rest_c >= pf_f_to_c(159.0))
-			floor_c = pf_f_to_c(152.5);        /* 66.9 C: 7-log lethality in ~90 s */
-		else if (rest_c >= pf_f_to_c(150.0))
-			floor_c = pf_f_to_c(150.0);        /* 65.6 C: 7-log lethality in ~3 min rest */
-	} else if (!strcasecmp(m, "Sausage")) {
-		if (rest_c >= pf_f_to_c(158.0))
-			floor_c = pf_f_to_c(152.0);        /* 66.7 C: <45 s 7-log lethality (Appendix A Table 2) */
+	/* Poultry and ground/sausage meats are inherently unsafe to pull early for carryover:
+	 * always treat their target as a remove-at temperature. */
+	if (!strcasecmp(m, "Chicken") || !strcasecmp(m, "Turkey") || !strcasecmp(m, "Sausage") ||
+	    contains_icase(m, "poultry") || contains_icase(m, "ground") || contains_icase(d, "ground")) {
+		return rest_c;
 	} else if (!strcasecmp(m, "Pork")) {
 		if (rest_c >= pf_f_to_c(142.0) && rest_c < pf_f_to_c(175.0))
 			floor_c = pf_f_to_c(135.0);        /* whole-muscle pork chops & loin */
@@ -393,6 +386,7 @@ int pf_notify_set_target(pf_notify *n, const char *label, double target_c, int a
 	p->target_c = target_c > 0 ? target_c : 0;
 	p->rest_c = 0;   /* a plain target is a take-off; pf_notify_set_rest makes it a rest-to */
 	p->rest_watch = false; p->removed = false; p->removed_n = 0; p->amb_on = 0;
+	p->resting = false; p->rest_done = false; p->rest_end_t = 0;
 	p->max_rate_c_s = 0;
 	p->pull_thick_mm = 0;
 	if (p->target_c <= 0) {
@@ -400,6 +394,7 @@ int pf_notify_set_target(pf_notify *n, const char *label, double target_c, int a
 		p->finish_c = 0;
 		p->thickness_mm = 0;
 		p->rest_insulated = false;
+		p->rest_min = 0;
 		p->pde_init = false;
 	}
 	p->after = after;
@@ -426,6 +421,45 @@ void pf_notify_set_target_opts(pf_notify *n, const char *label, double thickness
 	p->thickness_mm = new_mm;
 	p->rest_insulated = rest_insulated;
 	p->carry_sm_c = -1;   /* recompute immediately with new geometry/rest option */
+}
+
+void pf_notify_set_rest_min(pf_notify *n, const char *label, int rest_min)
+{
+	pf_notify_probe *p = find_mut(n, label);
+	if (!p) return;
+	p->rest_min = rest_min > 0 ? (rest_min > 480 ? 480 : rest_min) : 0;
+}
+
+int pf_notify_set_resting(pf_notify *n, const char *label, bool start, double now)
+{
+	pf_notify_probe *p = find_mut(n, label);
+	if (!p) return -1;
+	if (start) {
+		p->removed = true;
+		p->resting = true;
+		p->rest_done = false;
+		p->rest_end_t = p->rest_min > 0 ? now + p->rest_min * 60.0 : 0;
+		p->eta_s = -1;
+		if (!p->rest_watch && p->hist_len > 0) {
+			double t = p->hist[(p->hist_head + PF_ETA_SAMPLES - 1) % PF_ETA_SAMPLES];
+			p->rest_watch = true;
+			p->pull_c = t;
+			p->pull_predicted_c = p->carry_sm_c > 0 ? p->carry_sm_c : 0;
+			p->rest_peak_c = t;
+			p->rest_peak_t = now;
+			p->rest_watch_t = now;
+		}
+		char key[96];
+		snprintf(key, sizeof key, "RULE_probe-target:%.32s", p->label);
+		pf_alarms_ack(key);
+		LOGI("notify", "%s entered rest phase (%d min)", p->label, p->rest_min);
+	} else {
+		p->resting = false;
+		p->rest_done = false;
+		p->rest_end_t = 0;
+		LOGI("notify", "%s rest phase ended", p->label);
+	}
+	return 0;
 }
 
 double pf_notify_rest_margin_c(void)
@@ -632,6 +666,7 @@ int pf_notify_set_rest(pf_notify *n, const char *label, double rest_c, int after
 	pf_notify_probe *p0 = find_mut(n, label);
 	double keep_mm = p0 ? p0->thickness_mm : 0;
 	bool keep_ins = p0 ? p0->rest_insulated : false;
+	int keep_rmin = p0 ? p0->rest_min : 0;
 	if (pf_notify_set_target(n, label, pf_notify_rest_pull_c(rest_c, rate, NAN, NAN, p0 ? p0->meat : ""), after)) return -1;
 	pf_notify_probe *p = find_mut(n, label);
 	p->rest_c = rest_c;
@@ -639,6 +674,7 @@ int pf_notify_set_rest(pf_notify *n, const char *label, double rest_c, int after
 	p->finish_c = rest_c;
 	p->thickness_mm = keep_mm;
 	p->rest_insulated = keep_ins;
+	p->rest_min = keep_rmin;
 	return 0;
 }
 
@@ -958,6 +994,9 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			if (amb_ok && p->target_c > 0 && p->amb_on > t + 8.0 && amb < p->amb_on - drop_thresh) {
 				if (!p->removed && ++p->removed_n >= 2) {
 					p->removed = true;
+					p->resting = true;
+					p->rest_done = false;
+					p->rest_end_t = p->rest_min > 0 ? now + p->rest_min * 60.0 : 0;
 					p->rest_watch = true; p->pull_c = t; p->pull_rate = rate_now;
 					p->pull_predicted_c = p->carry_sm_c > 0 ? p->carry_sm_c : 0;
 					p->pull_cook_c = cook_c;
@@ -966,7 +1005,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 					char key[96];
 					snprintf(key, sizeof key, "RULE_probe-target:%.32s", p->label);
 					pf_alarms_ack(key);
-					LOGI("notify", "%s came off the heat at %.1f C (ambient %.0f C, was %.0f C)", p->label, t, amb, p->amb_on);
+					LOGI("notify", "%s came off the heat at %.1f C (ambient %.0f C, was %.0f C); entering rest (%d min)", p->label, t, amb, p->amb_on, p->rest_min);
 				}
 			} else if (amb_ok && p->removed && amb > p->amb_on - 8.0) {
 				p->removed = false; p->removed_n = 0;
@@ -1057,6 +1096,14 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			} else if (now - p->rest_watch_t > 1800) {
 				p->rest_watch = false;
 			}
+		}
+
+		/* Rest phase timer completion */
+		if (p->resting && !p->rest_done && p->rest_end_t > 0 && now >= p->rest_end_t) {
+			p->rest_done = true;
+			pf_events_emit("Probe_Rest_Done", "Rest Complete", "%s rested %d min · %.0f%s", name, p->rest_min, pf_from_c(t, units), u);
+			pf_alarms_flash_probe_code("Probe_Rest_Done", p->label, name, "REST");
+			LOGI("notify", "%s rest complete (%d min) at %.1f C", p->label, p->rest_min, t);
 		}
 
 		if (p->target_c > 0 && !p->reached) {

@@ -768,15 +768,21 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 			else {
 				pf_notify_set_target_note(&c->notify, cmd->str, cmd->meat, cmd->done, pf_to_c(cmd->num, u));
 				pf_notify_set_target_opts(&c->notify, cmd->str, thick_mm, cmd->rest_insulated);
+				pf_notify_set_rest_min(&c->notify, cmd->str, cmd->rest_min);
 			}
 		} else if (pf_notify_set_target(&c->notify, cmd->str, cmd->num > 0 ? pf_to_c(cmd->num, u) : 0, cmd->aux)) {
 			LOGW(TAG, "notify target: unknown probe '%s'", cmd->str);
 		} else if (cmd->num > 0) {
 			pf_notify_set_target_note(&c->notify, cmd->str, cmd->meat, cmd->done, cmd->num2 > 0 ? pf_to_c(cmd->num2, u) : 0);
 			pf_notify_set_target_opts(&c->notify, cmd->str, thick_mm, cmd->rest_insulated);
+			pf_notify_set_rest_min(&c->notify, cmd->str, cmd->rest_min);
 		}
 		break;
 	}
+	case PF_CMD_PROBE_REST:
+		pf_notify_sync(&c->notify, &c->sensors);
+		pf_notify_set_resting(&c->notify, cmd->str, cmd->flag, now);
+		break;
 	case PF_CMD_NOTIFY_LIMITS:
 		pf_notify_sync(&c->notify, &c->sensors);
 		pf_notify_set_limits(&c->notify, cmd->str, cmd->num > 0 ? pf_to_c(cmd->num, u) : 0, cmd->num2 > 0 ? pf_to_c(cmd->num2, u) : 0);
@@ -2395,15 +2401,17 @@ static void run_hold_cycle(pf_control *c, double now)
 			/* Finite saturated demand is normal on large setpoint jumps; clamp cleanly, never fault. */
 			u = pf_clamp(u, -1.0, 2.0);
 			/* Smart gentle recovery after a lid-open event: ease back to setpoint without
-			 * dumping excess fuel that flares the firepot and burns meat. */
+			 * dumping excess fuel that flares the firepot and burns meat, while still giving
+			 * enough headroom above steady-state feed to reliably climb back to setpoint. */
 			if (c->lid_recovering) {
-				if ((c->pit_valid && c->pit_c >= c->setpoint_c - pf_delta_to_c(2.0, PF_UNITS_F)) ||
-				    now - c->lid_recover_t > 240.0) {
+				bool real_drop = c->pit_valid && c->lid_low_c > 0 && c->pit_c < c->lid_low_c - pf_delta_to_c(15.0, PF_UNITS_F);
+				if ((c->pit_valid && c->pit_c >= c->setpoint_c - pf_delta_to_c(5.0, PF_UNITS_F)) ||
+				    now - c->lid_recover_t > 240.0 || real_drop) {
 					c->lid_recovering = false;
 				} else {
 					double base_u = (c->learn.u_ff > 0) ? c->learn.u_ff : pf_clamp(c->u_applied, c->cfg.u_min, c->cfg.u_max);
-					double frac = pf_clamp((now - c->lid_recover_t) / 180.0, 0.0, 1.0);
-					double max_recov_u = fmin(c->cfg.u_max, base_u + 0.04 + 0.14 * frac);
+					double frac = pf_clamp((now - c->lid_recover_t) / 150.0, 0.0, 1.0);
+					double max_recov_u = fmin(c->cfg.u_max, fmax(base_u + 0.10 + 0.25 * frac, c->cfg.u_min + 0.15));
 					if (u > max_recov_u) u = max_recov_u;
 				}
 			}
@@ -2915,6 +2923,7 @@ char *pf_control_resume_json(const pf_control *c, double now)
 		if (p->finish_c > 0) cJSON_AddNumberToObject(po, "finish_c", p->finish_c);
 		if (p->rest_c > 0) cJSON_AddNumberToObject(po, "rest_c", p->rest_c);
 		if (p->thickness_mm > 0) cJSON_AddNumberToObject(po, "thickness_mm", p->thickness_mm);
+		if (p->rest_min > 0) cJSON_AddNumberToObject(po, "rest_min", p->rest_min);
 		if (p->rest_insulated) cJSON_AddBoolToObject(po, "rest_insulated", true);
 		cJSON_AddNumberToObject(po, "limit_high_c", p->limit_high_c);
 		cJSON_AddNumberToObject(po, "limit_low_c", p->limit_low_c);
@@ -2988,6 +2997,7 @@ static void restore_targets(pf_control *c, cJSON *o, double now)
 		else pf_notify_set_target(&c->notify, label, pf_json_num(po, "target_c", 0), (int)pf_json_num(po, "after", 0));
 		pf_notify_set_target_note(&c->notify, label, pf_json_str(po, "meat", ""), pf_json_str(po, "done", ""), pf_json_num(po, "finish_c", 0));
 		pf_notify_set_target_opts(&c->notify, label, pf_json_num(po, "thickness_mm", 0), pf_json_bool(po, "rest_insulated", false));
+		pf_notify_set_rest_min(&c->notify, label, pf_json_int(po, "rest_min", 0));
 		pf_notify_set_limits(&c->notify, label, pf_json_num(po, "limit_high_c", 0), pf_json_num(po, "limit_low_c", 0));
 	}
 	cJSON *t = cJSON_GetObjectItem(o, "timer");
@@ -3228,7 +3238,10 @@ static void publish(pf_control *c, double now)
 		s.notify[i].rest_c = p ? p->rest_c : 0;
 		s.notify[i].thickness_mm = p ? p->thickness_mm : 0;
 		s.notify[i].rest_insulated = p ? p->rest_insulated : false;
-		s.notify[i].resting = p && p->removed && p->rest_watch;
+		s.notify[i].rest_min = p ? p->rest_min : 0;
+		s.notify[i].resting = p && (p->resting || (p->removed && p->rest_watch));
+		s.notify[i].rest_done = p ? p->rest_done : false;
+		s.notify[i].rest_remaining_s = (p && p->resting && p->rest_end_t > 0) ? fmax(0.0, p->rest_end_t - now) : -1.0;
 		s.notify[i].rest_peak_c = p ? p->rest_peak_c : 0;
 		s.notify[i].limit_high_c = p ? p->limit_high_c : 0;
 		s.notify[i].limit_low_c = p ? p->limit_low_c : 0;
