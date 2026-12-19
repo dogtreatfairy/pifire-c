@@ -333,6 +333,7 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 		cJSON_AddNumberToObject(po, "eta_s", s->notify[i].eta_s);
 		cJSON_AddNumberToObject(po, "eta_step_s", s->notify[i].eta_step_s);
 		if (s->notify[i].next_step[0]) cJSON_AddStringToObject(po, "next_step", s->notify[i].next_step);
+		if (s->notify[i].next_step_temp_c > 0) cJSON_AddNumberToObject(po, "next_step_temp", r1(conv(s->notify[i].next_step_temp_c, units)));
 		{
 			/* what this probe is asking for and nobody has acknowledged yet: the Home card lifts
 			 * it to the top of the stack and says it, until it is cleared on the panel or a phone */
@@ -345,7 +346,9 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 			for (int k = 0; k < s->notify[i].nsteps; k++) {
 				cJSON *st = cJSON_CreateObject();
 				cJSON_AddStringToObject(st, "name", s->notify[i].steps[k].name);
-				cJSON_AddNumberToObject(st, "temp", r1(conv(s->notify[i].steps[k].temp_c, units)));
+				if (s->notify[i].steps[k].temp_c > 0) cJSON_AddNumberToObject(st, "temp", r1(conv(s->notify[i].steps[k].temp_c, units)));
+				if (s->notify[i].steps[k].duration_s > 0) cJSON_AddNumberToObject(st, "duration_s", s->notify[i].steps[k].duration_s);
+				if (s->notify[i].steps[k].match_all) cJSON_AddBoolToObject(st, "match_all", true);
 				cJSON_AddBoolToObject(st, "done", s->notify[i].steps[k].fired);
 				cJSON_AddItemToArray(steps, st);
 			}

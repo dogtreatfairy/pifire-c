@@ -3235,6 +3235,7 @@ static void publish(pf_control *c, double now)
 		s.notify[i].eta_s = p ? p->eta_s : -1;
 		s.notify[i].eta_step_s = p ? p->eta_step_s : -1;
 		pf_strlcpy(s.notify[i].next_step, p ? p->next_step : "", sizeof s.notify[i].next_step);
+		s.notify[i].next_step_temp_c = p ? p->next_step_temp_c : 0;
 		pf_strlcpy(s.notify[i].meat, p ? p->meat : "", sizeof s.notify[i].meat);
 		pf_strlcpy(s.notify[i].done, p ? p->done : "", sizeof s.notify[i].done);
 		s.notify[i].finish_c = p ? p->finish_c : 0;
@@ -3252,6 +3253,8 @@ static void publish(pf_control *c, double now)
 		for (int k = 0; p && k < p->nsteps && k < PF_MAX_STEPS; k++) {
 			pf_strlcpy(s.notify[i].steps[k].name, p->steps[k].name, sizeof s.notify[i].steps[k].name);
 			s.notify[i].steps[k].temp_c = p->steps[k].temp_c;
+			s.notify[i].steps[k].duration_s = p->steps[k].duration_s;
+			s.notify[i].steps[k].match_all = p->steps[k].match_all;
 			s.notify[i].steps[k].fired = p->steps[k].fired;
 		}
 	}

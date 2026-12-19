@@ -382,30 +382,52 @@ export async function renderProbes(view, opts = {}) {
           tempEl.textContent = valid ? fmtTemp(live.temp) : '--';
 
           if (wireless) {
-            const lk = `${valid ? live?.signal ?? 0 : 0}`;
+            const hasBat = live?.battery != null && live.battery >= 0;
+            const showBatTop = hasBat && showBatPhase;
+            const lk = showBatTop ? `B:${live.battery}` : `S:${valid ? live?.signal ?? 0 : 0}`;
             if (linksSlot.dataset.k !== lk) {
               linksSlot.dataset.k = lk;
-              linksSlot.replaceChildren(...[btIcon(), sigBars(valid ? Math.max(0, Math.min(4, live?.signal ?? 0)) : 0)].filter(Boolean));
+              linksSlot.className = `cg-plinks${showBatTop ? (live.battery <= 20 ? ' crit' : ' bat') : ''}`;
+              if (showBatTop) linksSlot.replaceChildren(vertBatt(live.battery), document.createTextNode(`${live.battery}%`));
+              else linksSlot.replaceChildren(...[btIcon(), sigBars(valid ? Math.max(0, Math.min(4, live?.signal ?? 0)) : 0)].filter(Boolean));
             }
           }
 
-          const hasBat = wireless && live?.battery != null && live.battery >= 0;
           const restLbl = live?.resting
             ? (live.rest_done ? 'REST DONE' : live.rest_remaining_s > 0 ? `REST ${fmtShort(live.rest_remaining_s)}` : 'RESTING')
             : '';
-          const hasEta = !live?.alert && !live?.resting && has && !hit && live?.eta_s > 0;
-          const showBat = hasBat && !live?.alert && !live?.resting && (!hasEta || showBatPhase);
-          const blKey = restLbl ? `R:${restLbl}` : live?.alert ? `A:${live.alert}` : showBat ? `B:${live.battery}` : hasEta ? `E:${fmtShort(live.eta_s)}` : '';
-          if (blEl.dataset.k !== blKey) {
-            blEl.dataset.k = blKey;
-            blEl.className = `cg-pbl${showBat ? (live.battery <= 20 ? ' crit' : ' bat') : ''}`;
-            if (restLbl) blEl.replaceChildren(document.createTextNode(restLbl));
-            else if (live?.alert) blEl.replaceChildren(document.createTextNode(live.alert.toUpperCase()));
-            else if (showBat) blEl.replaceChildren(vertBatt(live.battery), document.createTextNode(`${live.battery}%`));
-            else if (hasEta) blEl.replaceChildren(document.createTextNode(fmtShort(live.eta_s)));
-            else blEl.replaceChildren();
+          const hasStep = !live?.alert && !live?.resting && !hit && !!live?.next_step && (live.next_step_temp > 0 || live.eta_step_s > 0);
+          const showStep = hasStep && (!has || !showBatPhase);
+
+          const blText = restLbl
+            ? restLbl
+            : live?.alert
+              ? live.alert.toUpperCase()
+              : showStep
+                ? (live.eta_step_s > 0 ? fmtShort(live.eta_step_s) : '')
+                : (has && !hit && live?.eta_s > 0 ? fmtShort(live.eta_s) : '');
+          if (blEl.dataset.k !== blText) {
+            blEl.dataset.k = blText;
+            blEl.className = 'cg-pbl';
+            blEl.textContent = blText;
           }
-          brEl.textContent = has ? `${fmtTemp(live.target)}` : '';
+
+          const brKey = showStep
+            ? `S:${live.next_step_temp > 0 ? fmtTemp(live.next_step_temp) : live.next_step}`
+            : has
+              ? `F:${fmtTemp(live.target)}`
+              : '';
+          if (brEl.dataset.k !== brKey) {
+            brEl.dataset.k = brKey;
+            if (showStep) {
+              const lbl = live.next_step_temp > 0 ? fmtTemp(live.next_step_temp) : live.next_step.toUpperCase();
+              brEl.replaceChildren(lucide('rotate-ccw', 'ic cg-pbr-ic'), document.createTextNode(lbl));
+            } else if (has) {
+              brEl.replaceChildren(document.createTextNode(fmtTemp(live.target)));
+            } else {
+              brEl.replaceChildren();
+            }
+          }
         });
       }
     };
@@ -468,7 +490,7 @@ export async function renderProbes(view, opts = {}) {
     if (document.hidden) return;
     showBatPhase = !showBatPhase;
     for (const u of updaters) u();
-  }, 4000);
+  }, 2000);
   const renderAll = () => { renderTable(); };
   renderAll();
   const offStatus = onStatus(() => { for (const u of updaters) u(); });

@@ -129,7 +129,7 @@ function probeCard(label) {
   return c;
 }
 
-function updateProbeCard(c, p, showBatPhase = false) {
+function updateProbeCard(c, p, cyclePhase = false) {
   const hit = p.target > 0 && p.valid && p.temp >= p.target;
   const step = PF.units === 'C' ? 3 : 5;
   const over = hit ? p.temp - p.target : 0;
@@ -140,42 +140,58 @@ function updateProbeCard(c, p, showBatPhase = false) {
 
   setText(c.name, (p.name || '?').toUpperCase());
 
-  /* Top-right: BT symbol + 4 signal bars for wireless probes */
-  const lk = p.wireless ? `${p.valid ? p.signal ?? 0 : 0}` : '';
+  /* Top-right: wireless probes cycle between BT+signal and battery every 2s */
+  const hasBat = p.wireless && p.battery != null && p.battery >= 0;
+  const showBatTop = hasBat && cyclePhase;
+  const lk = !p.wireless ? '' : showBatTop ? `B:${p.battery}` : `S:${p.valid ? p.signal ?? 0 : 0}`;
   if (c.links.dataset.k !== lk) {
     c.links.dataset.k = lk;
-    c.links.replaceChildren(...(p.wireless ? [btIcon(), sigBars(p.valid ? Math.max(0, Math.min(4, p.signal ?? 0)) : 0)].filter(Boolean) : []));
+    c.links.className = `cg-plinks${showBatTop ? (p.battery <= 20 ? ' crit' : ' bat') : ''}`;
+    if (!p.wireless) c.links.replaceChildren();
+    else if (showBatTop) c.links.replaceChildren(vertBattSvg(p.battery), document.createTextNode(`${p.battery}%`));
+    else c.links.replaceChildren(...[btIcon(), sigBars(p.valid ? Math.max(0, Math.min(4, p.signal ?? 0)) : 0)].filter(Boolean));
   }
 
   /* Center: big centered reading (matches grill display) */
   setText(c.tempVal, p.valid ? fmtTemp(p.temp) : '--');
 
-  /* Bottom-left: resting > alert > cycling ETA / vertical battery every 4s */
-  const hasBat = p.wireless && p.battery != null && p.battery >= 0;
+  /* Bottom-left & Bottom-right: synchronized 2s cycle between next sequence step (rotate icon + temp + step ETA)
+     and final target (plain temp with no symbol + final ETA). */
   const restLbl = p.resting
     ? (p.rest_done ? 'REST DONE' : p.rest_remaining_s > 0 ? `REST ${fmtShortEta(p.rest_remaining_s)}` : 'RESTING')
     : '';
-  const hasEta = !p.alert && !p.resting && has && !hit && p.eta_s > 0;
-  const showBat = hasBat && !p.alert && !p.resting && (!hasEta || showBatPhase);
-  const blKey = restLbl ? `R:${restLbl}` : p.alert ? `A:${p.alert}` : showBat ? `B:${p.battery}` : hasEta ? `E:${fmtShortEta(p.eta_s)}` : '';
-  if (c.bl.dataset.k !== blKey) {
-    c.bl.dataset.k = blKey;
-    c.bl.className = `cg-pbl${showBat ? (p.battery <= 20 ? ' crit' : ' bat') : ''}`;
-    if (restLbl) {
-      c.bl.replaceChildren(document.createTextNode(restLbl));
-    } else if (p.alert) {
-      c.bl.replaceChildren(document.createTextNode(p.alert.toUpperCase()));
-    } else if (showBat) {
-      c.bl.replaceChildren(vertBattSvg(p.battery), document.createTextNode(`${p.battery}%`));
-    } else if (hasEta) {
-      c.bl.replaceChildren(document.createTextNode(fmtShortEta(p.eta_s)));
-    } else {
-      c.bl.replaceChildren();
-    }
+  const hasStep = !p.alert && !p.resting && !hit && !!p.next_step && (p.next_step_temp > 0 || p.eta_step_s > 0);
+  const showStep = hasStep && (!has || !cyclePhase);
+
+  const blText = restLbl
+    ? restLbl
+    : p.alert
+      ? p.alert.toUpperCase()
+      : showStep
+        ? (p.eta_step_s > 0 ? fmtShortEta(p.eta_step_s) : '')
+        : (has && !hit && p.eta_s > 0 ? fmtShortEta(p.eta_s) : '');
+  if (c.bl.dataset.k !== blText) {
+    c.bl.dataset.k = blText;
+    c.bl.className = 'cg-pbl';
+    c.bl.textContent = blText;
   }
 
-  /* Bottom-right: target temp always pinned bottom-right (no degree symbol) */
-  setText(c.br, has ? `${fmtTemp(p.target)}` : '');
+  const brKey = showStep
+    ? `S:${p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step}`
+    : has
+      ? `F:${fmtTemp(p.target)}`
+      : '';
+  if (c.br.dataset.k !== brKey) {
+    c.br.dataset.k = brKey;
+    if (showStep) {
+      const lbl = p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step.toUpperCase();
+      c.br.replaceChildren(lucide('rotate-ccw', 'ic cg-pbr-ic'), document.createTextNode(lbl));
+    } else if (has) {
+      c.br.replaceChildren(document.createTextNode(fmtTemp(p.target)));
+    } else {
+      c.br.replaceChildren();
+    }
+  }
 }
 
 const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
@@ -479,7 +495,7 @@ export function renderHome(view) {
     if (document.hidden || !lastStatus) return;
     showBatPhase = !showBatPhase;
     renderProbeGrid(probeGrid, cards, lastStatus, showBatPhase);
-  }, 4000);
+  }, 2000);
 
   let lastDockKey = '';
   let lastFanSliderKey = '';

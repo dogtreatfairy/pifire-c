@@ -358,6 +358,43 @@ void pf_api_dispatch(const pf_api_req *req, pf_api_resp *resp)
 		reply(resp, 200, o);
 		return;
 	}
+	if (get && !strcmp(p, "/food-learning")) {
+		char meat[64] = "", done[64] = "";
+		query_get(req->query, "meat", meat, sizeof meat);
+		query_get(req->query, "done", done, sizeof done);
+		/* minimal URL space decoding for query values like "Medium+rare" or "Medium%20rare" */
+		char *qs[] = { meat, done };
+		for (int qi = 0; qi < 2; qi++) {
+			char *r = qs[qi], *w = qs[qi];
+			while (*r) {
+				if (*r == '+') { *w++ = ' '; r++; }
+				else if (*r == '%' && r[1] == '2' && r[2] == '0') { *w++ = ' '; r += 3; }
+				else *w++ = *r++;
+			}
+			*w = 0;
+		}
+		reply(resp, 200, pf_food_learning_list_json(pf_settings_units(), meat, done));
+		return;
+	}
+	if (post && !strcmp(p, "/food-learning/clear")) {
+		cJSON *b = req->body ? cJSON_Parse(req->body) : NULL;
+		const char *meat = b ? pf_json_str(b, "meat", "") : "";
+		const char *done = b ? pf_json_str(b, "done", "") : "";
+		pf_food_learning_clear(meat, done);
+		cJSON_Delete(b);
+		reply_ok(resp);
+		return;
+	}
+	if (post && !strncmp(p, "/food-learning/", 15)) {
+		const char *rest = p + 15;
+		char *end = NULL;
+		long id = strtol(rest, &end, 10);
+		if (id > 0 && end && !strcmp(end, "/delete")) {
+			if (pf_food_learning_delete((int)id) == 0) reply_ok(resp);
+			else reply_err(resp, 404, "learning record not found");
+			return;
+		}
+	}
 	if (post && !strcmp(p, "/alarms/ack")) {
 		cJSON *b = req->body ? cJSON_Parse(req->body) : NULL;
 		const char *key = pf_json_str(b, "key", "");

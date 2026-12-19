@@ -835,12 +835,26 @@ static void pf_sel_ring(pf_gfx *g, int x, int y, int w, int h, int r, uint16_t e
 	pf_gfx_rrect(g, x + 1, y + 1, w - 2, h - 2, r > 1 ? r - 1 : r, fill);
 }
 
+static void draw_rotate_glyph(pf_gfx *g, int x, int y, uint16_t c)
+{
+	/* Compact 11x11 counter-clockwise rotate arrow for flip/step indicator */
+	pf_gfx_arc(g, x + 5, y + 6, 3, 5, 195, 495, c);
+	pf_gfx_line(g, x + 1, y + 2, x + 1, y + 6, 1.5, c);
+	pf_gfx_line(g, x + 1, y + 6, x + 5, y + 6, 1.5, c);
+}
+
 static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool blink, unsigned tick, int x, int y, int w, int ch, bool focused)
 {
 	const cJSON *tv = cJSON_GetObjectItem((cJSON *)p, "temp");
 	const char *p_alert = pf_json_str((cJSON *)p, "alert", "");
 	bool has_alert = p_alert[0] != 0;
+	bool resting = pf_json_bool((cJSON *)p, "resting", false);
+	bool rest_done = pf_json_bool((cJSON *)p, "rest_done", false);
+	double rest_rem = pf_json_num((cJSON *)p, "rest_remaining_s", -1);
 	double target = pf_json_num((cJSON *)p, "target", 0), eta = pf_json_num((cJSON *)p, "eta_s", -1);
+	const char *nstep = pf_json_str((cJSON *)p, "next_step", "");
+	double nstep_temp = pf_json_num((cJSON *)p, "next_step_temp", 0);
+	double eta_step = pf_json_num((cJSON *)p, "eta_step_s", -1);
 	bool valid = cJSON_IsNumber(tv), hit = target > 0 && valid && tv->valuedouble >= target;
 	bool wireless = pf_json_bool((cJSON *)p, "wireless", false);
 	double over = hit ? tv->valuedouble - target : 0, step = units[0] == 'C' ? 3 : 5;
@@ -868,9 +882,32 @@ static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool bl
 	snprintf(name, sizeof name, "%.8s", pf_json_str((cJSON *)p, "name", "?"));
 	upper(name);
 	fmt_temp(t, sizeof t, tv);
-	if (target > 0) snprintf(tg, sizeof tg, "%.0f", target);
-	if (has_alert) { snprintf(et, sizeof et, "%.8s", p_alert); upper(et); }
-	else if (target > 0 && !hit && eta > 0) fmt_eta(et, sizeof et, eta);
+
+	/* 2-second cycle (4 ticks at 2 Hz):
+	 *   Top-right: BT+signal <-> battery%
+	 *   Bottom-left + Bottom-right: next step (rotate icon + temp + step ETA) <-> final target (temp + final ETA) */
+	bool phase = ((tick / 4) & 1) != 0;
+	bool has_step = !has_alert && !resting && !hit && nstep[0] && (nstep_temp > 0 || eta_step > 0);
+	bool show_step = has_step && (!(target > 0) || !phase);
+
+	if (show_step) {
+		if (nstep_temp > 0) snprintf(tg, sizeof tg, "%.0f", nstep_temp);
+		else { snprintf(tg, sizeof tg, "%.6s", nstep); upper(tg); }
+		if (eta_step > 0) fmt_eta(et, sizeof et, eta_step);
+	} else {
+		if (target > 0) snprintf(tg, sizeof tg, "%.0f", target);
+		if (resting) {
+			if (rest_done) snprintf(et, sizeof et, "REST");
+			else if (rest_rem > 0) fmt_eta(et, sizeof et, rest_rem);
+			else snprintf(et, sizeof et, "REST");
+		} else if (has_alert) {
+			snprintf(et, sizeof et, "%.8s", p_alert);
+			upper(et);
+		} else if (target > 0 && !hit && eta > 0) {
+			fmt_eta(et, sizeof et, eta);
+		}
+	}
+
 	int battery = wireless ? (int)pf_json_num((cJSON *)p, "battery", -1) : -2;
 	int sig = wireless ? (int)pf_json_num((cJSON *)p, "signal", 0) : 0;
 	if (sig < 0) sig = 0;
@@ -882,10 +919,10 @@ static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool bl
 	if (battery >= 0) snprintf(bat, sizeof bat, "%d%%", battery % 1000);
 	else if (battery == -1) snprintf(bat, sizeof bat, "--");
 
-	/* Bottom-left slot: cycles between time remaining (ETA) and battery every 4s (8 ticks at 2 Hz). */
-	bool show_bat = wireless && bat[0] && !has_alert && (!et[0] || (((tick / 8) & 1) != 0));
-	bool has_bl = et[0] || show_bat;
-	int right_w = wireless ? (8 + 2 + 15 + 3) : 0;   /* rune (8) + gap (2) + signal bars (15) + pad */
+	bool show_bat_top = wireless && bat[0] && phase;
+	int bat_px = w >= 90 ? 16 : 14;
+	int right_w = !wireless ? 0 : show_bat_top ? (8 + 2 + pf_gfx_text_width(B, bat_px, bat) + 4) : (8 + 2 + 15 + 3);
+	int rot_w = show_step ? 14 : 0;
 
 	if (w >= 90) {
 		int nx = x + 5, nw = w - 10 - right_w;
@@ -894,36 +931,43 @@ static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool bl
 		while (px > 10 && pf_gfx_text_width(B, px, name) > nw) px--;
 		pf_gfx_text(g, B, px, nx, y + 4, name, mc);
 		if (wireless) {
-			int sx = x + w - 4 - 15;
-			pf_gfx_bt_rune(g, sx - 2 - 8, y + 5, rune);
-			pf_gfx_signal(g, sx, y + 4, sig, rune, bar_off);
+			if (show_bat_top) {
+				int bw = pf_gfx_text_width(B, bat_px, bat);
+				int bx = x + w - 4 - bw;
+				int bbase = y + 3 + pf_gfx_ascent(B, bat_px);
+				pf_gfx_battery(g, bx - 10, bbase - 13, battery, batc, batc);
+				pf_gfx_text(g, B, bat_px, bx, y + 3, bat, batc);
+			} else {
+				int sx = x + w - 4 - 15;
+				pf_gfx_bt_rune(g, sx - 2 - 8, y + 5, rune);
+				pf_gfx_signal(g, sx, y + 4, sig, rune, bar_off);
+			}
 		}
 		int tsz = 42;
 		while (tsz > 22 && pf_gfx_number_width(B, tsz, t) > w - 8) tsz -= 2;
 		pf_gfx_text_center(g, B, tsz, x + w / 2, y + 19 + (42 - tsz) / 2, t, tc);
-		/* Unified bottom row: ETA / battery + target share one font size and baseline. */
+		/* Unified bottom row: ETA + step/target share one font size and baseline. */
 		int bot_px = 19;
-		if (has_bl && tg[0]) {
+		if (et[0] && tg[0]) {
 			int avail = w - 10;
 			while (bot_px > 12) {
-				int lw = show_bat ? (8 + 2 + pf_gfx_text_width(B, bot_px, bat)) : pf_gfx_text_width(B, bot_px, et);
-				int rw = pf_gfx_text_width(B, bot_px, tg);
+				int lw = pf_gfx_text_width(B, bot_px, et);
+				int rw = rot_w + pf_gfx_text_width(B, bot_px, tg);
 				if (lw + 4 + rw <= avail) break;
 				bot_px--;
 			}
 		}
 		int by = y + ch - pf_gfx_line_height(B, bot_px) - 2;
-		if (show_bat) {
-			int base = by + pf_gfx_ascent(B, bot_px);
-			pf_gfx_battery(g, x + 5, base - 13, battery, batc, batc);
-			pf_gfx_text(g, B, bot_px, x + 15, by, bat, batc);
-		} else if (et[0]) {
-			pf_gfx_text(g, B, bot_px, x + 5, by, et, dim);
-		}
+		if (et[0]) pf_gfx_text(g, B, bot_px, x + 5, by, et, dim);
 		if (tg[0]) {
+			int tw = pf_gfx_text_width(B, bot_px, tg);
+			if (show_step) {
+				int base = by + pf_gfx_ascent(B, bot_px);
+				draw_rotate_glyph(g, x + w - 5 - tw - 14, base - 11, tgc);
+			}
 			pf_gfx_text_right(g, B, bot_px, x + w - 5, by, tg, tgc);
 		}
-	} else {   /* narrow (portrait): name left, BT + signal right */
+	} else {   /* narrow (portrait): name left, BT+signal / battery right */
 		name[6] = 0;
 		int nx = x + 4, nw = w - 8 - right_w;
 		if (nw < 20) nw = 20;
@@ -931,32 +975,39 @@ static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool bl
 		while (px > 9 && pf_gfx_text_width(B, px, name) > nw) px--;
 		pf_gfx_text(g, B, px, nx, y + 4, name, mc);
 		if (wireless) {
-			int sx = x + w - 4 - 15;
-			pf_gfx_bt_rune(g, sx - 2 - 8, y + 5, rune);
-			pf_gfx_signal(g, sx, y + 4, sig, rune, bar_off);
+			if (show_bat_top) {
+				int bw = pf_gfx_text_width(B, bat_px, bat);
+				int bx = x + w - 4 - bw;
+				int bbase = y + 3 + pf_gfx_ascent(B, bat_px);
+				pf_gfx_battery(g, bx - 10, bbase - 13, battery, batc, batc);
+				pf_gfx_text(g, B, bat_px, bx, y + 3, bat, batc);
+			} else {
+				int sx = x + w - 4 - 15;
+				pf_gfx_bt_rune(g, sx - 2 - 8, y + 5, rune);
+				pf_gfx_signal(g, sx, y + 4, sig, rune, bar_off);
+			}
 		}
 		int tsz = 34;
 		while (tsz > 18 && pf_gfx_number_width(B, tsz, t) > w - 8) tsz -= 2;
 		pf_gfx_text_center(g, B, tsz, x + w / 2, y + 20 + (34 - tsz) / 2, t, tc);
 		int bot_px = 17;
-		if (has_bl && tg[0]) {
+		if (et[0] && tg[0]) {
 			int avail = w - 8;
 			while (bot_px > 11) {
-				int lw = show_bat ? (8 + 2 + pf_gfx_text_width(B, bot_px, bat)) : pf_gfx_text_width(B, bot_px, et);
-				int rw = pf_gfx_text_width(B, bot_px, tg);
+				int lw = pf_gfx_text_width(B, bot_px, et);
+				int rw = rot_w + pf_gfx_text_width(B, bot_px, tg);
 				if (lw + 3 + rw <= avail) break;
 				bot_px--;
 			}
 		}
 		int by = y + ch - pf_gfx_line_height(B, bot_px) - 2;
-		if (show_bat) {
-			int base = by + pf_gfx_ascent(B, bot_px);
-			pf_gfx_battery(g, x + 4, base - 13, battery, batc, batc);
-			pf_gfx_text(g, B, bot_px, x + 14, by, bat, batc);
-		} else if (et[0]) {
-			pf_gfx_text(g, B, bot_px, x + 4, by, et, dim);
-		}
+		if (et[0]) pf_gfx_text(g, B, bot_px, x + 4, by, et, dim);
 		if (tg[0]) {
+			int tw = pf_gfx_text_width(B, bot_px, tg);
+			if (show_step) {
+				int base = by + pf_gfx_ascent(B, bot_px);
+				draw_rotate_glyph(g, x + w - 4 - tw - 14, base - 11, tgc);
+			}
 			pf_gfx_text_right(g, B, bot_px, x + w - 4, by, tg, tgc);
 		}
 	}

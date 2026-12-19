@@ -390,6 +390,48 @@ export function renderHistory(view) {
     const modeChipKey = '__modes__';
     const showModes = () => !hiddenProbes.has(modeChipKey);
 
+    const niceYRange = (min, max) => {
+      if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) return [0, 100];
+      const span = Math.max(0, max - min);
+      if (span < 2) {
+        const lo = Math.floor(min - 3);
+        const hi = Math.ceil(max + 3);
+        return [lo, hi];
+      }
+      const pad = Math.max(2, span * 0.1);
+      const step = span <= 15 ? 1 : span <= 40 ? 2 : span <= 120 ? 5 : 10;
+      const lo = Math.floor((min - pad) / step) * step;
+      const hi = Math.ceil((max + pad) / step) * step;
+      return [lo, hi > lo ? hi : lo + step];
+    };
+
+    const visibleXRange = (u) => {
+      const xs = u?.data?.[0];
+      if (!xs || !xs.length) return null;
+      let iMin = Infinity, iMax = -1;
+      for (let si = 1; si < u.series.length; si++) {
+        if (!u.series[si]?.show) continue;
+        const arr = u.data[si];
+        if (!arr) continue;
+        for (let k = 0; k < arr.length; k++) {
+          if (arr[k] != null && Number.isFinite(arr[k])) {
+            if (k < iMin) iMin = k;
+            if (k > iMax) iMax = k;
+          }
+        }
+      }
+      if (iMax < 0 || iMin === Infinity) return { min: xs[0], max: xs[xs.length - 1] };
+      let xMin = xs[iMin], xMax = xs[iMax];
+      if (xMin === xMax) { xMin -= 30; xMax += 30; }
+      return { min: xMin, max: xMax };
+    };
+
+    const fitVisibleAxes = (u) => {
+      if (!u) return;
+      const xr = visibleXRange(u);
+      if (xr) u.setScale('x', xr);
+    };
+
     const chips = filterItems.map((it) => {
       const active = !hiddenProbes.has(it.key);
       const chip = el('button', {
@@ -403,7 +445,10 @@ export function renderHistory(view) {
           chip.classList.toggle('on', nowOn);
           chip.setAttribute('aria-pressed', String(nowOn));
           if (plot) {
-            for (const idx of seriesByKey.get(it.key) || []) plot.setSeries(idx, { show: nowOn });
+            plot.batch(() => {
+              for (const idx of seriesByKey.get(it.key) || []) plot.setSeries(idx, { show: nowOn });
+              fitVisibleAxes(plot);
+            });
           }
         },
       }, el('span', { class: `cg-cf-dot${it.dashed ? ' dash' : ''}` }), el('span', {}, it.name));
@@ -523,7 +568,10 @@ export function renderHistory(view) {
         { stroke: '#8F8882', grid: { stroke: 'rgba(255,255,255,0.06)' }, values: (u, vals) => vals.map((v) => new Date(v * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) },
         { stroke: '#8F8882', grid: { stroke: 'rgba(255,255,255,0.06)' }, size: 42, values: (u, vals) => vals.map((v) => `${v}°`) },
       ],
-      scales: { x: { time: true }, y: { range: (u, min, max) => [Math.max(0, Math.floor((min - 10) / 25) * 25), Math.ceil((max + 15) / 25) * 25] } },
+      scales: {
+        x: { time: true },
+        y: { auto: true, range: (u, min, max) => niceYRange(min, max) },
+      },
       legend: { show: false },
     };
 
@@ -536,6 +584,7 @@ export function renderHistory(view) {
     }
     try {
       plot = new uPlot(opts, data, chartWrap);
+      fitVisibleAxes(plot);
     } catch (e) {
       plot = null;
       chartWrap.replaceChildren(el('div', { class: 'muted', style: 'padding:32px 0;text-align:center' }, 'Chart render failed. Retrying…'));

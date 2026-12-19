@@ -445,6 +445,8 @@ int pf_notify_set_resting(pf_notify *n, const char *label, bool start, double no
 			p->rest_watch = true;
 			p->pull_c = t;
 			p->pull_predicted_c = p->carry_sm_c > 0 ? p->carry_sm_c : 0;
+			p->pull_amb_c = p->amb_on > 0 ? p->amb_on : p->cook_sm_c;
+			p->pull_setpoint_c = n->cook_temp_c;
 			p->rest_peak_c = t;
 			p->rest_peak_t = now;
 			p->rest_watch_t = now;
@@ -562,10 +564,235 @@ void pf_carryover_learn_ex(const char *meat, double thickness_mm, double cook_c,
 	}
 }
 
+static void ensure_food_learning_table(void)
+{
+	if (!pf_db_handle()) return;
+	pf_db_exec(
+		"CREATE TABLE IF NOT EXISTS food_learning ("
+		"id INTEGER PRIMARY KEY AUTOINCREMENT,"
+		"ts REAL NOT NULL,"
+		"meat TEXT NOT NULL,"
+		"done TEXT NOT NULL,"
+		"probe TEXT,"
+		"thickness_mm REAL,"
+		"setpoint_c REAL,"
+		"ambient_c REAL,"
+		"pull_c REAL,"
+		"rest_peak_c REAL,"
+		"rest_target_c REAL,"
+		"predicted_carry_c REAL,"
+		"actual_carry_c REAL,"
+		"cook_time_s REAL,"
+		"rest_time_s REAL,"
+		"rest_insulated INTEGER"
+		");");
+}
+
+static bool food_learning_enabled_for(const char *meat, const char *done)
+{
+	if (!pf_set_bool("notify.food_learning_enabled", true)) return false;
+	cJSON *lib = pf_set_dup("notify.food_library");
+	if (!lib) return true;
+	bool en = true;
+	cJSON *groups = cJSON_GetObjectItemCaseSensitive(lib, "groups");
+	cJSON *g;
+	cJSON_ArrayForEach(g, groups) {
+		const char *gn = pf_json_str(g, "name", "");
+		if (meat && meat[0] && strcasecmp(gn, meat) != 0) continue;
+		cJSON *items = cJSON_GetObjectItemCaseSensitive(g, "items");
+		cJSON *it;
+		cJSON_ArrayForEach(it, items) {
+			const char *in = pf_json_str(it, "name", "");
+			if (done && done[0] && strcasecmp(in, done) != 0) continue;
+			if (!pf_json_bool(it, "learn", true)) en = false;
+			break;
+		}
+	}
+	cJSON_Delete(lib);
+	return en;
+}
+
+static void recompute_carryover_for(const char *meat)
+{
+	if (!pf_db_handle()) return;
+	ensure_food_learning_table();
+	char key[64];
+	carry_key(key, sizeof key, meat);
+	sqlite3_stmt *del = NULL;
+	if (sqlite3_prepare_v2(pf_db_handle(), "DELETE FROM kv WHERE ns='notify' AND (key=? OR key LIKE ?)", -1, &del, NULL) == SQLITE_OK) {
+		char like[72];
+		snprintf(like, sizeof like, "%s:%%", key);
+		sqlite3_bind_text(del, 1, key, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(del, 2, like, -1, SQLITE_TRANSIENT);
+		sqlite3_step(del);
+		sqlite3_finalize(del);
+	}
+	sqlite3_stmt *st = NULL;
+	const char *m = (meat && meat[0]) ? meat : "custom";
+	if (sqlite3_prepare_v2(pf_db_handle(),
+	                       "SELECT thickness_mm, setpoint_c, ambient_c, predicted_carry_c, actual_carry_c "
+	                       "FROM food_learning WHERE LOWER(meat)=LOWER(?) ORDER BY ts ASC, id ASC",
+	                       -1, &st, NULL) != SQLITE_OK) return;
+	sqlite3_bind_text(st, 1, m, -1, SQLITE_TRANSIENT);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+		double th = sqlite3_column_double(st, 0);
+		double sp = sqlite3_column_double(st, 1);
+		double amb = sqlite3_column_double(st, 2);
+		double pred = sqlite3_column_double(st, 3);
+		double act = sqlite3_column_double(st, 4);
+		double cook_c = amb > 0 ? amb : sp;
+		pf_carryover_learn_ex(m, th, cook_c > 0 ? cook_c : NAN, pred, act);
+	}
+	sqlite3_finalize(st);
+}
+
+static void record_food_learning(const pf_notify_probe *p, double now, double predicted_c, double actual_c)
+{
+	if (!pf_db_handle() || !p) return;
+	if (!food_learning_enabled_for(p->meat, p->done)) {
+		LOGI("notify", "food learning disabled for %s / %s; skipping record", p->meat, p->done);
+		return;
+	}
+	ensure_food_learning_table();
+	const char *meat = p->meat[0] ? p->meat : "Custom";
+	const char *done = p->done[0] ? p->done : "Custom";
+	double cook_time_s = (p->cook_start_t > 0 && p->rest_watch_t >= p->cook_start_t) ? (p->rest_watch_t - p->cook_start_t) : 0;
+	double rest_time_s = (p->rest_watch_t > 0 && p->rest_peak_t >= p->rest_watch_t) ? (p->rest_peak_t - p->rest_watch_t) : 0;
+	sqlite3_stmt *st = NULL;
+	if (sqlite3_prepare_v2(pf_db_handle(),
+	                       "INSERT INTO food_learning(ts,meat,done,probe,thickness_mm,setpoint_c,ambient_c,"
+	                       "pull_c,rest_peak_c,rest_target_c,predicted_carry_c,actual_carry_c,cook_time_s,rest_time_s,rest_insulated) "
+	                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	                       -1, &st, NULL) == SQLITE_OK) {
+		sqlite3_bind_double(st, 1, pf_wall());
+		sqlite3_bind_text(st, 2, meat, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(st, 3, done, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(st, 4, p->label, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_double(st, 5, p->pull_thick_mm > 0 ? p->pull_thick_mm : p->thickness_mm);
+		sqlite3_bind_double(st, 6, isfinite(p->pull_setpoint_c) ? p->pull_setpoint_c : 0);
+		sqlite3_bind_double(st, 7, isfinite(p->pull_amb_c) ? p->pull_amb_c : (isfinite(p->pull_cook_c) ? p->pull_cook_c : 0));
+		sqlite3_bind_double(st, 8, p->pull_c);
+		sqlite3_bind_double(st, 9, p->rest_peak_c);
+		sqlite3_bind_double(st, 10, p->rest_c > 0 ? p->rest_c : p->target_c);
+		sqlite3_bind_double(st, 11, predicted_c);
+		sqlite3_bind_double(st, 12, actual_c);
+		sqlite3_bind_double(st, 13, cook_time_s);
+		sqlite3_bind_double(st, 14, rest_time_s);
+		sqlite3_bind_int(st, 15, p->rest_insulated ? 1 : 0);
+		sqlite3_step(st);
+		sqlite3_finalize(st);
+	}
+	(void)now;
+	pf_carryover_learn_ex(meat, p->pull_thick_mm, p->pull_cook_c, predicted_c, actual_c);
+}
+
+cJSON *pf_food_learning_list_json(pf_units units, const char *meat, const char *done)
+{
+	cJSON *root = cJSON_CreateObject();
+	cJSON_AddBoolToObject(root, "enabled", pf_set_bool("notify.food_learning_enabled", true));
+	cJSON *arr = cJSON_AddArrayToObject(root, "entries");
+	if (!pf_db_handle()) return root;
+	ensure_food_learning_table();
+	bool has_m = meat && meat[0];
+	bool has_d = done && done[0];
+	const char *sql = has_m && has_d
+		? "SELECT id,ts,meat,done,probe,thickness_mm,setpoint_c,ambient_c,pull_c,rest_peak_c,rest_target_c,predicted_carry_c,actual_carry_c,cook_time_s,rest_time_s,rest_insulated "
+		  "FROM food_learning WHERE LOWER(meat)=LOWER(?) AND LOWER(done)=LOWER(?) ORDER BY ts DESC, id DESC LIMIT 200"
+		: has_m
+			? "SELECT id,ts,meat,done,probe,thickness_mm,setpoint_c,ambient_c,pull_c,rest_peak_c,rest_target_c,predicted_carry_c,actual_carry_c,cook_time_s,rest_time_s,rest_insulated "
+			  "FROM food_learning WHERE LOWER(meat)=LOWER(?) ORDER BY ts DESC, id DESC LIMIT 200"
+			: "SELECT id,ts,meat,done,probe,thickness_mm,setpoint_c,ambient_c,pull_c,rest_peak_c,rest_target_c,predicted_carry_c,actual_carry_c,cook_time_s,rest_time_s,rest_insulated "
+			  "FROM food_learning ORDER BY ts DESC, id DESC LIMIT 200";
+	sqlite3_stmt *st = NULL;
+	if (sqlite3_prepare_v2(pf_db_handle(), sql, -1, &st, NULL) != SQLITE_OK) return root;
+	if (has_m) sqlite3_bind_text(st, 1, meat, -1, SQLITE_TRANSIENT);
+	if (has_m && has_d) sqlite3_bind_text(st, 2, done, -1, SQLITE_TRANSIENT);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+		cJSON *o = cJSON_CreateObject();
+		double th_mm = sqlite3_column_double(st, 5);
+		double sp_c = sqlite3_column_double(st, 6);
+		double amb_c = sqlite3_column_double(st, 7);
+		double pull_c = sqlite3_column_double(st, 8);
+		double peak_c = sqlite3_column_double(st, 9);
+		double targ_c = sqlite3_column_double(st, 10);
+		double pred_c = sqlite3_column_double(st, 11);
+		double act_c = sqlite3_column_double(st, 12);
+		double dc = units == PF_UNITS_C ? 1.0 : 9.0 / 5.0;
+		cJSON_AddNumberToObject(o, "id", sqlite3_column_int(st, 0));
+		cJSON_AddNumberToObject(o, "ts", sqlite3_column_double(st, 1));
+		cJSON_AddStringToObject(o, "meat", (const char *)sqlite3_column_text(st, 2));
+		cJSON_AddStringToObject(o, "done", (const char *)sqlite3_column_text(st, 3));
+		cJSON_AddStringToObject(o, "probe", sqlite3_column_text(st, 4) ? (const char *)sqlite3_column_text(st, 4) : "");
+		cJSON_AddNumberToObject(o, "thickness", th_mm > 0 ? (units == PF_UNITS_C ? round(th_mm) / 10.0 : round((th_mm / 25.4) * 20.0) / 20.0) : 0);
+		cJSON_AddNumberToObject(o, "setpoint", sp_c > 0 ? round(pf_from_c(sp_c, units) * 10.0) / 10.0 : 0);
+		cJSON_AddNumberToObject(o, "ambient", amb_c > 0 ? round(pf_from_c(amb_c, units) * 10.0) / 10.0 : 0);
+		cJSON_AddNumberToObject(o, "pull_temp", round(pf_from_c(pull_c, units) * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "rest_peak", round(pf_from_c(peak_c, units) * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "rest_target", targ_c > 0 ? round(pf_from_c(targ_c, units) * 10.0) / 10.0 : 0);
+		cJSON_AddNumberToObject(o, "predicted_carry", round(pred_c * dc * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "actual_carry", round(act_c * dc * 10.0) / 10.0);
+		cJSON_AddNumberToObject(o, "cook_time_s", round(sqlite3_column_double(st, 13)));
+		cJSON_AddNumberToObject(o, "rest_time_s", round(sqlite3_column_double(st, 14)));
+		cJSON_AddBoolToObject(o, "rest_insulated", sqlite3_column_int(st, 15) != 0);
+		cJSON_AddItemToArray(arr, o);
+	}
+	sqlite3_finalize(st);
+	cJSON_AddItemToObject(root, "summary", pf_carryover_learned_json());
+	return root;
+}
+
+int pf_food_learning_delete(int id)
+{
+	if (!pf_db_handle() || id <= 0) return -1;
+	ensure_food_learning_table();
+	char meat[64] = "";
+	sqlite3_stmt *q = NULL;
+	if (sqlite3_prepare_v2(pf_db_handle(), "SELECT meat FROM food_learning WHERE id=?", -1, &q, NULL) == SQLITE_OK) {
+		sqlite3_bind_int(q, 1, id);
+		if (sqlite3_step(q) == SQLITE_ROW && sqlite3_column_text(q, 0))
+			pf_strlcpy(meat, (const char *)sqlite3_column_text(q, 0), sizeof meat);
+		sqlite3_finalize(q);
+	}
+	sqlite3_stmt *d = NULL;
+	if (sqlite3_prepare_v2(pf_db_handle(), "DELETE FROM food_learning WHERE id=?", -1, &d, NULL) != SQLITE_OK) return -1;
+	sqlite3_bind_int(d, 1, id);
+	sqlite3_step(d);
+	int ch = sqlite3_changes(pf_db_handle());
+	sqlite3_finalize(d);
+	if (meat[0]) recompute_carryover_for(meat);
+	return ch > 0 ? 0 : -1;
+}
+
+int pf_food_learning_clear(const char *meat, const char *done)
+{
+	if (!pf_db_handle()) return -1;
+	ensure_food_learning_table();
+	bool has_m = meat && meat[0];
+	bool has_d = done && done[0];
+	if (!has_m) {
+		pf_db_exec("DELETE FROM food_learning;");
+		pf_carryover_forget();
+		return 0;
+	}
+	sqlite3_stmt *d = NULL;
+	const char *sql = has_d
+		? "DELETE FROM food_learning WHERE LOWER(meat)=LOWER(?) AND LOWER(done)=LOWER(?)"
+		: "DELETE FROM food_learning WHERE LOWER(meat)=LOWER(?)";
+	if (sqlite3_prepare_v2(pf_db_handle(), sql, -1, &d, NULL) != SQLITE_OK) return -1;
+	sqlite3_bind_text(d, 1, meat, -1, SQLITE_TRANSIENT);
+	if (has_d) sqlite3_bind_text(d, 2, done, -1, SQLITE_TRANSIENT);
+	sqlite3_step(d);
+	sqlite3_finalize(d);
+	recompute_carryover_for(meat);
+	return 0;
+}
+
 void pf_carryover_forget(void)
 {
 	if (!pf_db_handle()) return;
 	pf_db_exec("DELETE FROM kv WHERE ns='notify' AND key LIKE 'carry:%';");
+	ensure_food_learning_table();
+	pf_db_exec("DELETE FROM food_learning;");
 }
 
 cJSON *pf_carryover_learned_json(void)
@@ -675,6 +902,7 @@ int pf_notify_set_rest(pf_notify *n, const char *label, double rest_c, int after
 	p->thickness_mm = keep_mm;
 	p->rest_insulated = keep_ins;
 	p->rest_min = keep_rmin;
+	p->cook_start_t = pf_now();
 	return 0;
 }
 
@@ -821,7 +1049,7 @@ static double combine_eta(double e_slope, double e_pde, double cur_c, bool has_c
 	return -1;
 }
 
-static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, double eff_mm)
+static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, double eff_mm, double now)
 {
 	double lin[PF_ETA_SAMPLES];
 	int n = p->hist_len;
@@ -833,15 +1061,30 @@ static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, doubl
 
 	p->eta_step_s = -1;
 	p->next_step[0] = 0;
+	p->next_step_temp_c = 0;
 	const pf_notify_step *next = NULL;
-	for (int k = 0; k < p->nsteps; k++)
-		if (!p->steps[k].fired && (!next || p->steps[k].temp_c < next->temp_c)) next = &p->steps[k];
+	for (int k = 0; k < p->nsteps; k++) {
+		if (!p->steps[k].fired) { next = &p->steps[k]; break; }
+	}
 	if (next) {
-		double es_slope = pf_notify_estimate_eta_to(lin, n, next->temp_c, ETA_INTERVAL_S, cook_c);
-		double es_pde = (p->pde_init && n >= 1) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, next->temp_c) : -1;
-		double es = combine_eta(es_slope, es_pde, cur_c, has_climbed);
+		double es_temp = -1;
+		if (next->temp_c > 0) {
+			double es_slope = pf_notify_estimate_eta_to(lin, n, next->temp_c, ETA_INTERVAL_S, cook_c);
+			double es_pde = (p->pde_init && n >= 1) ? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, next->temp_c) : -1;
+			es_temp = combine_eta(es_slope, es_pde, cur_c, has_climbed);
+		}
+		double es_dur = -1;
+		if (next->duration_s > 0) {
+			double elapsed = next->started_t > 0 ? fmax(0.0, now - next->started_t) : 0.0;
+			es_dur = fmax(0.0, (double)next->duration_s - elapsed);
+		}
+		double es = -1;
+		if (es_temp >= 0 && es_dur >= 0) es = next->match_all ? fmax(es_temp, es_dur) : fmin(es_temp, es_dur);
+		else if (es_temp >= 0) es = es_temp;
+		else if (es_dur >= 0) es = es_dur;
 		if (es >= 0) p->eta_step_s = es;
 		snprintf(p->next_step, sizeof p->next_step, "%s", next->name);
+		p->next_step_temp_c = next->temp_c;
 	}
 
 	double e_slope = pf_notify_estimate_eta_to(lin, n, p->target_c, ETA_INTERVAL_S, cook_c);
@@ -872,13 +1115,24 @@ static void load_steps(pf_notify_probe *p, pf_units units)
 	cJSON_ArrayForEach(it, arr) {
 		if (p->nsteps >= PF_MAX_STEPS) break;
 		double t = pf_json_num(it, "temp", 0);
-		if (!(t > 0)) continue;
+		int dur = (int)pf_json_num(it, "duration_s", 0);
+		if (!(t > 0) && dur <= 0) continue;
 		pf_notify_step *st = &p->steps[p->nsteps++];
+		memset(st, 0, sizeof *st);
 		pf_strlcpy(st->name, pf_json_str(it, "name", "Step"), sizeof st->name);
-		st->temp_c = pf_to_c(t, units);
+		st->temp_c = t > 0 ? pf_to_c(t, units) : 0;
+		st->duration_s = dur > 0 ? dur : 0;
+		st->match_all = pf_json_bool(it, "match_all", false);
 		st->fired = false;
-		for (int k = 0; k < nkeep; k++)
-			if (fabs(keep[k].temp_c - st->temp_c) < 0.01 && !strcmp(keep[k].name, st->name)) { st->fired = keep[k].fired; break; }
+		st->started_t = 0;
+		for (int k = 0; k < nkeep; k++) {
+			if (fabs(keep[k].temp_c - st->temp_c) < 0.01 && keep[k].duration_s == st->duration_s
+			    && keep[k].match_all == st->match_all && !strcmp(keep[k].name, st->name)) {
+				st->fired = keep[k].fired;
+				st->started_t = keep[k].started_t;
+				break;
+			}
+		}
 	}
 	cJSON_Delete(arr);
 }
@@ -1001,6 +1255,8 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 					p->pull_predicted_c = p->carry_sm_c > 0 ? p->carry_sm_c : 0;
 					p->pull_cook_c = cook_c;
 					p->pull_thick_mm = eff_mm;
+					p->pull_amb_c = p->amb_on > 0 ? p->amb_on : cook_c;
+					p->pull_setpoint_c = n->cook_temp_c;
 					p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 					char key[96];
 					snprintf(key, sizeof key, "RULE_probe-target:%.32s", p->label);
@@ -1067,6 +1323,8 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				p->pull_predicted_c = p->carry_sm_c;
 				p->pull_cook_c = cook_c;
 				p->pull_thick_mm = eff_mm;
+				p->pull_amb_c = amb_ok ? amb : cook_c;
+				p->pull_setpoint_c = n->cook_temp_c;
 				p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 			}
 		}
@@ -1088,7 +1346,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			} else if (p->rest_peak_c - t >= 1.1) {
 				if ((p->rest_peak_c - t) / fmax(now - p->rest_peak_t, 1.0) < 0.1) {
 					double predicted = p->pull_predicted_c, actual = p->rest_peak_c - p->pull_c;
-					pf_carryover_learn_ex(p->meat, p->pull_thick_mm, p->pull_cook_c, predicted, actual);
+					record_food_learning(p, now, predicted, actual);
 				} else {
 					LOGI("notify", "%s fell straight off its peak: the probe came out, nothing learned", p->label);
 				}
@@ -1115,29 +1373,58 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 					p->pull_predicted_c = p->carry_sm_c;
 					p->pull_cook_c = cook_c;
 					p->pull_thick_mm = eff_mm;
+					p->pull_amb_c = amb_ok ? amb : cook_c;
+					p->pull_setpoint_c = n->cook_temp_c;
 					p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 				}
 				p->reached = true;
 				p->eta_s = -1;
 				if (p->after != PF_AFTER_NONE) { n->pending_action = p->after; p->after = PF_AFTER_NONE; }
 			} else if (do_eta) {
-				recalc_eta(p, cook_c, sear_fac, eff_mm);
+				recalc_eta(p, cook_c, sear_fac, eff_mm, now);
 			}
 		}
 
 		load_steps(p, units);
-		const pf_notify_step *next_st = NULL;
+		pf_notify_step *next_st = NULL;
 		for (int k = 0; k < p->nsteps; k++) {
-			pf_notify_step *st = &p->steps[k];
-			if (!st->fired && cooking && t >= st->temp_c) {
-				st->fired = true;
-				pf_events_emit("Probe_Step", st->name, "%s: %s · %.0f%s", name, st->name, pf_from_c(t, units), u);
-				pf_alarms_flash_probe_code("Probe_Step", p->label, name, st->name);
-			} else if (st->fired && t < st->temp_c - pf_delta_to_c(2, units)) st->fired = false;
-			if (!st->fired && (!next_st || st->temp_c < next_st->temp_c)) next_st = st;
+			if (!p->steps[k].fired) { next_st = &p->steps[k]; break; }
 		}
-		if (next_st) pf_strlcpy(p->next_step, next_st->name, sizeof p->next_step);
-		else { p->next_step[0] = 0; p->eta_step_s = -1; }
+		if (next_st) {
+			if (cooking && next_st->started_t <= 0) next_st->started_t = now;
+			bool has_temp = next_st->temp_c > 0;
+			bool has_dur = next_st->duration_s > 0;
+			bool temp_met = has_temp && t >= next_st->temp_c;
+			bool dur_met = has_dur && next_st->started_t > 0 && (now - next_st->started_t) >= next_st->duration_s;
+			bool met = (has_temp && has_dur)
+				? (next_st->match_all ? (temp_met && dur_met) : (temp_met || dur_met))
+				: (temp_met || dur_met);
+			if (cooking && met) {
+				next_st->fired = true;
+				pf_events_emit("Probe_Step", next_st->name, "%s: %s · %.0f%s", name, next_st->name, pf_from_c(t, units), u);
+				pf_alarms_flash_probe_code("Probe_Step", p->label, name, next_st->name);
+				next_st = NULL;
+				for (int k = 0; k < p->nsteps; k++) {
+					if (!p->steps[k].fired) { next_st = &p->steps[k]; break; }
+				}
+				if (next_st && cooking) next_st->started_t = now;
+			}
+		}
+		if (next_st) {
+			pf_strlcpy(p->next_step, next_st->name, sizeof p->next_step);
+			p->next_step_temp_c = next_st->temp_c;
+			/* Keep timer-only or hybrid countdown fresh every tick */
+			if (next_st->duration_s > 0) {
+				double rem = next_st->started_t > 0 ? fmax(0.0, (double)next_st->duration_s - (now - next_st->started_t)) : (double)next_st->duration_s;
+				if (next_st->temp_c <= 0) p->eta_step_s = rem;
+				else if (p->eta_step_s >= 0) p->eta_step_s = next_st->match_all ? fmax(p->eta_step_s, rem) : fmin(p->eta_step_s, rem);
+				else p->eta_step_s = rem;
+			}
+		} else {
+			p->next_step[0] = 0;
+			p->next_step_temp_c = 0;
+			p->eta_step_s = -1;
+		}
 
 		if (p->limit_high_c > 0) {
 			if (t > p->limit_high_c && !p->high_tripped) {

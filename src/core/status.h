@@ -55,7 +55,7 @@ typedef struct {
 	struct {
 		int after; double eta_s, limit_high_c, limit_low_c;
 		/* the same estimate aimed at the next step rather than the target, and which step that is */
-		double eta_step_s; char next_step[24];
+		double eta_step_s; char next_step[24]; double next_step_temp_c;
 		char meat[24], done[24];   /* what the target was chosen for */
 		double finish_c;           /* what it rests up to off the heat, 0 = not said */
 		double rest_c;             /* a rest-to target: the rest wanted; target is then the moving take-off */
@@ -67,7 +67,7 @@ typedef struct {
 		double rest_remaining_s;   /* seconds remaining in rest timer (-1 if untimed) */
 		double rest_peak_c;
 		/* the named temperatures on the way to the target, and what each has already said */
-		int nsteps; struct { char name[24]; double temp_c; bool fired; } steps[PF_MAX_STEPS];
+		int nsteps; struct { char name[24]; double temp_c; int duration_s; bool match_all; bool fired; } steps[PF_MAX_STEPS];
 	} notify[PF_MAX_PROBES]; /* parallel to sensors.p */
 	struct { bool running, paused; double remaining, duration; int after; } timer;
 	struct { bool active, waiting, needs_lid; char name[64]; int step, nsteps, stage, stages; pf_mode step_mode; double remaining_s; double clock_s; bool at_temp; int id; unsigned char flags[16]; char message[128]; } recipe;

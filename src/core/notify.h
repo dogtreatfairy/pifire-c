@@ -13,10 +13,13 @@ enum { PF_AFTER_NONE = 0, PF_AFTER_KEEPWARM = 1, PF_AFTER_SHUTDOWN = 2 };
  * "Wrap" at 165 -- which says something once, when it is crossed going up. It is what every probe
  * app worth using has: the target is where the meat comes off, and the steps are what you have to
  * be at the grill for before then. Held in settings so they survive a restart mid-cook. */
-#define PF_MAX_STEPS 4
+#define PF_MAX_STEPS 6
 typedef struct {
 	char name[24];
 	double temp_c;
+	int duration_s;
+	bool match_all;
+	double started_t;
 	bool fired;
 } pf_notify_step;
 
@@ -56,6 +59,9 @@ typedef struct {
 	bool pde_init;
 	double pull_cook_c;
 	double pull_thick_mm;
+	double pull_amb_c;
+	double pull_setpoint_c;
+	double cook_start_t;
 	double max_rate_c_s;
 	pf_notify_step steps[PF_MAX_STEPS];
 	int nsteps;
@@ -68,6 +74,7 @@ typedef struct {
 	 * or the probe is not climbing. */
 	double eta_step_s;
 	char next_step[24];
+	double next_step_temp_c;
 	bool reached;           /* the target has been met: latched so a rule sees target and temp together */
 	bool eta_warned;        /* the "about N minutes to target" notice went out for this target */
 	int eta_hits;           /* consecutive estimates under the warning threshold */
@@ -200,6 +207,10 @@ double pf_carryover_physics_c(double centre_c, double cook_c, double setpoint_c,
 /* the learned correction for a meat (and hierarchical cut/heat regime), 1 when nothing has been learned */
 double pf_carryover_k(const char *meat);
 double pf_carryover_k_ex(const char *meat, double thickness_mm, double cook_c);
+/* Food library learning history: list, delete individual cook, clear & recompute carryover calibration. */
+cJSON *pf_food_learning_list_json(pf_units units, const char *meat, const char *done);
+int pf_food_learning_delete(int id);
+int pf_food_learning_clear(const char *meat, const char *done);
 void   pf_carryover_learn(const char *meat, double predicted_c, double actual_c);
 void   pf_carryover_learn_ex(const char *meat, double thickness_mm, double cook_c, double predicted_c, double actual_c);
 void   pf_carryover_forget(void);

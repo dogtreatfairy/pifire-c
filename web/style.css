@@ -4888,6 +4888,321 @@ form > .field:first-child, form > .toggle:first-child {
   gap: 8px;
   padding: 0 10px 10px;
 }
+.ha-card {
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  overflow: hidden;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.ha-card > summary {
+  list-style: none;
+}
+.ha-card > summary::-webkit-details-marker,
+.ha-card > summary::after {
+  display: none;
+  content: none;
+}
+.ha-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 8px 8px 10px !important;
+  cursor: pointer;
+  user-select: none;
+}
+.ha-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--muted);
+  flex: none;
+  transition: transform 150ms ease;
+}
+.ha-chev .ic {
+  width: 17px;
+  height: 17px;
+}
+.ha-card[open] > .ha-card-head > .ha-chev {
+  transform: rotate(180deg);
+}
+.ha-type-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+  flex: none;
+}
+.ha-type-ic .ic {
+  width: 18px;
+  height: 18px;
+}
+.ha-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ha-card-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ha-card-sub {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ha-hdr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  padding: 0;
+}
+.ha-hdr-btn:hover,
+.ha-hdr-btn:active {
+  background: var(--surface2);
+  color: var(--text);
+}
+.ha-hdr-btn .ic {
+  width: 18px;
+  height: 18px;
+}
+.ha-drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+.ha-drag-handle:active {
+  cursor: grabbing;
+}
+.ha-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--line);
+}
+.ha-card-body > .field {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.ha-card-body > .toggle {
+  margin: 0;
+  padding: 2px 0 0;
+  border: 0;
+}
+.ha-nested-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ha-add-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface2));
+  color: var(--accent-ink);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ha-add-pill .ic {
+  width: 16px;
+  height: 16px;
+}
+.ha-add-pill:hover,
+.ha-add-pill:active {
+  background: color-mix(in oklab, var(--accent) 24%, var(--surface2));
+}
+.ha-menu-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ha-menu-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 2px 6px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ha-menu-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.ha-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.ha-menu-item:hover:not(:disabled),
+.ha-menu-item:active:not(:disabled) {
+  background: var(--surface2);
+}
+.ha-menu-item:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ha-menu-item.danger {
+  color: var(--danger-ink);
+}
+.ha-menu-ic {
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+  flex: none;
+}
+.ha-menu-item.danger .ha-menu-ic {
+  color: var(--danger-ink);
+}
+.ha-menu-lbl {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ha-menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 2px 0;
+}
+.cg-ha-step.ha-dragging {
+  opacity: 0.45;
+}
+.cg-ha-step.ha-drop-target > .ha-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.cg-set-card {
+  padding: 4px 14px !important;
+  margin-bottom: 0 !important;
+}
+.cg-set-card > .field {
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.cg-set-card > .field:first-child {
+  border-top: 0;
+}
+/* Sub-selection segmented controls use an elevated neutral surface so the single
+   orange primary CTA (Set Target / Save) stands out unmistakably. */
+.cg-set-card .segmented,
+.ha-card-body .segmented {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 3px;
+}
+.cg-set-card .segmented button,
+.ha-card-body .segmented button {
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.cg-set-card .segmented button.active,
+.ha-card-body .segmented button.active {
+  background: var(--surface2);
+  border-color: var(--line2);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.cg-plinks.bat {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.cg-plinks.crit {
+  color: var(--danger-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.cg-plinks .cg-vbatt {
+  width: 6.5px;
+  height: 10px;
+}
+.cg-pbr {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.cg-pbr-ic {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.cg-lib-tabs {
+  margin-bottom: 10px;
+}
+.cg-lib-tabs .segmented {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 3px;
+}
+.cg-lib-tabs .segmented button {
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.cg-lib-tabs .segmented button.active {
+  background: var(--surface2);
+  border-color: var(--line2);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.cg-food-lib {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cg-food-grp > .ha-card-body > .ios-list {
+  margin: 0;
+}
 /* Prevent iOS Safari / mobile browser auto-zoom when focusing inputs/selects (< 16px)
    and prevent double-tap zoom on buttons/controls. */
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
