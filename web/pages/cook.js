@@ -1103,151 +1103,76 @@ const PROBE_SCOPES = [
   ['all', 'All / Last'],
 ];
 
-/* Convert daemon recipe steps into a flat linear timeline of atomic steps:
- *   - { type: 'startup' }
- *   - { type: 'mode', mode: 'Hold'|'Smoke', setpoint, s_plus }
- *   - { type: 'wait', _e, _tr, message, lead_min, lead_message }
- *   - { type: 'finish', mode: 'Shutdown'|'Stop', message }
- */
-function stepsToTimeline(steps) {
-  const items = [];
-  let prev = null;
-  for (const s of (steps || [])) {
-    if (s.mode === 'Startup') {
-      items.push({ type: 'startup' });
-      continue;
-    }
-    if (s.mode === 'Shutdown' || s.mode === 'Stop') {
-      items.push({ type: 'finish', mode: s.mode, message: s.message || '' });
-      continue;
-    }
-    const mode = s.mode === 'Smoke' ? 'Smoke' : 'Hold';
-    const sp = mode === 'Hold' ? (s.setpoint || (PF.units === 'C' ? 110 : 225)) : 0;
-    const spPlus = !!s.s_plus;
-    const sameMode = prev && prev.mode === mode && prev.setpoint === sp && prev.s_plus === spPlus;
-    if (!sameMode) {
-      items.push({ type: 'mode', mode, setpoint: sp, s_plus: spPlus });
-      prev = { mode, setpoint: sp, s_plus: spPlus };
-    }
-    const e = splitEnding(s.ends);
-    const hasCond = (e.when?.conditions?.length || 0) > 0 || e.carry !== 'auto' || !!s.message || !!s.lead_min || !!s.lead_message;
-    if (hasCond) {
-      items.push({
-        type: 'wait',
-        _e: e,
-        _tr: parseCondTree(e.when),
-        alertOn: !!s.message,
-        message: s.message || '',
-        lead_min: s.lead_min || 0,
-        lead_message: s.lead_message || '',
-      });
-    }
-  }
-  return items;
-}
-
-function timelineToSteps(items) {
-  const out = [];
-  let cur = { mode: 'Hold', setpoint: PF.units === 'C' ? 110 : 225, s_plus: false };
-  let pendingMode = null;
-
-  const flushPending = () => {
-    if (!pendingMode) return;
-    out.push({
-      mode: pendingMode.mode,
-      setpoint: pendingMode.mode === 'Hold' ? pendingMode.setpoint : 0,
-      s_plus: !!pendingMode.s_plus,
-      ends: blankEnds(),
-      message: '',
-    });
-    pendingMode = null;
-  };
-
-  for (const it of items) {
-    if (it.type === 'startup') {
-      flushPending();
-      out.push({ mode: 'Startup' });
-    } else if (it.type === 'mode') {
-      flushPending();
-      cur = { mode: it.mode, setpoint: it.mode === 'Hold' ? (it.setpoint || 0) : 0, s_plus: !!it.s_plus };
-      pendingMode = cur;
-    } else if (it.type === 'wait') {
-      const m = pendingMode || cur;
-      pendingMode = null;
-      const when = buildCondTree(it._tr, true);
-      const st = {
-        mode: m.mode,
-        setpoint: m.mode === 'Hold' ? m.setpoint : 0,
-        s_plus: !!m.s_plus,
-        ends: joinEnding(when, it._e.carry),
-        message: it.message || '',
-      };
-      if (it.lead_min) st.lead_min = it.lead_min;
-      if (it.lead_message) st.lead_message = it.lead_message;
-      out.push(st);
-    } else if (it.type === 'finish') {
-      flushPending();
-      const st = { mode: it.mode || 'Shutdown' };
-      if (it.message) st.message = it.message;
-      out.push(st);
-    }
-  }
-  flushPending();
-  return out;
-}
-
 const MODE_ONLY = [['Hold', 'Hold'], ['Smoke', 'Smoke']];
+const CARRY_SHORT = {
+  auto: 'Auto-advance',
+  prompt: 'Pause to confirm',
+  lid_or: 'Lid open or confirm',
+  lid_and: 'Lid open, then confirm',
+};
 
 function recipeEditor(rec0, isNew) {
   const rec = structuredClone(rec0);
   rec.steps ||= [];
   rec.units = PF.units;   /* the numbers on screen are in the unit shown, and are stored as such */
-  const items = stepsToTimeline(rec.steps);
+  for (const s of rec.steps) {
+    if (s.mode === 'Hold' || s.mode === 'Smoke') {
+      s._e = splitEnding(s.ends);
+      s._tr = parseCondTree(s._e.when);
+      s._alertOn = !!s.message;
+    }
+  }
 
   return pushScreen((close) => {
     const wrap = el('div', { class: 'sheet' });
     let ready = false;
-    const syncRec = () => { rec.steps = timelineToSteps(items); };
-    const touched = () => { syncRec(); if (ready) wrap.dispatchEvent(new CustomEvent('pf-dirty', { bubbles: true })); };
+    const syncStep = (s) => {
+      if (s.mode !== 'Hold' && s.mode !== 'Smoke') return;
+      s._e ||= splitEnding(s.ends);
+      s._tr ||= parseCondTree(s._e.when);
+      s._e.when = buildCondTree(s._tr, true);
+      s.ends = joinEnding(s._e.when, s._e.carry);
+    };
+    const syncAll = () => { for (const s of rec.steps) syncStep(s); };
+    const touched = () => { syncAll(); if (ready) wrap.dispatchEvent(new CustomEvent('pf-dirty', { bubbles: true })); };
     const body = el('div');
-    let openIdx = isNew ? Math.min(2, items.length - 1) : -1;
+    let openIdx = isNew ? Math.min(1, rec.steps.length - 1) : -1;
     const spPresets = PF.units === 'C' ? [80, 107, 120, 135, 150, 175, 205, 230, 260] : [180, 225, 250, 275, 300, 350, 400, 450, 500];
 
-    const stepSummaryText = (it) => {
-      if (it.type === 'startup') return { main: 'Startup', sub: 'Ignite grill if cold' };
-      if (it.type === 'finish') return { main: it.mode === 'Stop' ? 'Stop' : 'Finish', sub: it.message || 'Shut down grill' };
-      if (it.type === 'mode') {
-        const main = it.mode === 'Hold' ? `Hold ${it.setpoint || 0}${degUnit()}` : 'Smoke';
-        return { main, sub: it.s_plus ? 'Set pit mode · Smoke+' : 'Set pit mode' };
-      }
-      const { whenPill, thenPill } = describeTriggerPills(it._tr, it._e.carry);
-      const actions = [];
-      if (it.alertOn || it.message) actions.push(it.message ? `Alert ("${it.message}")` : 'Alert user');
-      actions.push(thenPill);
-      return { main: `When ${whenPill}`, sub: actions.join(' · ') };
+    const stepSummaryText = (s) => {
+      if (s.mode === 'Startup') return { main: 'Startup', sub: 'Ignite grill if cold' };
+      if (s.mode === 'Shutdown' || s.mode === 'Stop') return { main: s.mode === 'Stop' ? 'Stop' : 'Finish', sub: s.message || 'Shut down grill' };
+      const main = s.mode === 'Hold'
+        ? `Hold ${s.setpoint || 0}${degUnit()}${s.s_plus ? ' · Smoke+' : ''}`
+        : `Smoke${s.s_plus ? ' · Smoke+' : ''}`;
+      const whenTxt = describeCondTree(s._tr, false);
+      const actParts = [];
+      if (s._alertOn || s.message) actParts.push('Alert');
+      actParts.push(CARRY_SHORT[s._e?.carry || 'auto'] || 'Auto-advance');
+      return { main, sub: `Until ${whenTxt} · ${actParts.join(' & ')}` };
     };
 
-    const stepCard = (it, i, redraw) => {
-      const isStart = it.type === 'startup';
-      const isEnd = it.type === 'finish';
-      const canUp = !isStart && !isEnd && i > 0 && items[i - 1].type !== 'startup';
-      const canDown = !isStart && !isEnd && i < items.length - 1 && items[i + 1].type !== 'finish';
+    const stepCard = (s, i, redraw) => {
+      const isStart = s.mode === 'Startup';
+      const isEnd = s.mode === 'Shutdown' || s.mode === 'Stop';
+      const canUp = !isStart && !isEnd && i > 0 && rec.steps[i - 1].mode !== 'Startup';
+      const canDown = !isStart && !isEnd && i < rec.steps.length - 1 && rec.steps[i + 1].mode !== 'Shutdown' && rec.steps[i + 1].mode !== 'Stop';
       const det = el('details', { class: 'fold cg-tl-card', open: i === openIdx });
       const titleMain = el('div', { class: 'cg-tl-main' });
       const titleSub = el('div', { class: 'cg-tl-sub' });
       const retitle = () => {
-        const { main, sub } = stepSummaryText(it);
+        const { main, sub } = stepSummaryText(s);
         titleMain.textContent = main;
         titleSub.textContent = sub;
       };
-      const changed = () => { touched(); retitle(); };
+      const changed = () => { syncStep(s); touched(); retitle(); };
 
       const move = (dir) => (e) => {
         e.preventDefault(); e.stopPropagation();
         const j = i + dir;
-        if (j < 0 || j >= items.length) return;
-        const [moved] = items.splice(i, 1);
-        items.splice(j, 0, moved);
+        if (j < 0 || j >= rec.steps.length) return;
+        const [moved] = rec.steps.splice(i, 1);
+        rec.steps.splice(j, 0, moved);
         openIdx = det.open ? j : -1;
         touched(); redraw();
       };
@@ -1265,37 +1190,39 @@ function recipeEditor(rec0, isNew) {
 
       const drawInner = () => {
         inner.innerHTML = '';
-        if (it.type === 'startup') {
+        if (isStart) {
           inner.append(el('p', { class: 'help', style: 'margin:0' }, 'Automatically ignites the grill if starting from cold (skipped if already lit).'));
-        } else if (it.type === 'finish') {
+        } else if (isEnd) {
           inner.append(
             el('p', { class: 'help', style: 'margin:0' }, 'Begins the grill shutdown cool-down cycle.'),
-            field('Completion Alert', el('input', { type: 'text', value: it.message || '', placeholder: 'Optional notification when cook finishes',
-              onchange: (e) => { it.message = e.target.value; changed(); } })));
-        } else if (it.type === 'mode') {
-          inner.append(field('Mode', segmented(MODE_ONLY, it.mode, (v) => { it.mode = v; changed(); drawInner(); })));
-          if (it.mode === 'Hold') {
+            field('Completion Alert', el('input', { type: 'text', value: s.message || '', placeholder: 'Optional notification when cook finishes',
+              onchange: (e) => { s.message = e.target.value; changed(); } })));
+        } else {
+          s._e ||= splitEnding(s.ends);
+          s._tr ||= parseCondTree(s._e.when);
+
+          /* --- 1. DO (Grill Mode & Temp) --- */
+          inner.append(el('div', { class: 'cg-tl-sec-lbl' }, 'Do'));
+          inner.append(field('Mode', segmented(MODE_ONLY, s.mode, (v) => { s.mode = v; changed(); drawInner(); })));
+          if (s.mode === 'Hold') {
             const syncChips = () => {
-              for (const b of chips.children) b.classList.toggle('on', Number(it.setpoint) === Number(b.textContent));
+              for (const b of chips.children) b.classList.toggle('on', Number(s.setpoint) === Number(b.textContent));
             };
-            const spInput = num(() => it.setpoint, (v) => { it.setpoint = v; syncChips(); });
+            const spInput = num(() => s.setpoint, (v) => { s.setpoint = v; syncChips(); });
             const chips = el('div', { class: 'cg-rec-presets' }, ...spPresets.map((v) =>
               el('button', {
                 type: 'button',
-                class: `cg-sr-btn${Number(it.setpoint) === v ? ' on' : ''}`,
-                onclick: () => { it.setpoint = v; spInput.value = String(v); syncChips(); changed(); },
+                class: `cg-sr-btn${Number(s.setpoint) === v ? ' on' : ''}`,
+                onclick: () => { s.setpoint = v; spInput.value = String(v); syncChips(); changed(); },
               }, String(v))));
             inner.append(field(`Pit Setpoint (${degUnit()})`, el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, spInput, chips)));
           }
           inner.append(el('label', { class: 'toggle' },
             el('div', {}, el('div', {}, 'Smoke+')),
-            el('span', { class: 'switch' }, el('input', { type: 'checkbox', checked: !!it.s_plus,
-              onchange: (e) => { it.s_plus = e.target.checked; changed(); } }), el('span'))));
-        } else if (it.type === 'wait') {
-          const syncWait = () => {
-            it._e.when = buildCondTree(it._tr, true);
-            changed();
-          };
+            el('span', { class: 'switch' }, el('input', { type: 'checkbox', checked: !!s.s_plus,
+              onchange: (e) => { s.s_plus = e.target.checked; changed(); } }), el('span'))));
+
+          /* --- 2. UNTIL (Recursive AND / OR Condition Tree) --- */
           const renderNode = (node, depth, onRemove) => {
             const isGroup = node.kind === 'and' || node.kind === 'or';
             const wrapEl = el('div', { class: depth === 0 ? 'cg-cond-root' : `cg-cond-box${isGroup ? ' grp' : ''} d${Math.min(depth, 3)}` });
@@ -1313,22 +1240,18 @@ function recipeEditor(rec0, isNew) {
                 delete node.children;
               } else {
                 node.kind = nextKind;
-                if (nextKind === 'pit') {
-                  const prevMode = items.slice(0, i).reverse().find((x) => x.type === 'mode' && x.mode === 'Hold');
-                  if (prevMode?.setpoint > 0) node.temp = Math.round(prevMode.setpoint);
-                }
-                if (nextKind === 'manual' && depth === 0 && it._e.carry === 'auto') it._e.carry = 'prompt';
+                if (nextKind === 'pit' && s.setpoint > 0) node.temp = Math.round(s.setpoint);
+                if (nextKind === 'manual' && depth === 0 && s._e.carry === 'auto') s._e.carry = 'prompt';
               }
-              syncWait(); drawInner();
+              changed(); drawInner();
             });
 
-            const headRow = el('div', { class: 'cg-node-head' },
+            wrapEl.append(el('div', { class: 'cg-node-head' },
               kindSel,
               onRemove ? el('button', {
                 type: 'button', class: 'cg-cond-rm', 'aria-label': 'Remove Condition',
                 onclick: onRemove,
-              }, lucide('x')) : null);
-            wrapEl.append(headRow);
+              }, lucide('x')) : null));
 
             if (isGroup) {
               node.children ||= [defaultLeaf('probe'), defaultLeaf('timer')];
@@ -1340,7 +1263,7 @@ function recipeEditor(rec0, isNew) {
                 }
                 list.append(renderNode(child, depth + 1, node.children.length > 1 ? () => {
                   node.children.splice(ci, 1);
-                  syncWait(); drawInner();
+                  changed(); drawInner();
                 } : null));
               });
               list.append(el('button', {
@@ -1349,7 +1272,7 @@ function recipeEditor(rec0, isNew) {
                 onclick: () => {
                   const next = node.children.some((x) => x.kind === 'timer') ? 'probe' : 'timer';
                   node.children.push(defaultLeaf(next));
-                  syncWait(); drawInner();
+                  changed(); drawInner();
                 },
               }, lucide('plus'), 'Add Condition'));
               wrapEl.append(list);
@@ -1365,62 +1288,74 @@ function recipeEditor(rec0, isNew) {
                   node.scope = sc;
                   if (sc === 'avg' && node.metric !== 'temp') node.metric = 'temp';
                   if (sc === 'all' && node.metric === 'rested') node.metric = 'target';
-                  syncWait(); drawInner();
+                  changed(); drawInner();
                 })),
                 field('Condition', selectBox(metricOpts, node.metric, (v) => {
-                  node.metric = v; syncWait(); drawInner();
+                  node.metric = v; changed(); drawInner();
                 }))));
               if (node.metric !== 'target') {
                 const lbl = node.metric === 'rested' ? `Predicted Rest Target (${degUnit()})` : `Target Temperature (${degUnit()})`;
-                wrapEl.append(field(lbl, num(() => node.temp, (v) => { node.temp = Math.round(v); syncWait(); }, { placeholder: 'e.g. 125' })));
+                wrapEl.append(field(lbl, num(() => node.temp, (v) => { node.temp = Math.round(v); }, { placeholder: 'e.g. 125' })));
               } else {
                 const note = node.scope === 'all'
-                  ? 'Alerts each probe at its removal temp; finishes when the last probe is done.'
-                  : 'Triggers when the first selected probe reaches its removal temp.';
+                  ? 'Alerts each probe at its removal temp; completes when the last probe finishes.'
+                  : 'Completes when the first selected probe reaches its removal temp.';
                 wrapEl.append(el('p', { class: 'help', style: 'margin:0' }, note));
               }
             } else if (node.kind === 'pit') {
               wrapEl.append(field(`Pit Temperature Reaches (${degUnit()})`,
-                num(() => node.temp, (v) => { node.temp = Math.round(v); syncWait(); }, { placeholder: 'e.g. 400' })));
+                num(() => node.temp, (v) => { node.temp = Math.round(v); }, { placeholder: 'e.g. 400' })));
             } else if (node.kind === 'timer') {
               wrapEl.append(field('Duration (minutes)',
-                num(() => node.mins, (v) => { node.mins = Math.max(1, Math.round(v)); syncWait(); }, { placeholder: 'e.g. 4' })));
+                num(() => node.mins, (v) => { node.mins = Math.max(1, Math.round(v)); }, { placeholder: 'e.g. 4' })));
             } else if (node.kind === 'manual') {
-              wrapEl.append(el('p', { class: 'help', style: 'margin:0' }, depth === 0 ? 'Holds until manually confirmed or advanced.' : 'Triggers on user confirmation.'));
+              wrapEl.append(el('p', { class: 'help', style: 'margin:0' }, depth === 0 ? 'Runs until manually confirmed or advanced.' : 'Triggers on user confirmation.'));
             } else if (node.kind === 'raw') {
               wrapEl.append(el('div', { class: 'field' }, el('label', {}, 'Custom Condition'),
-                condNode(node.raw, 'step', syncWait, null, 0, { flat: true, exclude: ['prompt', 'lid'] })));
+                condNode(node.raw, 'step', changed, null, 0, { flat: true, exclude: ['prompt', 'lid'] })));
             }
             return wrapEl;
           };
 
-          inner.append(el('div', { class: 'cg-tl-sec-lbl' }, 'When'), renderNode(it._tr, 0, null));
+          inner.append(el('div', { class: 'cg-tl-actions' },
+            el('div', { class: 'cg-tl-sec-lbl' }, 'Until'),
+            renderNode(s._tr, 0, null)));
 
+          /* --- 3. THEN (Compoundable Actions) --- */
+          const carryMode = s._e.carry === 'auto' ? 'auto' : s._e.carry === 'prompt' ? 'prompt' : 'lid';
           const actBox = el('div', { class: 'cg-tl-actions' },
-            el('div', { class: 'cg-tl-sec-lbl' }, 'Actions'),
+            el('div', { class: 'cg-tl-sec-lbl' }, 'Then'),
+            segmented([['auto', 'Auto-Advance'], ['prompt', 'Confirm'], ['lid', 'Lid / Confirm']], carryMode, (v) => {
+              s._e.carry = v === 'lid' ? (s._e.carry === 'lid_and' ? 'lid_and' : 'lid_or') : v;
+              changed(); drawInner();
+            }),
+            carryMode === 'lid' ? selectBox(
+              [['lid_or', 'On Lid Open OR Confirm'], ['lid_and', 'On Lid Open, THEN Confirm']],
+              s._e.carry,
+              (v) => { s._e.carry = v; changed(); }) : null,
             el('label', { class: 'toggle' },
               el('div', {}, el('div', {}, 'Alert User')),
               el('span', { class: 'switch' }, el('input', {
                 type: 'checkbox',
-                checked: !!(it.alertOn || it.message),
+                checked: !!(s._alertOn || s.message),
                 onchange: (e) => {
-                  it.alertOn = e.target.checked;
-                  if (!it.alertOn) { it.message = ''; it.lead_min = 0; it.lead_message = ''; }
+                  s._alertOn = e.target.checked;
+                  if (!s._alertOn) { s.message = ''; s.lead_min = 0; s.lead_message = ''; }
                   changed(); drawInner();
                 },
               }), el('span'))),
-            (it.alertOn || it.message) ? field('Alert Message', el('input', {
-              type: 'text', value: it.message || '', placeholder: 'e.g., Flip steaks / Remove from heat',
-              onchange: (e) => { it.message = e.target.value; changed(); },
+            (s._alertOn || s.message) ? field('Alert Message', el('input', {
+              type: 'text', value: s.message || '', placeholder: 'e.g., Load food / Flip steaks',
+              onchange: (e) => { s.message = e.target.value; changed(); },
             })) : null,
-            field('Next Action', selectBox(CARRY, it._e.carry, (v) => { it._e.carry = v; syncWait(); })),
-            (it.alertOn || it.message) ? el('details', { class: 'fold cg-ha-sub' }, el('summary', {}, el('span', {}, 'Pre-Step Warning')),
+            (s._alertOn || s.message) ? el('details', { class: 'fold cg-ha-sub' }, el('summary', {}, el('span', {}, 'Pre-Step Warning')),
               el('div', { class: 'cg-ha-sub-body' },
-                field('Minutes Before', num(() => it.lead_min, (v) => (it.lead_min = v), { placeholder: '0' })),
-                field('Warning Message', el('input', { type: 'text', value: it.lead_message || '', placeholder: 'e.g., Prep foil or tray',
-                  onchange: (e) => { it.lead_message = e.target.value; changed(); } })))) : null);
+                field('Minutes Before', num(() => s.lead_min, (v) => (s.lead_min = v), { placeholder: '0' })),
+                field('Warning Message', el('input', { type: 'text', value: s.lead_message || '', placeholder: 'e.g., Prep foil or tray',
+                  onchange: (e) => { s.lead_message = e.target.value; changed(); } })))) : null);
           inner.append(actBox);
         }
+
         if (!isStart) {
           const foot = el('div', { class: 'cg-tl-foot' });
           if (!isEnd) {
@@ -1430,7 +1365,7 @@ function recipeEditor(rec0, isNew) {
           }
           foot.append(el('button', {
             type: 'button', class: 'btn xs ghost danger', style: 'margin-left:auto',
-            onclick: (e) => { e.preventDefault(); e.stopPropagation(); items.splice(i, 1); openIdx = -1; touched(); redraw(); },
+            onclick: (e) => { e.preventDefault(); e.stopPropagation(); rec.steps.splice(i, 1); openIdx = -1; touched(); redraw(); },
           }, lucide('trash-2'), 'Remove'));
           inner.append(foot);
         }
@@ -1442,43 +1377,58 @@ function recipeEditor(rec0, isNew) {
 
     const addStepDialog = () => {
       const isC = PF.units === 'C';
-      const insert = (item) => {
-        const last = items[items.length - 1];
-        const at = last && last.type === 'finish' ? items.length - 1 : items.length;
-        items.splice(at, 0, item);
+      const insert = (stepObj) => {
+        if (stepObj.mode === 'Hold' || stepObj.mode === 'Smoke') {
+          stepObj._e = splitEnding(stepObj.ends);
+          stepObj._tr = parseCondTree(stepObj._e.when);
+          stepObj._alertOn = !!stepObj.message;
+        }
+        const last = rec.steps[rec.steps.length - 1];
+        const at = last && (last.mode === 'Shutdown' || last.mode === 'Stop') ? rec.steps.length - 1 : rec.steps.length;
+        rec.steps.splice(at, 0, stepObj);
         openIdx = at;
         touched(); draw();
       };
-      const hasFinish = items.some((x) => x.type === 'finish');
+      const hasFinish = rec.steps.some((x) => x.mode === 'Shutdown' || x.mode === 'Stop');
       dialog((close) => el('div', {},
         el('h3', {}, 'Add Step'),
-        el('p', { class: 'help' }, 'Build your cook step by step: set a grill mode, then add a wait condition.'),
+        el('p', { class: 'help' }, 'Pick a step preset — you can customize temp, conditions, and actions right after.'),
         el('div', { class: 'opts' },
           el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
-            insert({ type: 'mode', mode: 'Hold', setpoint: isC ? 110 : 225, s_plus: false });
-          } }, 'Set Mode & Temperature (Hold / Smoke)'),
+            const t = isC ? 205 : 400;
+            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [{ trait: 'pit_temp', op: '>=', value: t }] }, 'prompt'), message: 'Pit preheated — load food and confirm' });
+          } }, 'Preheat & Load'),
+          el('button', { class: 'btn', type: 'button', onclick: () => {
+            close();
+            const t = isC ? 205 : 400;
+            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [{ trait: 'elapsed', op: '>=', value: 240 }] }, 'prompt'), message: 'Time to flip — confirm to continue' });
+          } }, 'Timed Sear / Flip'),
           el('button', { class: 'btn primary', type: 'button', onclick: () => {
             close();
-            const tr = { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125 };
-            insert({ type: 'wait', _e: { when: buildCondTree(tr, true), carry: 'auto' }, _tr: tr, alertOn: true, message: '', lead_min: 0, lead_message: '' });
-          } }, 'Wait for Condition (Probe / Pit / Timer / Manual)'),
+            const t = isC ? 205 : 400;
+            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [{ trait: 'all_probes_done', op: 'is_on' }] }, 'auto'), message: 'All probes reached target' });
+          } }, 'Cook to Probe Target'),
+          el('button', { class: 'btn', type: 'button', onclick: () => {
+            close();
+            insert({ mode: 'Smoke', ends: joinEnding({ op: 'all', conditions: [{ trait: 'elapsed', op: '>=', value: 3600 }] }, 'auto'), message: '' });
+          } }, 'Smoke'),
           el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
             const t = isC ? 66 : 150;
-            insert({ type: 'mode', mode: 'Hold', setpoint: t, s_plus: false });
-          } }, 'Keep Warm (150°F / 66°C)'),
+            insert({ mode: 'Hold', setpoint: t, ends: joinEnding({ op: 'all', conditions: [] }, 'prompt'), message: 'Holding at serving temperature' });
+          } }, 'Keep Warm'),
           !hasFinish ? el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
-            items.push({ type: 'finish', mode: 'Shutdown', message: '' });
-            openIdx = items.length - 1;
+            rec.steps.push({ mode: 'Shutdown', message: '' });
+            openIdx = rec.steps.length - 1;
             touched(); draw();
           } }, 'Finish / Shutdown') : null),
         el('button', { class: 'btn ghost block', type: 'button', onclick: () => close() }, 'Cancel')));
     };
 
     const draw = () => {
-      syncRec();
+      syncAll();
       body.innerHTML = '';
       body.append(
         el('div', { class: 'field' }, el('label', {}, 'Name'),
@@ -1489,27 +1439,25 @@ function recipeEditor(rec0, isNew) {
             onchange: (e) => { rec.description = e.target.value; touched(); } })));
       const stepsWrap = el('div', { class: 'cg-tl-wrap' });
       for (const iss of shapeIssues(rec.steps)) {
-        stepsWrap.append(el('div', { class: 'notice warn' },
+        stepsWrap.append(el('div', { class: 'notice warn', style: 'margin-bottom:10px' },
           el('span', { class: 'grow' }, iss.text),
           el('button', { class: 'btn xs ghost', type: 'button',
-            onclick: () => {
-              iss.apply();
-              items.splice(0, items.length, ...stepsToTimeline(rec.steps));
-              touched(); draw();
-            } }, iss.fix)));
+            onclick: () => { iss.apply(); touched(); draw(); } }, iss.fix)));
       }
       const tl = el('div', { class: 'cg-ha-flow' });
-      items.forEach((it, i) => {
-        const isLast = i === items.length - 1;
+      rec.steps.forEach((s, i) => {
+        const isLast = i === rec.steps.length - 1;
+        const nType = (s.mode === 'Hold' || s.mode === 'Smoke') ? 'mode' : 'end';
         tl.append(el('div', { class: `cg-ha-step${isLast ? ' last' : ''}` },
           el('div', { class: 'cg-ha-rail', 'aria-hidden': 'true' },
-            el('span', { class: `cg-ha-node ${it.type}` }, String(i + 1)),
+            el('span', { class: `cg-ha-node ${nType}` }, String(i + 1)),
             !isLast ? el('span', { class: 'cg-ha-line' }) : null),
-          stepCard(it, i, draw)));
+          stepCard(s, i, draw)));
       });
       stepsWrap.append(tl);
-      if (!items.length) stepsWrap.append(el('div', { class: 'muted', style: 'padding:6px 2px' }, 'No Steps'));
-      stepsWrap.append(el('div', { class: 'cc-add' }, actionBtn('add', 'Add Step', { onclick: addStepDialog })));
+      if (!rec.steps.length) stepsWrap.append(el('div', { class: 'muted', style: 'padding:6px 2px' }, 'No Steps'));
+      stepsWrap.append(el('div', { class: 'cg-tl-add' },
+        el('button', { type: 'button', class: 'btn block', onclick: addStepDialog }, lucide('plus'), 'Add Step')));
       body.append(stepsWrap);
     };
     draw();
@@ -1527,12 +1475,12 @@ function recipeEditor(rec0, isNew) {
         deleteTitle: 'Delete Recipe',
         onCancel: dismiss,
         onSave: async () => {
-          syncRec();
+          syncAll();
           if (!rec.name?.trim()) { toast('Name Required', true); return; }
           const issues = shapeIssues(rec.steps);
           const needStart = issues.find((i) => i.code === 'no_startup');
           if (needStart) { needStart.apply(); }
-          for (const st of rec.steps) { delete st._e; delete st._tr; }
+          for (const st of rec.steps) { delete st._e; delete st._tr; delete st._alertOn; }
           if (issues.some((i) => i.code === 'no_shutdown')
               && !await confirmDialog('No Finish Step',
                    'Grill stays lit at recipe end. Shutdown is prompted.',
@@ -1541,7 +1489,7 @@ function recipeEditor(rec0, isNew) {
         },
         dirty: isNew,
       }));
-    const snapshot = () => { syncRec(); const c = structuredClone(rec); for (const st of c.steps) { delete st._e; delete st._tr; } return JSON.stringify(c); };
+    const snapshot = () => { syncAll(); const c = structuredClone(rec); for (const st of c.steps) { delete st._e; delete st._tr; delete st._alertOn; } return JSON.stringify(c); };
     let base = snapshot();
     setTimeout(() => { ready = true; base = snapshot(); }, 0);
     return wrap;

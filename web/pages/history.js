@@ -369,7 +369,28 @@ export function renderHistory(view) {
     }
 
     /* Clean, tappable probe filter chips above the chart (replaces uPlot's messy legend table) */
-    filterBar.replaceChildren(...filterItems.map((it) => {
+    const MODE_META = {
+      2: { label: 'Prime', color: '#FFB800' },
+      3: { label: 'Startup', color: '#FF7A00' },
+      4: { label: 'Relight', color: '#EF4444' },
+      5: { label: 'Smoke', color: '#38BDF8' },
+      6: { label: 'Hold', color: '#30D158' },
+      7: { label: 'Finish', color: '#A855F7' },
+      8: { label: 'Manual', color: '#9CA3AF' },
+      9: { label: 'Error', color: '#EF4444' },
+    };
+    const modeMarks = [];
+    const modes = h.mode || [];
+    for (let i = 0; i < baseT.length && i < modes.length; i++) {
+      const m = modes[i];
+      if (i > 0 && m === modes[i - 1]) continue;
+      const meta = MODE_META[m];
+      if (meta) modeMarks.push({ ts: baseT[i], ...meta });
+    }
+    const modeChipKey = '__modes__';
+    const showModes = () => !hiddenProbes.has(modeChipKey);
+
+    const chips = filterItems.map((it) => {
       const active = !hiddenProbes.has(it.key);
       const chip = el('button', {
         type: 'button',
@@ -387,18 +408,64 @@ export function renderHistory(view) {
         },
       }, el('span', { class: `cg-cf-dot${it.dashed ? ' dash' : ''}` }), el('span', {}, it.name));
       return chip;
-    }));
-    filterBar.hidden = !filterItems.length;
+    });
+    if (modeMarks.length) {
+      const active = showModes();
+      const mChip = el('button', {
+        type: 'button',
+        class: `cg-cf-chip${active ? ' on' : ''}`,
+        style: '--cf-col:#A855F7',
+        'aria-pressed': String(active),
+        onclick: () => {
+          const nowOn = hiddenProbes.has(modeChipKey);
+          if (nowOn) hiddenProbes.delete(modeChipKey); else hiddenProbes.add(modeChipKey);
+          mChip.classList.toggle('on', nowOn);
+          mChip.setAttribute('aria-pressed', String(nowOn));
+          if (plot) plot.redraw();
+        },
+      }, el('span', { class: 'cg-cf-dot dash' }), el('span', {}, 'Modes'));
+      chips.push(mChip);
+    }
+    filterBar.replaceChildren(...chips);
+    filterBar.hidden = !chips.length;
 
-    // Plugin to draw vertical NOW line and predicted target endpoint dots
+    // Plugin to draw mode-change markers, vertical NOW line, and predicted target endpoint dots
     const predPlugin = {
       hooks: {
         draw: [(u) => {
           const ctx = u.ctx;
           ctx.save();
+          const top = u.bbox.top, bot = u.bbox.top + u.bbox.height;
+          if (showModes() && modeMarks.length) {
+            ctx.font = '700 10px -apple-system, Inter, sans-serif';
+            let lastX = -1e9, row = 0;
+            for (const mk of modeMarks) {
+              const x = u.valToPos(mk.ts, 'x', true);
+              if (x < u.bbox.left || x > u.bbox.left + u.bbox.width) continue;
+              ctx.strokeStyle = mk.color;
+              ctx.globalAlpha = 0.45;
+              ctx.lineWidth = 1.25;
+              ctx.setLineDash([3, 3]);
+              ctx.beginPath();
+              ctx.moveTo(x, top);
+              ctx.lineTo(x, bot);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 0.95;
+              row = (x - lastX < 52) ? (row + 1) % 3 : 0;
+              lastX = x;
+              const ly = top + 12 + row * 14;
+              const tw = ctx.measureText(mk.label).width;
+              const bx = Math.min(x + 3, u.bbox.left + u.bbox.width - tw - 6);
+              ctx.fillStyle = 'rgba(13, 11, 10, 0.78)';
+              ctx.fillRect(bx - 2, ly - 9, tw + 4, 12);
+              ctx.fillStyle = mk.color;
+              ctx.fillText(mk.label, bx, ly);
+            }
+            ctx.globalAlpha = 1;
+          }
           if (preds.length && histLen > 0) {
             const xNow = u.valToPos(nowTs, 'x', true);
-            const top = u.bbox.top, bot = u.bbox.top + u.bbox.height;
             ctx.strokeStyle = 'rgba(255, 122, 0, 0.45)';
             ctx.lineWidth = 1.5;
             ctx.setLineDash([4, 4]);

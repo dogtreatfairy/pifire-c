@@ -4602,6 +4602,20 @@ form > .field:first-child, form > .toggle:first-child {
 .cg-tl-wrap {
   margin-top: 14px;
 }
+.cg-tl-add {
+  margin-top: 16px;
+  padding-left: 36px;
+}
+.cg-tl-add .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.cg-tl-add .btn .ic {
+  width: 16px;
+  height: 16px;
+}
 .cg-ha-flow {
   display: flex;
   flex-direction: column;

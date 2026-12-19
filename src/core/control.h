@@ -58,6 +58,7 @@ typedef struct {
 	bool   ss_active, ss_proven;
 	double ss_baseline_c;       /* lowest filtered pit since the light began */
 	double ss_deadline;         /* the rise by then; once proven, the exit rise by then */
+	double ss_budget_s;         /* dynamic startup prove budget (ambient + learned) */
 	double ss_above_since;      /* when the filtered pit first held the rise, 0 if it is not */
 	double ss_start, ss_entry_c; /* when the light began, and the filtered pit then */
 	bool   ss_held;             /* proven by a hot pit held up, rather than by a rise */

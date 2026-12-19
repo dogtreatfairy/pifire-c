@@ -772,7 +772,10 @@ static void test_coldstart_failure(void)
 	for (int i = 0; i < 8; i++) pf_sim_model()->delay[i] = pf_sim_model()->pit_c;
 	dead_pot(40);
 	TEST_ASSERT_FALSE(ctrl.safety.ss_proven);
+	/* At -30 F, dynamic cold-weather startup budget extends past 5 min up to 10 min */
 	dead_pot(70);
+	TEST_ASSERT_EQUAL(PF_MODE_STARTUP, ctrl.mode);
+	dead_pot(310);
 	TEST_ASSERT_EQUAL(PF_MODE_ERROR, ctrl.mode);
 	TEST_ASSERT_EQUAL_STRING("E04_STARTUP_FAILED", ctrl.safety.error_code);
 	TEST_ASSERT_FALSE(pf_outputs_get(PF_OUT_AUGER));

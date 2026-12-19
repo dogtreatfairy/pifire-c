@@ -5,6 +5,7 @@
 #include "core/log.h"
 #include "core/outputs.h"
 #include "core/util.h"
+#include "features/learning.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -79,6 +80,30 @@ void pf_safety_reset(pf_control *c)
 #define HOT_FLAT_S   120.0
 #define HOT_SLIP_C   0.56    /* 1 F */
 
+/* Dynamic startup prove budget: starts from the configured baseline (default 5 min at >=65 F),
+ * adds cold-weather headroom below 65 F (~8 min at 20 F, up to 10 min cap), and incorporates
+ * learned startup times from previous cooks at similar ambient temperatures. */
+static double startup_prove_budget_s(const pf_control *c)
+{
+	double base = c->cfg.ss_prove_s > 0 ? c->cfg.ss_prove_s : 300.0;
+	/* Relight starts with an already-warm firepot; keep the tight baseline cap. */
+	if (c->mode == PF_MODE_REIGNITE) return base;
+	double t0 = c->pit_valid ? c->pit_c : 18.0;
+	double amb = isfinite(c->ambient_c) ? c->ambient_c : 18.0;
+	if (c->pit_valid && c->pit_c < amb) amb = c->pit_c;
+	/* Below 10 C (50 F), cold steel and pellets need extra time: ~6.3 min at 35 F, ~7.6 min at 20 F, up to 10 min cap. */
+	double cold_c = fmax(0.0, 10.0 - amb);
+	double amb_budget = pf_clamp(base + cold_c * 9.5, base, 600.0);
+	if (pf_learning_enabled()) {
+		double learned = pf_learning_startup_eta(t0, amb, -1.0);
+		if (learned > amb_budget * 0.85) {
+			double learned_budget = pf_clamp(learned * 1.30 + 30.0, amb_budget, 600.0);
+			if (learned_budget > amb_budget) amb_budget = learned_budget;
+		}
+	}
+	return amb_budget;
+}
+
 void pf_safety_on_startup_enter(pf_control *c, double now)
 {
 	pf_safety *s = &c->safety;
@@ -89,7 +114,8 @@ void pf_safety_on_startup_enter(pf_control *c, double now)
 	s->ss_above_since = 0;
 	s->filt_c = c->pit_valid ? c->pit_c : NAN;
 	s->ss_baseline_c = s->filt_c;
-	s->ss_deadline = now + c->cfg.ss_prove_s;
+	s->ss_budget_s = startup_prove_budget_s(c);
+	s->ss_deadline = now + s->ss_budget_s;
 	s->ss_start = now;
 	s->ss_entry_c = s->filt_c;
 	s->ss_held = false;
@@ -98,7 +124,8 @@ void pf_safety_on_startup_enter(pf_control *c, double now)
 	s->heating = false;
 	s->proving = false;
 	s->stepdown_armed = false;
-	LOGI(TAG, "smart start: need +%.1f C over the lowest reading within %.0f s", c->cfg.ss_prove_rise_c, c->cfg.ss_prove_s);
+	LOGI(TAG, "smart start: need +%.1f C over the lowest reading within %.0f s (ambient %.0f C)",
+	     c->cfg.ss_prove_rise_c, s->ss_budget_s, isfinite(c->ambient_c) ? c->ambient_c : (c->pit_valid ? c->pit_c : 18.0));
 }
 
 void pf_safety_on_startup_exit(pf_control *c, double now)
@@ -176,13 +203,16 @@ int pf_safety_tick(pf_control *c, double now)
 	 * igniter must be capped whether or not the pit can be read. Once it has tripped in a mode, the
 	 * igniter is refused for the rest of that mode, whoever switches it back on. */
 	if (pf_outputs_get(PF_OUT_IGNITER)) {
+		double ign_cap = cfg->igniter_max_on_s;
+		if ((m == PF_MODE_STARTUP || m == PF_MODE_REIGNITE) && s->ss_active && s->ss_budget_s > ign_cap)
+			ign_cap = fmin(s->ss_budget_s, 600.0);
 		if (s->igniter_locked_out) {
 			pf_outputs_set(PF_OUT_IGNITER, false);
 		} else if (s->igniter_on_since == 0) s->igniter_on_since = now;
-		else if (now - s->igniter_on_since > cfg->igniter_max_on_s) {
+		else if (now - s->igniter_on_since > ign_cap) {
 			s->igniter_locked_out = true;
 			pf_outputs_set(PF_OUT_IGNITER, false);
-			LOGW(TAG, "igniter on for %.0f s: forced off for the rest of this mode", cfg->igniter_max_on_s);
+			LOGW(TAG, "igniter on for %.0f s: forced off for the rest of this mode", ign_cap);
 			if (pf_db_handle()) pf_db_event(PF_LVL_WARN, "W07_IGNITER_CAP", "Igniter exceeded maximum on time and was switched off");
 		}
 	} else {
@@ -227,12 +257,22 @@ int pf_safety_tick(pf_control *c, double now)
 	/* 3. Smart Start (Startup, Relight) */
 	if ((m == PF_MODE_STARTUP || m == PF_MODE_REIGNITE) && s->ss_active) {
 		if (!s->ss_proven) {
-			if (isnan(s->ss_baseline_c) || s->filt_c < s->ss_baseline_c) s->ss_baseline_c = s->filt_c;
+			if (isnan(s->ss_baseline_c) || s->filt_c < s->ss_baseline_c) {
+				s->ss_baseline_c = s->filt_c;
+				if (now - s->ss_start <= 30.0) {
+					double nb = startup_prove_budget_s(c);
+					if (nb > s->ss_budget_s) {
+						s->ss_budget_s = nb;
+						s->ss_deadline = s->ss_start + s->ss_budget_s;
+					}
+				}
+			}
 			if (s->filt_c >= s->ss_baseline_c + cfg->ss_prove_rise_c) {
 				if (s->ss_above_since == 0) s->ss_above_since = now;
 				else if (now - s->ss_above_since >= PROVE_HOLD_S) {
 					s->ss_proven = true;
-					s->ss_deadline = now + cfg->ss_prove_s;
+					double b = s->ss_budget_s > 0 ? s->ss_budget_s : cfg->ss_prove_s;
+					s->ss_deadline = now + b;
 					LOGI(TAG, "smart start: ignition proven (%.1f C over a low of %.1f C)", s->filt_c, s->ss_baseline_c);
 					if (pf_db_handle()) pf_db_event(PF_LVL_INFO, "I03_IGNITION_PROVEN", "Ignition proven");
 				}
@@ -256,7 +296,8 @@ int pf_safety_tick(pf_control *c, double now)
 		double eff_deadline = (!s->ss_proven && s->ss_above_since > 0) ? s->ss_deadline + PROVE_HOLD_S + 5.0 : s->ss_deadline;
 		if (now > eff_deadline) {
 			/* no rise in the time, or a small rise that never became a fire */
-			double mins = cfg->ss_prove_s / 60.0;
+			double b = s->ss_budget_s > 0 ? s->ss_budget_s : cfg->ss_prove_s;
+			double mins = b / 60.0;
 			const char *what = s->ss_proven ? "no fire after the first rise in" : "no rise in";
 			pf_outputs_set(PF_OUT_AUGER, false);
 			pf_outputs_set(PF_OUT_IGNITER, false);
