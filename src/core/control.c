@@ -962,7 +962,14 @@ static cJSON *step_facts(pf_control *c, double now, bool as_if_answered)
 	food_stats f = food_numbers(c);
 	cJSON *st = cJSON_AddObjectToObject(o, "step");
 	cJSON_AddNumberToObject(st, "elapsed", step_elapsed(c, now));
-	if (c->pit_valid) cJSON_AddNumberToObject(st, "pit_temp", c->pit_c);
+	if (c->pit_valid) {
+		cJSON_AddNumberToObject(st, "pit_temp", c->pit_c);
+		if (c->setpoint_c > 0) {
+			double diff = c->pit_c - c->setpoint_c;
+			cJSON_AddNumberToObject(st, "pit_diff", diff);
+			cJSON_AddNumberToObject(st, "pit_within", fabs(diff));
+		}
+	}
 	if (!isnan(f.hi)) cJSON_AddNumberToObject(st, "food_max", f.hi);
 	if (!isnan(f.lo)) cJSON_AddNumberToObject(st, "food_min", f.lo);
 	if (!isnan(f.avg)) cJSON_AddNumberToObject(st, "food_avg", f.avg);

@@ -10,6 +10,7 @@
 #include "core/status.h"
 #include "core/util.h"
 #include "controllers/registry.h"
+#include "display/registry.h"
 #include "net/cloudflare.h"
 #include "net/sysinfo.h"
 #include "probes/probes.h"
@@ -435,6 +436,29 @@ static int api_handler(struct mg_connection *conn, void *cbdata)
 		.body = body ? body : "",
 		.body_len = (size_t)blen,
 	};
+	if (!strcmp(ri->request_method, "GET") && !strcmp(req.path, "/display/frame")) {
+		const char *orient = NULL;
+		if (strstr(req.query, "orient=portrait")) orient = "portrait";
+		else if (strstr(req.query, "orient=landscape")) orient = "landscape";
+		size_t len = 0;
+		unsigned char *bmp = pf_display_render_bmp(&len, orient);
+		free(body);
+		if (!bmp || !len) {
+			free(bmp);
+			send_json(conn, 503, "{\"error\":\"display render failed\"}");
+			return 503;
+		}
+		mg_printf(conn,
+			"HTTP/1.1 200 OK\r\n"
+			"Content-Type: image/bmp\r\n"
+			"Content-Length: %zu\r\n"
+			"Cache-Control: no-store\r\n"
+			"Connection: close\r\n\r\n",
+			len);
+		mg_write(conn, bmp, len);
+		free(bmp);
+		return 200;
+	}
 	pf_api_resp resp = { 0 };
 	/* the id names one command: the same id on another route is another command */
 	char rid[128] = "";

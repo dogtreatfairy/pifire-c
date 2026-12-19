@@ -133,6 +133,8 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		 * is evaluated against, which is why they are not in the status the UI receives. */
 		{ "step", "elapsed", "step.elapsed" },
 		{ "step", "pit_temp", "step.pit_temp" },
+		{ "step", "pit_diff", "step.pit_diff" },
+		{ "step", "pit_within", "step.pit_within" },
 		{ "step", "food_max", "step.food_max" }, { "step", "food_min", "step.food_min" },
 		{ "step", "food_rested", "step.food_rested" },
 		{ "step", "food_avg", "step.food_avg" }, { "step", "food_battery", "step.food_battery" },
@@ -918,6 +920,8 @@ static const struct trait_def TRAIT_TABLE[] = {
 		 * ends at 205 rested ends where the meat finishes rather than where it came off. */
 		{ "step", "elapsed", "duration", "s", "Time In This Step", false },
 		{ "step", "pit_temp", "temperature", "deg", "Pit Temperature", false },
+		{ "step", "pit_diff", "temperature", "deg", "Pit Offset From Setpoint", true },
+		{ "step", "pit_within", "temperature", "deg", "Pit Distance From Setpoint", true },
 		{ "step", "food_max", "temperature", "deg", "Hottest Food Probe", false },
 		{ "step", "food_min", "temperature", "deg", "Coolest Food Probe", false },
 		{ "step", "food_rested", "temperature", "deg", "Hottest Food Probe, Rested", false },

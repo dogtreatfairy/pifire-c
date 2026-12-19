@@ -517,6 +517,91 @@ export function openNotifications() {
     return wrap;
   }, { title: 'Notifications', back: 'Back' }).then((v) => { centreRender = null; return v; });
 }
+
+export function openGrillScreen() {
+  let alive = true;
+  let paused = false;
+  let orient = 'auto';
+  let inFlight = false;
+  let timer = null;
+
+  return pushScreen(() => {
+    const wrap = el('div', { class: 'gs-wrap' });
+    const statusDot = el('span', { class: 'gs-dot live' });
+    const statusTxt = el('span', {}, 'Live · 2 Hz');
+    const metaEl = el('div', { class: 'gs-meta' }, 'ILI9341 Display');
+
+    const img = el('img', { class: 'gs-img', alt: 'Grill ILI9341 screen preview' });
+    const bezel = el('div', { class: 'gs-bezel' }, img);
+
+    const loadFrame = () => {
+      if (!alive || inFlight || document.hidden) return;
+      inFlight = true;
+      const q = orient === 'auto' ? '' : `orient=${orient}&`;
+      const url = `/api/v1/display/frame?${q}t=${Date.now()}`;
+      const next = new Image();
+      next.onload = () => {
+        inFlight = false;
+        if (!alive) return;
+        img.src = url;
+        bezel.classList.toggle('portrait', next.naturalHeight > next.naturalWidth);
+        const theme = PF.settings?.display?.theme === 'light' ? 'Light' : 'Dark';
+        metaEl.textContent = `ILI9341 · ${next.naturalWidth}×${next.naturalHeight} · ${theme}`;
+      };
+      next.onerror = () => { inFlight = false; };
+      next.src = url;
+    };
+
+    const pauseBtn = el('button', {
+      type: 'button', class: 'btn sm',
+      onclick: () => {
+        paused = !paused;
+        statusDot.className = `gs-dot ${paused ? 'paused' : 'live'}`;
+        statusTxt.textContent = paused ? 'Paused' : 'Live · 2 Hz';
+        pauseBtn.replaceChildren(lucide(paused ? 'play' : 'pause', 'ic btn-ic'), el('span', {}, paused ? 'Resume' : 'Pause'));
+        if (!paused) loadFrame();
+      },
+    }, lucide('pause', 'ic btn-ic'), el('span', {}, 'Pause'));
+
+    const refreshBtn = el('button', {
+      type: 'button', class: 'btn sm',
+      onclick: () => loadFrame(),
+    }, lucide('refresh-cw', 'ic btn-ic'), el('span', {}, 'Refresh'));
+
+    const orientSeg = el('div', { class: 'segmented gs-orient' });
+    const paintOrient = () => {
+      orientSeg.replaceChildren(...[
+        ['auto', 'Auto'],
+        ['landscape', 'Landscape'],
+        ['portrait', 'Portrait'],
+      ].map(([v, lbl]) => el('button', {
+        type: 'button',
+        class: orient === v ? 'active' : '',
+        onclick: () => { orient = v; paintOrient(); loadFrame(); },
+      }, lbl)));
+    };
+    paintOrient();
+
+    wrap.append(
+      el('div', { class: 'gs-head' },
+        el('div', {},
+          el('h2', { class: 'gs-title' }, 'Grill Screen'),
+          metaEl),
+        el('div', { class: 'gs-live' }, statusDot, statusTxt)),
+      bezel,
+      el('div', { class: 'gs-controls' },
+        orientSeg,
+        el('div', { class: 'gs-btns' }, pauseBtn, refreshBtn)));
+
+    loadFrame();
+    timer = setInterval(() => { if (!paused) loadFrame(); }, 500);
+    return wrap;
+  }, { title: 'Grill Screen', back: 'Back' }).then((v) => {
+    alive = false;
+    if (timer) clearInterval(timer);
+    return v;
+  });
+}
 /* A pushed screen, not a floating box.
  *
  * Anything bigger than a question -- editing a notification, setting a probe up, reviewing what the
@@ -1289,6 +1374,7 @@ setTimeout(fitViewport, 500);
   updateBadge();
   setTimeout(announceInstall, 900);
   document.getElementById('bell')?.addEventListener('click', openNotifications);
+  document.getElementById('ind-screen')?.addEventListener('click', openGrillScreen);
   document.getElementById('nav-brand')?.addEventListener('click', () => { location.hash = '#/home'; });
   document.getElementById('ind-timer')?.addEventListener('click', (e) => headerPanel(e.currentTarget, timerPanel));
   setTimeout(installHint, 2500);

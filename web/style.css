@@ -5203,6 +5203,139 @@ form > .field:first-child, form > .toggle:first-child {
 .cg-food-grp > .ha-card-body > .ios-list {
   margin: 0;
 }
+.cg-qpick-list {
+  margin-top: 8px;
+}
+.cg-qpick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.cg-qpick-row:first-child {
+  border-top: 0;
+}
+.cg-qpick-row.sel {
+  background: var(--surface2);
+}
+.cg-qpick-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--accent-ink);
+  flex: none;
+}
+.cg-qpick-check .ic {
+  width: 16px;
+  height: 16px;
+}
+.cg-qpick-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cg-qpick-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.cg-qpick-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-qpick-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex: none;
+}
+.cg-qpick-temp {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.cg-qpick-row.sel .cg-qpick-temp {
+  color: var(--accent-ink);
+}
+.cg-qpick-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.1;
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: var(--muted);
+}
+.cg-qpick-badge.rest {
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--line));
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+  color: var(--accent-ink);
+}
+.cg-qpick-badge.final {
+  border-color: color-mix(in oklab, var(--info) 42%, var(--line));
+  background: color-mix(in oklab, var(--info) 14%, var(--surface));
+  color: var(--info-ink);
+}
+
+/* Live ILI9341 Grill Screen preview */
+.gs-wrap { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 16px; }
+.gs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gs-title { margin: 0; font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
+.gs-meta { font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.gs-live { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--r-pill); background: var(--surface2); border: 1px solid var(--line); font-size: var(--fs-xs); font-weight: 600; color: var(--text); flex: none; }
+.gs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.gs-dot.live { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 24%, transparent); }
+.gs-dot.paused { background: var(--warn); }
+.gs-bezel {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 440px;
+  padding: 12px;
+  border-radius: 16px;
+  background: #0d0e11;
+  border: 2px solid #262932;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.gs-bezel.portrait { max-width: 300px; }
+.gs-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #000;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.gs-controls { display: flex; flex-direction: column; gap: 10px; max-width: 440px; width: 100%; margin: 0 auto; }
+.gs-orient { width: 100%; }
+.gs-btns { display: flex; gap: 8px; justify-content: center; }
+.gs-btns .btn { flex: 1; justify-content: center; }
+
 /* Prevent iOS Safari / mobile browser auto-zoom when focusing inputs/selects (< 16px)
    and prevent double-tap zoom on buttons/controls. */
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
