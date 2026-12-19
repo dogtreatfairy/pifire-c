@@ -369,7 +369,18 @@ export function renderLearning(view, slots = {}) {
       // other clearing -- throwing the measurements away and going back to the typed values -- sits
       // under Auto Tuning, beside the library it removes.
       el('div', { class: 'form-actions' },
-        actionBtn('delete', 'Clear Learning', { onclick: async () => { if (await confirmDialog('Clear Learning?', 'Clears observations and controller corrections. Measured tuning is kept.', 'Clear', true)) { await api('/learning/forget', { body: {} }); load(); } } }))].filter(Boolean));
+        actionBtn('delete', 'Clear Learning', { onclick: async () => { if (await confirmDialog('Clear Learning?', 'Clears observations and controller corrections. Measured tuning is kept.', 'Clear', true)) { await api('/learning/forget', { body: {} }); load(); } } })),
+      transferRow({
+        what: 'grill & food learning history',
+        filename: 'pifire-learning',
+        fetchDoc: () => api('/learning/export'),
+        importDoc: async (doc) => {
+          const r = await api('/learning/import', { body: doc });
+          toast(`Imported ${r.grill_imported || 0} grill & ${r.food_imported || 0} food records`);
+          load();
+        },
+        confirmText: 'Restores grill learning (feed-forward, startups, climbs, tuning) and food learning history from this file.',
+      })].filter(Boolean));
 
     /* What governs the set point right now, sent with every status rather than left over from the
        last cycle the controller ran: between cooks the controller's own note is whatever was in

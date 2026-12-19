@@ -1,4 +1,4 @@
-import { PF, el, api, patchSettings, toast, confirmDialog, dialog, pushScreen, itemRow, iconBtn, addRow, screenActions, actionBtn } from '../app.js';
+import { PF, el, api, patchSettings, toast, confirmDialog, dialog, pushScreen, itemRow, iconBtn, addRow, screenActions, actionBtn, transferRow } from '../app.js';
 import { fieldInput, readField } from './settings.js';
 import { icon as lucide } from '../icons.js';
 
@@ -404,7 +404,20 @@ export function renderBackup(view) {
     if (st.busy) pollT = setTimeout(poll, 1500); else drawList();
   };
 
-  view.append(status, el('h2', {}, 'Locations'), locList, el('h2', {}, 'When'), whenCard, listHead, listCard);
+  const learnCard = el('div', { class: 'card' },
+    el('p', { class: 'help', style: 'margin:0 0 10px' }, 'Full backups above already include all food & grill learning. You can also export or import learning data on its own as JSON:'),
+    transferRow({
+      what: 'grill & food learning history',
+      filename: 'pifire-learning',
+      fetchDoc: () => api('/learning/export'),
+      importDoc: async (doc) => {
+        const r = await api('/learning/import', { body: doc });
+        toast(`Imported ${r.grill_imported || 0} grill & ${r.food_imported || 0} food records`);
+      },
+      confirmText: 'Restores grill learning (feed-forward, startups, climbs, tuning) and food carryover history from this file.',
+    }));
+
+  view.append(status, el('h2', {}, 'Locations'), locList, el('h2', {}, 'When'), whenCard, el('h2', {}, 'Learning History'), learnCard, listHead, listCard);
   api('/backup').then((s) => { st = s; drawAll(); if (s.busy) poll(); }).catch((e) => toast(e.message, true));
   return () => clearTimeout(pollT);
 }

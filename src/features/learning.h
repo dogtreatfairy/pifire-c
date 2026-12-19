@@ -136,3 +136,6 @@ cJSON *pf_learning_json(void);   /* everything above, temperatures in user units
 cJSON *pf_learning_export(void);
 /* Returns the number of anchors restored, or -1 if the document is not one of ours. */
 int pf_learning_import(const cJSON *doc, char *err, size_t n);
+/* Full grill learning backup: tuning library + steady-state observations + startup & climb history. */
+cJSON *pf_learning_export_all(void);
+int pf_learning_import_all(const cJSON *doc, char *err, size_t n);

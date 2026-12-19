@@ -741,6 +741,111 @@ cJSON *pf_food_learning_list_json(pf_units units, const char *meat, const char *
 	return root;
 }
 
+cJSON *pf_food_learning_export_json(void)
+{
+	cJSON *root = cJSON_CreateObject();
+	cJSON_AddNumberToObject(root, "pifire_food_learning", 1);
+	cJSON_AddNumberToObject(root, "exported_at", floor(pf_wall()));
+	cJSON *arr = cJSON_AddArrayToObject(root, "entries");
+	if (!pf_db_handle()) return root;
+	ensure_food_learning_table();
+	sqlite3_stmt *st = NULL;
+	const char *sql =
+		"SELECT ts,meat,done,probe,thickness_mm,setpoint_c,ambient_c,pull_c,rest_peak_c,"
+		"rest_target_c,predicted_carry_c,actual_carry_c,cook_time_s,rest_time_s,rest_insulated "
+		"FROM food_learning ORDER BY ts ASC, id ASC";
+	if (sqlite3_prepare_v2(pf_db_handle(), sql, -1, &st, NULL) != SQLITE_OK) return root;
+	while (sqlite3_step(st) == SQLITE_ROW) {
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddNumberToObject(o, "ts", sqlite3_column_double(st, 0));
+		cJSON_AddStringToObject(o, "meat", sqlite3_column_text(st, 1) ? (const char *)sqlite3_column_text(st, 1) : "");
+		cJSON_AddStringToObject(o, "done", sqlite3_column_text(st, 2) ? (const char *)sqlite3_column_text(st, 2) : "");
+		cJSON_AddStringToObject(o, "probe", sqlite3_column_text(st, 3) ? (const char *)sqlite3_column_text(st, 3) : "");
+		cJSON_AddNumberToObject(o, "thickness_mm", sqlite3_column_double(st, 4));
+		cJSON_AddNumberToObject(o, "setpoint_c", sqlite3_column_double(st, 5));
+		cJSON_AddNumberToObject(o, "ambient_c", sqlite3_column_double(st, 6));
+		cJSON_AddNumberToObject(o, "pull_c", sqlite3_column_double(st, 7));
+		cJSON_AddNumberToObject(o, "rest_peak_c", sqlite3_column_double(st, 8));
+		cJSON_AddNumberToObject(o, "rest_target_c", sqlite3_column_double(st, 9));
+		cJSON_AddNumberToObject(o, "predicted_carry_c", sqlite3_column_double(st, 10));
+		cJSON_AddNumberToObject(o, "actual_carry_c", sqlite3_column_double(st, 11));
+		cJSON_AddNumberToObject(o, "cook_time_s", sqlite3_column_double(st, 12));
+		cJSON_AddNumberToObject(o, "rest_time_s", sqlite3_column_double(st, 13));
+		cJSON_AddBoolToObject(o, "rest_insulated", sqlite3_column_int(st, 14) != 0);
+		cJSON_AddItemToArray(arr, o);
+	}
+	sqlite3_finalize(st);
+	return root;
+}
+
+int pf_food_learning_import_json(const cJSON *doc)
+{
+	if (!doc || !pf_db_handle()) return -1;
+	const cJSON *arr = cJSON_GetObjectItemCaseSensitive((cJSON *)doc, "entries");
+	if (!cJSON_IsArray(arr)) {
+		const cJSON *fl = cJSON_GetObjectItemCaseSensitive((cJSON *)doc, "food_learning");
+		if (cJSON_IsArray(fl)) arr = fl;
+		else if (cJSON_IsObject(fl)) arr = cJSON_GetObjectItemCaseSensitive((cJSON *)fl, "entries");
+	}
+	if (!cJSON_IsArray(arr)) return -1;
+	ensure_food_learning_table();
+
+	sqlite3_stmt *chk = NULL, *ins = NULL;
+	const char *chk_sql = "SELECT 1 FROM food_learning WHERE ABS(ts - ?) < 1.0 AND LOWER(meat)=LOWER(?) AND LOWER(done)=LOWER(?) LIMIT 1";
+	const char *ins_sql =
+		"INSERT INTO food_learning(ts,meat,done,probe,thickness_mm,setpoint_c,ambient_c,pull_c,rest_peak_c,"
+		"rest_target_c,predicted_carry_c,actual_carry_c,cook_time_s,rest_time_s,rest_insulated) "
+		"VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+	if (sqlite3_prepare_v2(pf_db_handle(), chk_sql, -1, &chk, NULL) != SQLITE_OK) return -1;
+	if (sqlite3_prepare_v2(pf_db_handle(), ins_sql, -1, &ins, NULL) != SQLITE_OK) { sqlite3_finalize(chk); return -1; }
+
+	char seen_meats[32][64];
+	int n_meats = 0;
+	int added = 0;
+	const cJSON *it = NULL;
+	cJSON_ArrayForEach(it, arr) {
+		if (!cJSON_IsObject(it)) continue;
+		const char *meat = pf_json_str((cJSON *)it, "meat", "");
+		const char *done = pf_json_str((cJSON *)it, "done", "");
+		double ts = pf_json_num((cJSON *)it, "ts", 0);
+		if (!meat[0] || ts <= 0) continue;
+
+		sqlite3_reset(chk);
+		sqlite3_bind_double(chk, 1, ts);
+		sqlite3_bind_text(chk, 2, meat, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(chk, 3, done, -1, SQLITE_TRANSIENT);
+		bool dup = (sqlite3_step(chk) == SQLITE_ROW);
+		if (dup) continue;
+
+		sqlite3_reset(ins);
+		sqlite3_bind_double(ins, 1, ts);
+		sqlite3_bind_text(ins, 2, meat, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(ins, 3, done, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(ins, 4, pf_json_str((cJSON *)it, "probe", ""), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_double(ins, 5, pf_json_num((cJSON *)it, "thickness_mm", 0));
+		sqlite3_bind_double(ins, 6, pf_json_num((cJSON *)it, "setpoint_c", 0));
+		sqlite3_bind_double(ins, 7, pf_json_num((cJSON *)it, "ambient_c", 0));
+		sqlite3_bind_double(ins, 8, pf_json_num((cJSON *)it, "pull_c", 0));
+		sqlite3_bind_double(ins, 9, pf_json_num((cJSON *)it, "rest_peak_c", 0));
+		sqlite3_bind_double(ins, 10, pf_json_num((cJSON *)it, "rest_target_c", 0));
+		sqlite3_bind_double(ins, 11, pf_json_num((cJSON *)it, "predicted_carry_c", 0));
+		sqlite3_bind_double(ins, 12, pf_json_num((cJSON *)it, "actual_carry_c", 0));
+		sqlite3_bind_double(ins, 13, pf_json_num((cJSON *)it, "cook_time_s", 0));
+		sqlite3_bind_double(ins, 14, pf_json_num((cJSON *)it, "rest_time_s", 0));
+		sqlite3_bind_int(ins, 15, pf_json_bool((cJSON *)it, "rest_insulated", false) ? 1 : 0);
+		if (sqlite3_step(ins) == SQLITE_DONE) {
+			added++;
+			bool have = false;
+			for (int m = 0; m < n_meats; m++) if (!strcasecmp(seen_meats[m], meat)) { have = true; break; }
+			if (!have && n_meats < 32) pf_strlcpy(seen_meats[n_meats++], meat, sizeof seen_meats[0]);
+		}
+	}
+	sqlite3_finalize(chk);
+	sqlite3_finalize(ins);
+	for (int m = 0; m < n_meats; m++) recompute_carryover_for(seen_meats[m]);
+	return added;
+}
+
 int pf_food_learning_delete(int id)
 {
 	if (!pf_db_handle() || id <= 0) return -1;

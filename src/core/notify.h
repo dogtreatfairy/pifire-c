@@ -209,6 +209,8 @@ double pf_carryover_k(const char *meat);
 double pf_carryover_k_ex(const char *meat, double thickness_mm, double cook_c);
 /* Food library learning history: list, delete individual cook, clear & recompute carryover calibration. */
 cJSON *pf_food_learning_list_json(pf_units units, const char *meat, const char *done);
+cJSON *pf_food_learning_export_json(void);
+int pf_food_learning_import_json(const cJSON *doc);
 int pf_food_learning_delete(int id);
 int pf_food_learning_clear(const char *meat, const char *done);
 void   pf_carryover_learn(const char *meat, double predicted_c, double actual_c);

@@ -5458,6 +5458,12 @@ body.ha-is-dragging {
   color: var(--muted);
 }
 .cg-cut-add .ic { width: 13px; height: 13px; }
+.cg-cat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
 .cg-qpick-wrap {
   display: flex;
   align-items: stretch;

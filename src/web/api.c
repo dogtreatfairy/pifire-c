@@ -376,6 +376,21 @@ void pf_api_dispatch(const pf_api_req *req, pf_api_resp *resp)
 		reply(resp, 200, pf_food_learning_list_json(pf_settings_units(), meat, done));
 		return;
 	}
+	if (get && !strcmp(p, "/food-learning/export")) {
+		reply(resp, 200, pf_food_learning_export_json());
+		return;
+	}
+	if (post && !strcmp(p, "/food-learning/import")) {
+		cJSON *b = req->body ? cJSON_Parse(req->body) : NULL;
+		int n = pf_food_learning_import_json(b);
+		cJSON_Delete(b);
+		if (n < 0) { reply_err(resp, 400, "invalid food learning backup"); return; }
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddStringToObject(o, "result", "OK");
+		cJSON_AddNumberToObject(o, "imported", n);
+		reply(resp, 200, o);
+		return;
+	}
 	if (post && !strcmp(p, "/food-learning/clear")) {
 		cJSON *b = req->body ? cJSON_Parse(req->body) : NULL;
 		const char *meat = b ? pf_json_str(b, "meat", "") : "";
@@ -519,6 +534,26 @@ void pf_api_dispatch(const pf_api_req *req, pf_api_resp *resp)
 		return;
 	}
 	if (get && !strcmp(p, "/learning")) { reply(resp, 200, pf_learning_json()); return; }
+	if (get && !strcmp(p, "/learning/export")) {
+		cJSON *all = pf_learning_export_all();
+		cJSON_AddItemToObject(all, "food_learning", pf_food_learning_export_json());
+		reply(resp, 200, all);
+		return;
+	}
+	if (post && !strcmp(p, "/learning/import")) {
+		cJSON *b = req->body ? cJSON_Parse(req->body) : NULL;
+		char err[128] = "invalid learning backup";
+		int g = pf_learning_import_all(b, err, sizeof err);
+		int f = pf_food_learning_import_json(b);
+		cJSON_Delete(b);
+		if (g < 0 && f < 0) { reply_err(resp, 400, err); return; }
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddStringToObject(o, "result", "OK");
+		cJSON_AddNumberToObject(o, "grill_imported", g > 0 ? g : 0);
+		cJSON_AddNumberToObject(o, "food_imported", f > 0 ? f : 0);
+		reply(resp, 200, o);
+		return;
+	}
 	if (post && !strcmp(p, "/learning/remove")) {
 		cJSON *body = req->body ? cJSON_Parse(req->body) : NULL;
 		const char *kind = pf_json_str(body, "kind", "");

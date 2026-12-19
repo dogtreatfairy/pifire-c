@@ -1392,3 +1392,109 @@ int pf_learning_import(const cJSON *doc, char *err, size_t n)
 	LOGI(TAG, "restored %d tuning anchor%s from a backup", k, k == 1 ? "" : "s");
 	return k;
 }
+
+cJSON *pf_learning_export_all(void)
+{
+	cJSON *root = cJSON_CreateObject();
+	cJSON_AddStringToObject(root, "kind", "pifire-learning-backup");
+	cJSON_AddNumberToObject(root, "version", 1);
+	cJSON_AddNumberToObject(root, "exported_at", floor(pf_wall()));
+	cJSON_AddItemToObject(root, "tuning", pf_learning_export());
+
+	cJSON *obs = cJSON_AddArrayToObject(root, "observations");
+	if (pf_db_handle()) {
+		sqlite3_stmt *st = NULL;
+		if (sqlite3_prepare_v2(pf_db_handle(),
+				"SELECT ts,controller,setpoint_c,ambient_c,u_mean,pit_stdev,pellet FROM observations ORDER BY ts ASC, id ASC",
+				-1, &st, NULL) == SQLITE_OK) {
+			while (sqlite3_step(st) == SQLITE_ROW) {
+				cJSON *o = cJSON_CreateObject();
+				cJSON_AddNumberToObject(o, "ts", sqlite3_column_double(st, 0));
+				cJSON_AddStringToObject(o, "controller", sqlite3_column_text(st, 1) ? (const char *)sqlite3_column_text(st, 1) : "");
+				cJSON_AddNumberToObject(o, "setpoint_c", sqlite3_column_double(st, 2));
+				cJSON_AddNumberToObject(o, "ambient_c", sqlite3_column_double(st, 3));
+				cJSON_AddNumberToObject(o, "u_mean", sqlite3_column_double(st, 4));
+				cJSON_AddNumberToObject(o, "pit_stdev", sqlite3_column_double(st, 5));
+				cJSON_AddStringToObject(o, "pellet", sqlite3_column_text(st, 6) ? (const char *)sqlite3_column_text(st, 6) : "");
+				cJSON_AddItemToArray(obs, o);
+			}
+			sqlite3_finalize(st);
+		}
+		char *su = pf_db_kv_get_dup("learning", "startups");
+		cJSON *su_j = su ? cJSON_Parse(su) : NULL;
+		free(su);
+		cJSON_AddItemToObject(root, "startups", cJSON_IsArray(su_j) ? su_j : (cJSON_Delete(su_j), cJSON_CreateArray()));
+
+		char *cl = pf_db_kv_get_dup("learning", "climbs");
+		cJSON *cl_j = cl ? cJSON_Parse(cl) : NULL;
+		free(cl);
+		cJSON_AddItemToObject(root, "climbs", cJSON_IsArray(cl_j) ? cl_j : (cJSON_Delete(cl_j), cJSON_CreateArray()));
+	}
+	return root;
+}
+
+int pf_learning_import_all(const cJSON *doc, char *err, size_t n)
+{
+	if (!cJSON_IsObject(doc)) { snprintf(err, n, "invalid JSON document"); return -1; }
+	const char *kind = pf_json_str((cJSON *)doc, "kind", "");
+	bool is_all = !strcmp(kind, "pifire-learning-backup");
+	bool is_tune = !strcmp(kind, PF_TUNE_EXPORT_KIND);
+	if (!is_all && !is_tune) {
+		snprintf(err, n, "that is not a PiFire learning backup");
+		return -1;
+	}
+	int restored = 0;
+	const cJSON *tuning = is_tune ? doc : cJSON_GetObjectItemCaseSensitive((cJSON *)doc, "tuning");
+	if (cJSON_IsObject(tuning)) {
+		int k = pf_learning_import(tuning, err, n);
+		if (k > 0) restored += k;
+	}
+	if (!is_all || !pf_db_handle()) return restored;
+
+	const cJSON *obs = cJSON_GetObjectItemCaseSensitive((cJSON *)doc, "observations");
+	if (cJSON_IsArray(obs)) {
+		sqlite3_stmt *chk = NULL, *ins = NULL;
+		if (sqlite3_prepare_v2(pf_db_handle(),
+				"SELECT 1 FROM observations WHERE ABS(ts - ?) < 1.0 AND ABS(setpoint_c - ?) < 0.2 LIMIT 1",
+				-1, &chk, NULL) == SQLITE_OK &&
+			sqlite3_prepare_v2(pf_db_handle(),
+				"INSERT INTO observations(ts,controller,setpoint_c,ambient_c,u_mean,pit_stdev,pellet) VALUES(?,?,?,?,?,?,?)",
+				-1, &ins, NULL) == SQLITE_OK) {
+			const cJSON *it;
+			cJSON_ArrayForEach(it, obs) {
+				if (!cJSON_IsObject(it)) continue;
+				double ts = pf_json_num((cJSON *)it, "ts", 0);
+				double sp = pf_json_num((cJSON *)it, "setpoint_c", 0);
+				if (ts <= 0 || sp <= 0) continue;
+				sqlite3_reset(chk);
+				sqlite3_bind_double(chk, 1, ts);
+				sqlite3_bind_double(chk, 2, sp);
+				if (sqlite3_step(chk) == SQLITE_ROW) continue;
+				sqlite3_reset(ins);
+				sqlite3_bind_double(ins, 1, ts);
+				sqlite3_bind_text(ins, 2, pf_json_str((cJSON *)it, "controller", ""), -1, SQLITE_TRANSIENT);
+				sqlite3_bind_double(ins, 3, sp);
+				sqlite3_bind_double(ins, 4, pf_json_num((cJSON *)it, "ambient_c", 20));
+				sqlite3_bind_double(ins, 5, pf_json_num((cJSON *)it, "u_mean", 0));
+				sqlite3_bind_double(ins, 6, pf_json_num((cJSON *)it, "pit_stdev", 0));
+				sqlite3_bind_text(ins, 7, pf_json_str((cJSON *)it, "pellet", ""), -1, SQLITE_TRANSIENT);
+				if (sqlite3_step(ins) == SQLITE_DONE) restored++;
+			}
+		}
+		if (chk) sqlite3_finalize(chk);
+		if (ins) sqlite3_finalize(ins);
+	}
+
+	const cJSON *su = cJSON_GetObjectItemCaseSensitive((cJSON *)doc, "startups");
+	if (cJSON_IsArray(su)) {
+		char *txt = cJSON_PrintUnformatted(su);
+		if (txt) { pf_db_kv_put("learning", "startups", txt); free(txt); restored += cJSON_GetArraySize(su); }
+	}
+	const cJSON *cl = cJSON_GetObjectItemCaseSensitive((cJSON *)doc, "climbs");
+	if (cJSON_IsArray(cl)) {
+		char *txt = cJSON_PrintUnformatted(cl);
+		if (txt) { pf_db_kv_put("learning", "climbs", txt); free(txt); restored += cJSON_GetArraySize(cl); }
+	}
+	pf_learning_init();
+	return restored;
+}
