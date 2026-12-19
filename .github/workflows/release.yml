@@ -69,7 +69,15 @@ jobs:
       - name: Notes
         run: |
           prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-          if [ -n "$prev" ]; then git log --no-merges --format='- %s' "$prev..${GITHUB_REF_NAME}"; else git log --no-merges --format='- %s' -n 20; fi > dist/NOTES.md
+          if [ -n "$prev" ]; then range="$prev..${GITHUB_REF_NAME}"; else range="-n 20"; fi
+          git log --no-merges --format='%s%n%b%n---END---' $range | awk '
+            /^---END---$/ {
+              if (!has_bullets && subj != "") print "- " subj
+              subj=""; has_bullets=0; next
+            }
+            subj == "" { subj=$0; next }
+            /^[[:space:]]*[-*•][[:space:]]+/ { sub(/^[[:space:]]*[-*•][[:space:]]+/, "- "); print; has_bullets=1 }
+          ' > dist/NOTES.md
           cat dist/NOTES.md
       - uses: softprops/action-gh-release@v2
         if: github.ref_type == 'tag'

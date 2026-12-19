@@ -24,44 +24,38 @@ import { buildDock } from './home.js';
  * Ribs, Crispy Wings). `thick` is the default full cut thickness in inches for the thickness prompt. */
 const PRESETS = {
   Beef: [
-    { name: 'Rare', desc: 'Cool red center', to: 125, carry: 10, restType: 'rest_to', restMin: 5, thick: 1.0, steps: [['Flip', 100]] },
-    { name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 10, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 110]] },
-    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 9, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
-    { name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 8, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 130]] },
-    { name: 'Well done', desc: 'Cooked through', to: 165, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 140]] },
-  ],
-  Brisket: [
-    { name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, restType: 'remove_at', restMin: 0, thick: 3.25, steps: [['Spritz', 150]] },
-    { name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, restType: 'remove_at', restMin: 60, thick: 3.25, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { cut: 'Steak / Strip', name: 'Rare', desc: 'Cool red center', to: 125, carry: 10, restType: 'rest_to', restMin: 5, thick: 1.0, steps: [['Flip', 100]] },
+    { cut: 'Steak / Strip', name: 'Medium rare', desc: 'Warm red center', to: 135, carry: 10, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 110]] },
+    { cut: 'Steak / Strip', name: 'Medium', desc: 'Warm pink center', to: 145, carry: 9, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
+    { cut: 'Steak / Strip', name: 'Medium well', desc: 'Slightly pink center', to: 155, carry: 8, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 130]] },
+    { cut: 'Steak / Strip', name: 'Well done', desc: 'Cooked through', to: 165, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 140]] },
+    { cut: 'Brisket', name: 'Wrap point', desc: 'Bark set · stall', to: 165, carry: 0, restType: 'remove_at', restMin: 0, thick: 3.25, steps: [['Spritz', 150]] },
+    { cut: 'Brisket', name: 'Probe tender', desc: 'Sliceable & juicy', to: 203, carry: 0, restType: 'remove_at', restMin: 60, thick: 3.25, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Pork: [
-    { name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 6, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
-    { name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, restType: 'remove_at', restMin: 30, thick: 4.5, steps: [['Spritz', 150], ['Wrap', 165]] },
-  ],
-  Ribs: [
-    { name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, restType: 'remove_at', restMin: 15, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
-    { name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, restType: 'remove_at', restMin: 15, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { cut: 'Chops & Loin', name: 'Chops and loin', desc: 'Juicy blush center', to: 145, carry: 6, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
+    { cut: 'Sausage', name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 140]] },
+    { cut: 'Ribs', name: 'Bend test', desc: 'Clean bite off the bone', to: 195, carry: 0, restType: 'remove_at', restMin: 15, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165], ['Unwrap', 185]] },
+    { cut: 'Ribs', name: 'Fall-off-bone', desc: 'Ultra tender', to: 203, carry: 0, restType: 'remove_at', restMin: 15, thick: 1.25, steps: [['Spritz', 150], ['Wrap', 165]] },
+    { cut: 'Shoulder / Butt', name: 'Pulled pork', desc: 'Shred-ready shoulder', to: 203, carry: 0, restType: 'remove_at', restMin: 30, thick: 4.5, steps: [['Spritz', 150], ['Wrap', 165]] },
   ],
   Chicken: [
-    { name: 'Juicy breast', desc: 'Juicy white meat', to: 155, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 135]] },
-    { name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 145]] },
-    { name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.0, steps: [['Flip', 155]] },
-    { name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, restType: 'remove_at', restMin: 5, thick: 0.75, steps: [['Flip', 155]] },
+    { cut: 'Breast', name: 'Juicy breast', desc: 'Juicy white meat', to: 155, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 135]] },
+    { cut: 'Breast', name: 'Classic breast', desc: 'USDA safe white meat', to: 165, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 145]] },
+    { cut: 'Thighs & Wings', name: 'Thighs', desc: 'Tender dark meat', to: 175, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.0, steps: [['Flip', 155]] },
+    { cut: 'Thighs & Wings', name: 'Crispy wings', desc: 'Rendered skin', to: 185, carry: 0, restType: 'remove_at', restMin: 5, thick: 0.75, steps: [['Flip', 155]] },
   ],
   Turkey: [
-    { name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 0, restType: 'remove_at', restMin: 15, thick: 2.5, steps: [['Baste', 140]] },
-    { name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 0, restType: 'remove_at', restMin: 20, thick: 3.0, steps: [['Baste', 145]] },
+    { cut: 'Breast', name: 'Breast', desc: 'Juicy white meat', to: 160, carry: 0, restType: 'remove_at', restMin: 15, thick: 2.5, steps: [['Baste', 140]] },
+    { cut: 'Whole Bird', name: 'Whole bird', desc: 'Dark & white done', to: 165, carry: 0, restType: 'remove_at', restMin: 20, thick: 3.0, steps: [['Baste', 145]] },
   ],
   Lamb: [
-    { name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 110]] },
-    { name: 'Medium', desc: 'Warm pink center', to: 145, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
+    { cut: 'Chops & Rack', name: 'Medium rare', desc: 'Rosy tender center', to: 135, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 110]] },
+    { cut: 'Chops & Rack', name: 'Medium', desc: 'Warm pink center', to: 145, carry: 7, restType: 'rest_to', restMin: 5, thick: 1.25, steps: [['Flip', 120]] },
   ],
   Fish: [
-    { name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 5, restType: 'rest_to', restMin: 3, thick: 1.0, steps: [] },
-    { name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 0, restType: 'remove_at', restMin: 3, thick: 1.0, steps: [] },
-  ],
-  Sausage: [
-    { name: 'Cooked through', desc: 'Juicy & safe', to: 160, carry: 0, restType: 'remove_at', restMin: 5, thick: 1.25, steps: [['Flip', 140]] },
+    { cut: 'Fillet', name: 'Salmon', desc: 'Silky medium-rare', to: 125, carry: 5, restType: 'rest_to', restMin: 3, thick: 1.0, steps: [] },
+    { cut: 'Fillet', name: 'Flaky', desc: 'Opaque & flaky', to: 145, carry: 0, restType: 'remove_at', restMin: 3, thick: 1.0, steps: [] },
   ],
 };
 const DONENESS_SWATCH = {
@@ -106,11 +100,28 @@ function clipGet(slot) {
 /* Food Library: persistent grouped meat & cook targets stored in settings.notify.food_library.
  * Automatically seeds from the built-in PRESETS on first use and migrates legacy custom_presets.
  * All temperatures returned by getFoodLibrary() are in the user's active PF.units ('F' or 'C'). */
+function inferLegacyMeatCut(gName, itemName) {
+  const g = String(gName || '').trim();
+  const gl = g.toLowerCase();
+  const nl = String(itemName || '').toLowerCase();
+  if (gl === 'brisket') return { meat: 'Beef', cut: 'Brisket' };
+  if (gl === 'ribs') return { meat: 'Pork', cut: 'Ribs' };
+  if (gl === 'sausage') return { meat: 'Pork', cut: 'Sausage' };
+  if (gl === 'beef') return { meat: 'Beef', cut: nl.includes('brisket') ? 'Brisket' : 'Steak / Strip' };
+  if (gl === 'pork') return { meat: 'Pork', cut: nl.includes('pulled') ? 'Shoulder / Butt' : 'Chops & Loin' };
+  if (gl === 'chicken') return { meat: 'Chicken', cut: nl.includes('breast') ? 'Breast' : 'Thighs & Wings' };
+  if (gl === 'turkey') return { meat: 'Turkey', cut: nl.includes('whole') ? 'Whole Bird' : 'Breast' };
+  if (gl === 'lamb') return { meat: 'Lamb', cut: 'Chops & Rack' };
+  if (gl === 'fish') return { meat: 'Fish', cut: 'Fillet' };
+  return { meat: g || 'Custom', cut: '' };
+}
+
 function buildDefaultFoodLibrary() {
   const convF = (f) => toUser(f);
-  const groups = Object.keys(PRESETS).sort(alphaCmp).map((gName) => ({
+  const groups = Object.keys(PRESETS).sort(groupCmp).map((gName) => ({
     name: gName,
     items: PRESETS[gName].map((d) => ({
+      cut: d.cut || '',
       name: d.name,
       desc: d.desc || '',
       to: convF(d.to),
@@ -126,6 +137,7 @@ function buildDefaultFoodLibrary() {
     const from = c.units || 'F';
     const cv = (v) => (from === PF.units ? Math.round(v) : from === 'C' ? Math.round(v * 9 / 5 + 32) : Math.round((v - 32) * 5 / 9));
     return {
+      cut: '',
       name: c.name,
       desc: '',
       to: cv(c.target),
@@ -140,7 +152,7 @@ function buildDefaultFoodLibrary() {
     groups.push({ name: 'Custom', items: legItems.sort(tempCmp) });
     groups.sort(groupCmp);
   }
-  return { version: 1, units: PF.units, groups };
+  return { version: 2, units: PF.units, groups };
 }
 
 function getFoodLibrary() {
@@ -148,37 +160,53 @@ function getFoodLibrary() {
   if (!raw || !Array.isArray(raw.groups) || !raw.groups.length) return buildDefaultFoodLibrary();
   const from = raw.units || 'F';
   const cv = (v) => (from === PF.units ? Math.round(v) : from === 'C' ? Math.round(v * 9 / 5 + 32) : Math.round((v - 32) * 5 / 9));
-  const groups = raw.groups
-    .filter((g) => g && g.name)
-    .map((g) => ({
-      name: String(g.name).trim(),
-      items: (g.items || [])
-        .filter((it) => it && it.name && it.to > 0)
-        .map((it) => ({
-          name: String(it.name).trim(),
-          desc: it.desc || '',
-          to: cv(it.to),
-          restType: it.restType === 'rest_to' ? 'rest_to' : 'remove_at',
-          restMin: Math.max(0, Math.round(it.restMin ?? 5)),
-          restMethod: it.restMethod === 'foil' ? 'foil' : 'board',
-          thick: it.thick > 0 ? it.thick : 1.25,
-          learn: it.learn !== false,
-          steps: (it.steps || []).map((st) => ({
-            name: st.name || 'Step',
-            temp: st.temp > 0 ? cv(st.temp) : 0,
-            duration_s: st.duration_s > 0 ? Math.round(st.duration_s) : 0,
-            match_all: !!st.match_all,
-          })),
-        }))
-        .sort(tempCmp),
-    }))
+  const legacyV1 = (raw.version || 1) < 2;
+  const byMeat = new Map();
+  for (const g of raw.groups) {
+    if (!g || !g.name) continue;
+    const rawName = String(g.name).trim();
+    const items = (g.items || []).filter((it) => it && it.name && it.to > 0);
+    if (!items.length) {
+      if (!byMeat.has(rawName)) byMeat.set(rawName, []);
+      continue;
+    }
+    for (const it of items) {
+      let destMeat = rawName;
+      let cut = String(it.cut || '').trim();
+      if (legacyV1 && !cut) {
+        const inf = inferLegacyMeatCut(rawName, it.name);
+        destMeat = inf.meat;
+        cut = inf.cut;
+      }
+      if (!byMeat.has(destMeat)) byMeat.set(destMeat, []);
+      byMeat.get(destMeat).push({
+        cut,
+        name: String(it.name).trim(),
+        desc: it.desc || '',
+        to: cv(it.to),
+        restType: it.restType === 'rest_to' ? 'rest_to' : 'remove_at',
+        restMin: Math.max(0, Math.round(it.restMin ?? 5)),
+        restMethod: it.restMethod === 'foil' ? 'foil' : 'board',
+        thick: it.thick > 0 ? it.thick : 1.25,
+        learn: it.learn !== false,
+        steps: (it.steps || []).map((st) => ({
+          name: st.name || 'Step',
+          temp: st.temp > 0 ? cv(st.temp) : 0,
+          duration_s: st.duration_s > 0 ? Math.round(st.duration_s) : 0,
+          match_all: !!st.match_all,
+        })),
+      });
+    }
+  }
+  const groups = Array.from(byMeat.entries())
+    .map(([name, items]) => ({ name, items: items.sort(tempCmp) }))
     .sort(groupCmp);
-  return { version: 1, units: PF.units, groups };
+  return { version: 2, units: PF.units, groups };
 }
 
 async function saveFoodLibrary(lib) {
   const clean = {
-    version: 1,
+    version: 2,
     units: PF.units,
     groups: (lib.groups || [])
       .filter((g) => g && g.name && String(g.name).trim())
@@ -187,6 +215,7 @@ async function saveFoodLibrary(lib) {
         items: (g.items || [])
           .filter((it) => it && it.name && it.to > 0)
           .map((it) => ({
+            cut: String(it.cut || '').trim(),
             name: String(it.name).trim(),
             desc: it.desc || '',
             to: Math.round(it.to),
@@ -218,6 +247,46 @@ function foodPresetsMap() {
     if (g.items.length) map[g.name] = g.items;
   }
   return map;
+}
+
+function cutsForItems(items) {
+  const map = new Map();
+  for (const it of (items || [])) {
+    const c = String(it.cut || '').trim() || 'General';
+    if (!map.has(c)) map.set(c, []);
+    map.get(c).push(it);
+  }
+  return Array.from(map.entries())
+    .map(([cut, list]) => ({ cut, items: list.sort(tempCmp) }))
+    .sort((a, b) => alphaCmp(a.cut, b.cut));
+}
+
+/* Shared food target puck used identically in Quick Probe Picker AND Food Library. */
+function foodTargetPuck(d, { u, selectable = false, selected = false, onClick, trailing = null } = {}) {
+  const isRest = d.restType === 'rest_to';
+  const seqTxt = d.steps?.length ? d.steps.map((s) => `${s.name}${s.temp > 0 ? ` ${s.temp}${u}` : ''}`).join(', ') : null;
+  const sub = [
+    d.desc,
+    !selectable && isRest && d.thick ? fmtThick(toUserThick(d.thick)) : null,
+    d.restMin > 0 ? `${d.restMin}m rest` : null,
+    seqTxt,
+  ].filter(Boolean).join(' · ');
+
+  const mainBtn = el('button', {
+    type: 'button',
+    class: `cg-qpick-row${selected ? ' sel' : ''}`,
+    onclick: onClick,
+  },
+    selectable ? el('span', { class: 'cg-qpick-check' }, selected ? lucide('check', 'ic') : null) : null,
+    el('span', { class: 'cg-qpick-main' },
+      el('span', { class: 'cg-qpick-name' }, d.name),
+      sub ? el('span', { class: 'cg-qpick-sub' }, sub) : null),
+    el('span', { class: 'cg-qpick-right' },
+      el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
+      el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At')));
+
+  if (!trailing) return mainBtn;
+  return el('div', { class: 'cg-qpick-wrap' }, mainBtn, el('div', { class: 'cg-qpick-trail' }, trailing));
 }
 
 /* Prompts for Cut Thickness (and optional Open Board vs Foil/Cooler resting method) so the 1D
@@ -615,6 +684,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
     const presetMap0 = foodPresetsMap();
     const firstGroup = Object.keys(presetMap0)[0] || 'Custom';
     let selMeat = (initQ?.meat && presetMap0[initQ.meat]) ? initQ.meat : (initQ?.target > 0 ? 'Custom' : firstGroup);
+    let selCut = '';
     let selDone = '';
     let formTemp = isC0 ? 52 : 125;
     let formType = 'rest_to';
@@ -625,7 +695,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
     let formSteps = [];
     let after = initQ?.after || 0;
     let showPicker = !(initQ?.target > 0);
-    let pickerStep = initQ?.target > 0 ? 2 : 1;
+    let pickerStep = initQ?.target > 0 ? 3 : 1;
 
     const normalizeStep = (st) => {
       const hasT = (st.temp || 0) > 0;
@@ -640,15 +710,21 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
       };
     };
 
-    const loadPresetIntoForm = (meat, doneName) => {
+    const loadPresetIntoForm = (meat, doneName, cutName) => {
       selMeat = meat;
       if (meat === 'Custom') {
+        selCut = '';
         selDone = '';
         return;
       }
       const list = foodPresetsMap()[meat] || [];
-      const d = list.find((x) => x.name === doneName) || list[0];
+      const cutList = cutName
+        ? list.filter((x) => (String(x.cut || '').trim() || 'General') === cutName)
+        : list;
+      const pool = cutList.length ? cutList : list;
+      const d = (doneName ? pool.find((x) => x.name === doneName) : null) || pool[0];
       if (!d) return;
+      selCut = String(d.cut || '').trim() || 'General';
       selDone = d.name;
       formTemp = Math.round(d.to);
       formType = d.restType === 'rest_to' ? 'rest_to' : 'remove_at';
@@ -903,30 +979,36 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         }
       }
 
-      // Quick Cook Target Workflow: Step 1 (Select Meat) -> Step 2 (Target, Thickness & Details)
+      // Quick Cook Target Workflow: Step 1 (Meat) -> Step 2 (Cut, if multiple) -> Step 3 (Target & Thickness)
       if (showPicker) {
         const fMap = foodPresetsMap();
         const namedGroups = Object.keys(fMap).filter((m) => m.toLowerCase() !== 'custom').sort(alphaCmp);
         const customSaved = fMap.Custom || [];
         const categories = [...namedGroups, 'Custom'];
         if (selMeat !== 'Custom' && !fMap[selMeat]) selMeat = categories[0] || 'Custom';
+        const meatCuts = selMeat !== 'Custom' && fMap[selMeat] ? cutsForItems(fMap[selMeat]) : [];
+        const hasMultiCuts = meatCuts.length > 1;
 
         if (pickerStep === 1) {
           const grid = el('div', { class: 'cg-meat-grid' });
           for (const m of categories) {
             const list = m === 'Custom' ? customSaved : (fMap[m] || []);
+            const cuts = m === 'Custom' ? [] : cutsForItems(list);
             const temps = list.map((x) => Math.round(x.to)).filter((x) => x > 0);
             const meta = m === 'Custom'
               ? (list.length ? `${list.length} saved · any temp` : 'Set any temperature')
-              : temps.length > 1
-                ? `${Math.min(...temps)}–${Math.max(...temps)}${u}`
-                : temps.length === 1 ? `${temps[0]}${u}` : `${list.length} target`;
+              : cuts.length > 1
+                ? cuts.map((c) => c.cut).slice(0, 2).join(', ') + (cuts.length > 2 ? ` +${cuts.length - 2}` : '')
+                : temps.length > 1
+                  ? `${Math.min(...temps)}–${Math.max(...temps)}${u}`
+                  : temps.length === 1 ? `${temps[0]}${u}` : `${list.length} target`;
             grid.append(el('button', {
               type: 'button',
               class: `cg-meat-card${m === 'Custom' ? ' custom' : ''}`,
               onclick: () => {
                 loadPresetIntoForm(m);
-                pickerStep = 2;
+                const nextCuts = m === 'Custom' ? [] : cutsForItems(fMap[m] || []);
+                pickerStep = nextCuts.length > 1 ? 2 : 3;
                 drawBody();
               },
             },
@@ -939,8 +1021,43 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
             el('div', { class: 'ios-group' },
               el('div', { class: 'cg-wf-head' },
                 el('h2', { style: 'margin:0' }, 'Select Meat'),
-                el('span', { class: 'cg-wf-step' }, 'Step 1 of 2')),
+                el('span', { class: 'cg-wf-step' }, 'Step 1')),
               grid),
+            has ? el('div', { class: 'btnrow', style: 'margin-bottom:14px' },
+              el('button', { class: 'btn ghost', type: 'button', onclick: () => { showPicker = false; drawBody(); } }, 'Cancel')) : null,
+          ].filter(Boolean));
+        } else if (pickerStep === 2 && hasMultiCuts) {
+          const stepBar = el('div', { class: 'cg-wf-bar' },
+            el('button', {
+              type: 'button',
+              class: 'cg-wf-back',
+              onclick: () => { pickerStep = 1; drawBody(); },
+            }, lucide('chevron-left', 'ic'), el('span', {}, 'Meat')),
+            el('span', { class: 'cg-wf-meat' }, selMeat),
+            el('span', { class: 'cg-wf-step' }, 'Step 2 of 3'));
+
+          const grid = el('div', { class: 'cg-meat-grid' });
+          for (const c of meatCuts) {
+            const temps = c.items.map((x) => Math.round(x.to)).filter((x) => x > 0);
+            const meta = temps.length > 1
+              ? `${Math.min(...temps)}–${Math.max(...temps)}${u}`
+              : temps.length === 1 ? `${temps[0]}${u}` : `${c.items.length} target`;
+            grid.append(el('button', {
+              type: 'button',
+              class: 'cg-meat-card',
+              onclick: () => {
+                loadPresetIntoForm(selMeat, c.items[0]?.name, c.cut);
+                pickerStep = 3;
+                drawBody();
+              },
+            },
+              el('span', { class: 'cg-meat-card-main' },
+                el('span', { class: 'cg-meat-card-name' }, c.cut),
+                el('span', { class: 'cg-meat-card-meta' }, meta)),
+              lucide('chevron-right', 'ic cg-meat-card-chev')));
+          }
+          bodySlot.append(...[
+            el('div', { class: 'ios-group' }, stepBar, grid),
             has ? el('div', { class: 'btnrow', style: 'margin-bottom:14px' },
               el('button', { class: 'btn ghost', type: 'button', onclick: () => { showPicker = false; drawBody(); } }, 'Cancel')) : null,
           ].filter(Boolean));
@@ -961,54 +1078,41 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
             String(closestThick),
             (v) => { formThickIn = Number(v); });
 
+          const crumb = selMeat === 'Custom'
+            ? 'Custom'
+            : hasMultiCuts ? `${selMeat} · ${selCut}` : selMeat;
           const stepBar = el('div', { class: 'cg-wf-bar' },
             el('button', {
               type: 'button',
               class: 'cg-wf-back',
-              onclick: () => { pickerStep = 1; drawBody(); },
-            }, lucide('chevron-left', 'ic'), el('span', {}, 'Change Meat')),
-            el('span', { class: 'cg-wf-meat' }, selMeat === 'Custom' ? 'Custom' : selMeat),
-            el('span', { class: 'cg-wf-step' }, 'Step 2 of 2'));
+              onclick: () => { pickerStep = hasMultiCuts ? 2 : 1; drawBody(); },
+            }, lucide('chevron-left', 'ic'), el('span', {}, hasMultiCuts ? 'Cut' : 'Meat')),
+            el('span', { class: 'cg-wf-meat' }, crumb),
+            el('span', { class: 'cg-wf-step' }, hasMultiCuts ? 'Step 3 of 3' : 'Step 2 of 2'));
 
           const pickList = el('div', { class: 'ios-list cg-qpick-list' });
           if (selMeat !== 'Custom' && fMap[selMeat]) {
-            const pl = fMap[selMeat];
-            if (!pl.some((x) => x.name === selDone)) loadPresetIntoForm(selMeat, pl[0]?.name);
+            const cutGroup = hasMultiCuts
+              ? (meatCuts.find((c) => c.cut === selCut) || meatCuts[0])
+              : { cut: selCut, items: fMap[selMeat] };
+            const pl = cutGroup?.items || [];
+            if (!pl.some((x) => x.name === selDone)) loadPresetIntoForm(selMeat, pl[0]?.name, cutGroup?.cut);
             for (const d of pl) {
-              const isSel = selDone === d.name;
-              const isRest = d.restType === 'rest_to';
-              const seqTxt = d.steps?.length ? d.steps.map((s) => `${s.name}${s.temp > 0 ? ` ${s.temp}${u}` : ''}`).join(', ') : null;
-              const sub = [d.desc, d.restMin > 0 ? `${d.restMin}m rest` : null, seqTxt].filter(Boolean).join(' · ');
-              pickList.append(el('button', {
-                type: 'button',
-                class: `cg-qpick-row${isSel ? ' sel' : ''}`,
-                onclick: () => { loadPresetIntoForm(selMeat, d.name); drawBody(); },
-              },
-                el('span', { class: 'cg-qpick-check' }, isSel ? lucide('check', 'ic') : null),
-                el('span', { class: 'cg-qpick-main' },
-                  el('span', { class: 'cg-qpick-name' }, d.name),
-                  el('span', { class: 'cg-qpick-sub' }, sub)),
-                el('span', { class: 'cg-qpick-right' },
-                  el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
-                  el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At'))));
+              pickList.append(foodTargetPuck(d, {
+                u,
+                selectable: true,
+                selected: selDone === d.name,
+                onClick: () => { loadPresetIntoForm(selMeat, d.name, cutGroup?.cut); drawBody(); },
+              }));
             }
           } else {
             for (const d of customSaved) {
-              const isSel = selDone === d.name;
-              const isRest = d.restType === 'rest_to';
-              const sub = [d.desc, d.restMin > 0 ? `${d.restMin}m rest` : null].filter(Boolean).join(' · ');
-              pickList.append(el('button', {
-                type: 'button',
-                class: `cg-qpick-row${isSel ? ' sel' : ''}`,
-                onclick: () => { loadPresetIntoForm('Custom', d.name); formCustomLabel = d.name; drawBody(); },
-              },
-                el('span', { class: 'cg-qpick-check' }, isSel ? lucide('check', 'ic') : null),
-                el('span', { class: 'cg-qpick-main' },
-                  el('span', { class: 'cg-qpick-name' }, d.name),
-                  sub ? el('span', { class: 'cg-qpick-sub' }, sub) : null),
-                el('span', { class: 'cg-qpick-right' },
-                  el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
-                  el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At'))));
+              pickList.append(foodTargetPuck(d, {
+                u,
+                selectable: true,
+                selected: selDone === d.name,
+                onClick: () => { loadPresetIntoForm('Custom', d.name); formCustomLabel = d.name; drawBody(); },
+              }));
             }
             const lblIn = el('input', {
               type: 'text', value: formCustomLabel, placeholder: 'Optional label (e.g. Tri-tip)',
@@ -1148,20 +1252,38 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         }
       }
 
-      // Alarms section (always Settings-style)
+      // Alarms section (always Settings-style; supports both Food and companion Ambient alarms)
+      const ambQ = q.ambient_label ? (PF.status?.probes || []).find((x) => x.label === q.ambient_label) : null;
+      const fmtLimits = (p) => (p && (p.limit_high > 0 || p.limit_low > 0)
+        ? [p.limit_low > 0 ? `Lo ${fmtTemp(p.limit_low)}${u}` : null, p.limit_high > 0 ? `Hi ${fmtTemp(p.limit_high)}${u}` : null].filter(Boolean).join(' · ')
+        : 'Off');
+      const alarmRows = [
+        itemRow({
+          icon: 'bell', color: '#FF9F0A',
+          title: ambQ ? 'Food High / Low Alarms' : 'High / Low Alarms',
+          meta: ambQ ? 'Alert if food temperature leaves range' : 'Alert if temperature leaves range',
+          value: fmtLimits(q),
+          onclick: async () => {
+            const r = await limitsDialog(q, ambQ ? `${q.name} · Food Alarms` : null);
+            if (r) { await cmd({ cmd: 'limits', label: q.label, ...r }); toast('Food alarms saved'); setTimeout(drawBody, 250); }
+          },
+        }),
+      ];
+      if (ambQ) {
+        alarmRows.push(itemRow({
+          icon: 'flame', color: '#38BDF8',
+          title: 'Ambient High / Low Alarms',
+          meta: ambQ.valid ? `Current ambient ${fmtTemp(ambQ.temp)}${u}` : 'Alert if ambient temperature leaves range',
+          value: fmtLimits(ambQ),
+          onclick: async () => {
+            const r = await limitsDialog(ambQ, `${q.name} · Ambient Alarms`);
+            if (r) { await cmd({ cmd: 'limits', label: ambQ.label, ...r }); toast('Ambient alarms saved'); setTimeout(drawBody, 250); }
+          },
+        }));
+      }
       bodySlot.append(el('div', { class: 'ios-group' },
         el('h2', {}, 'Alarms'),
-        el('div', { class: 'ios-list' },
-          itemRow({
-            icon: 'bell', color: '#FF9F0A',
-            title: 'High / Low Alarms',
-            meta: 'Alert if temperature leaves range',
-            value: limitsVal,
-            onclick: async () => {
-              const r = await limitsDialog(q);
-              if (r) { await cmd({ cmd: 'limits', label: q.label, ...r }); toast('Alarms saved'); setTimeout(drawBody, 250); }
-            },
-          }))));
+        el('div', { class: 'ios-list' }, ...alarmRows)));
     };
 
     const head = el('div', { class: 'cg-pview-head' },
@@ -1170,7 +1292,8 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         headSub),
       el('div', { class: 'cg-pview-temp' }, headTempNum, headTempUnit));
 
-    root.append(head, chartSlot, bodySlot);
+    if (initQ?.role === 'Primary') root.append(head, chartSlot, bodySlot);
+    else root.append(head, bodySlot, chartSlot);
 
     let lastStateKey = '';
     const stateKey = (q) => {
@@ -1178,9 +1301,10 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
       const m = st.mode || '';
       const rem = (m === 'Startup' || m === 'Relight' || m === 'Shutdown') ? Math.round(st.timers?.mode_remaining || 0) : 0;
       const etaMin = (m === 'Startup' || m === 'Hold') && st.setpoint_eta_s > 0 ? Math.max(1, Math.round(st.setpoint_eta_s / 60)) : 0;
+      const ambQ = q?.ambient_label ? (st.probes || []).find((x) => x.label === q.ambient_label) : null;
       return q?.role === 'Primary'
         ? `${m}|${st.next_mode}|${st.setpoint}|${st.s_plus}|${st.smartstart?.proven}|${rem}|${etaMin}`
-        : `${q?.alert || ''}|${q?.target || 0}|${q?.rest || 0}|${q?.thickness || 0}|${q?.rest_insulated ? 1 : 0}`;
+        : `${q?.alert || ''}|${q?.target || 0}|${q?.rest || 0}|${q?.thickness || 0}|${q?.rest_insulated ? 1 : 0}|${q?.limit_high || 0}|${q?.limit_low || 0}|${ambQ?.limit_high || 0}|${ambQ?.limit_low || 0}`;
     };
     if (initQ) { lastStateKey = stateKey(initQ); drawHeader(initQ); drawChart(); drawBody(); }
     loadHist();
@@ -1213,12 +1337,12 @@ export async function openProbe(label, opts = {}) {
   return probeSheet(label, opts);
 }
 
-export async function limitsDialog(p) {
+export async function limitsDialog(p, titleOverride = null) {
   return dialog((close) => {
     const hi = el('input', { type: 'text', inputmode: 'decimal', value: p.limit_high || '', placeholder: 'off' });
     const lo = el('input', { type: 'text', inputmode: 'decimal', value: p.limit_low || '', placeholder: 'off' });
     return el('form', { onsubmit: (e) => { e.preventDefault(); close({ high: parseFloat(hi.value) || 0, low: parseFloat(lo.value) || 0 }); } },
-      el('h3', {}, `${p.name} Alarms`),
+      el('h3', {}, titleOverride || `${p.name} Alarms`),
       el('p', { class: 'help' }, 'Alert outside this range. Blank disables.'),
       el('div', { class: 'field inline' }, el('label', {}, `Alarm above (${degUnit()})`), hi),
       el('div', { class: 'field inline' }, el('label', {}, `Alarm below (${degUnit()})`), lo),
@@ -2407,6 +2531,7 @@ export function renderCook(view) {
     let selGroup = grp0 ? grp0.name : (initGroupName || 'Custom');
     const u = degUnit();
     const draft = {
+      cut: orig.cut || '',
       name: orig.name || '',
       desc: orig.desc || '',
       to: Math.round(orig.to || toUser(135)),
@@ -2436,14 +2561,14 @@ export function renderCook(view) {
         body.innerHTML = '';
         const groupNames = lib.groups.map((g) => g.name);
         if (selGroup && !groupNames.includes(selGroup)) groupNames.push(selGroup);
-        groupNames.sort(alphaCmp);
+        groupNames.sort(groupCmp);
 
         const grpSel = selectBox(
-          [...groupNames.map((n) => [n, n]), ['__new__', '+ New Group…']],
+          [...groupNames.map((n) => [n, n]), ['__new__', '+ New Category…']],
           selGroup,
           async (v) => {
             if (v === '__new__') {
-              const nm = await promptGroupName('New Food Group');
+              const nm = await promptGroupName('New Food Category');
               if (nm) {
                 if (!lib.groups.some((g) => g.name.toLowerCase() === nm.toLowerCase())) {
                   lib.groups.push({ name: nm, items: [] });
@@ -2453,6 +2578,24 @@ export function renderCook(view) {
               draw();
             } else {
               selGroup = v;
+              draw();
+            }
+          });
+
+        const curGrp = lib.groups.find((g) => g.name.toLowerCase() === selGroup.toLowerCase());
+        const cutSet = new Set((curGrp?.items || []).map((x) => String(x.cut || '').trim()).filter(Boolean));
+        if (draft.cut) cutSet.add(draft.cut);
+        const cutOpts = Array.from(cutSet).sort(alphaCmp);
+        const cutSel = selectBox(
+          [['', 'General'], ...cutOpts.map((c) => [c, c]), ['__new_cut__', '+ New Cut…']],
+          draft.cut || '',
+          async (v) => {
+            if (v === '__new_cut__') {
+              const nm = await promptGroupName('New Cut (Subcategory)');
+              if (nm) draft.cut = nm;
+              draw();
+            } else {
+              draft.cut = v;
             }
           });
 
@@ -2460,7 +2603,8 @@ export function renderCook(view) {
         const descIn = el('input', { type: 'text', value: draft.desc, placeholder: 'Optional description', onchange: (e) => { draft.desc = e.target.value; } });
 
         const idCard = el('div', { class: 'card tight cg-set-card' },
-          el('div', { class: 'field' }, el('label', {}, 'Food Group'), grpSel),
+          el('div', { class: 'field' }, el('label', {}, 'Meat Category'), grpSel),
+          el('div', { class: 'field' }, el('label', {}, 'Cut (Subcategory)'), cutSel),
           el('div', { class: 'field' }, el('label', {}, 'Target Name'), nameIn),
           el('div', { class: 'field' }, el('label', {}, 'Description'), descIn));
 
@@ -2620,6 +2764,7 @@ export function renderCook(view) {
           close({
             group: selGroup || 'Custom',
             item: {
+              cut: String(draft.cut || '').trim(),
               name: draft.name.trim(),
               desc: draft.desc.trim(),
               to: Math.round(draft.to),
@@ -2739,39 +2884,45 @@ export function renderCook(view) {
         },
       }, lucide('ellipsis-vertical', 'ic'));
 
+      const cuts = cutsForItems(grp.items);
+      const cutCountTxt = cuts.length > 1 ? `${cuts.length} cuts · ` : '';
       const head = el('summary', { class: 'ha-card-head' },
         el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
         el('span', { class: 'ha-type-ic' }, lucide('thermometer', 'ic')),
         el('div', { class: 'ha-card-titles' },
           el('div', { class: 'ha-card-title' }, grp.name),
-          el('div', { class: 'ha-card-sub' }, `${grp.items.length} ${grp.items.length === 1 ? 'target' : 'targets'}`)),
+          el('div', { class: 'ha-card-sub' }, `${cutCountTxt}${grp.items.length} ${grp.items.length === 1 ? 'target' : 'targets'}`)),
         menuBtn);
 
-      const list = el('div', { class: 'ios-list' });
-      grp.items.forEach((it, idx) => {
-        const typeTxt = it.restType === 'rest_to' ? 'Rest To' : 'Remove At';
-        const seqTxt = it.steps?.length ? it.steps.map((s) => `${s.name}${s.temp > 0 ? ` ${s.temp}${u}` : ''}`).join(', ') : null;
-        const meta = [
-          typeTxt,
-          it.restType === 'rest_to' && it.thick ? fmtThick(toUserThick(it.thick)) : null,
-          it.restMin > 0 ? `${it.restMin}m rest` : null,
-          seqTxt,
-        ].filter(Boolean).join(' · ');
-        list.append(itemRow({
-          title: it.name,
-          meta,
-          value: `${Math.round(it.to)}${u}`,
-          onclick: () => editFoodItem(grp.name, idx),
-          actions: [
-            iconBtn('copy', `Duplicate ${it.name}`, {
+      const sections = [];
+      for (const cg of cuts) {
+        if (cuts.length > 1 || (cg.cut && cg.cut !== 'General')) {
+          sections.push(el('div', { class: 'cg-cut-hdr' },
+            el('span', {}, cg.cut),
+            el('button', {
+              type: 'button',
+              class: 'cg-cut-add',
+              title: `Add target to ${cg.cut}`,
+              onclick: () => editFoodItem(grp.name, -1, { cut: cg.cut, name: '', desc: '', to: toUser(135), restType: 'rest_to', restMin: 5, restMethod: 'board', thick: 1.25, steps: [] }),
+            }, lucide('plus', 'ic'))));
+        }
+        const list = el('div', { class: 'ios-list cg-qpick-list' });
+        for (const it of cg.items) {
+          const idx = grp.items.indexOf(it);
+          list.append(foodTargetPuck(it, {
+            u,
+            selectable: false,
+            onClick: () => editFoodItem(grp.name, idx),
+            trailing: iconBtn('copy', `Duplicate ${it.name}`, {
               onclick: (e) => { e.stopPropagation(); editFoodItem(grp.name, -1, it); },
             }),
-          ],
-        }));
-      });
+          }));
+        }
+        sections.push(list);
+      }
 
       const body = el('div', { class: 'ha-card-body' },
-        grp.items.length ? list : el('p', { class: 'help', style: 'margin:0' }, 'No cook targets in this group yet.'),
+        ...(sections.length ? sections : [el('p', { class: 'help', style: 'margin:0' }, 'No cook targets in this category yet.')]),
         el('button', { type: 'button', class: 'ha-add-pill', onclick: () => editFoodItem(grp.name, -1) }, lucide('plus', 'ic'), el('span', {}, 'Add target')));
 
       det.append(head, body);

@@ -5433,6 +5433,88 @@ body.ha-is-dragging {
   flex: none;
 }
 
+/* Food Library secondary Cut subheader & unified puck wrapper */
+.cg-cut-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 2px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-cut-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  color: var(--muted);
+}
+.cg-cut-add .ic { width: 13px; height: 13px; }
+.cg-qpick-wrap {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.cg-qpick-wrap:last-child { border-bottom: 0; }
+.cg-qpick-wrap > .cg-qpick-row {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+.cg-qpick-trail {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+  flex: none;
+}
+
+/* Disconnected top-bar signal bars (red with X overlay) */
+.sig-off {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.tb-ind.bad .sig.wifi,
+.sig-off .sig.wifi {
+  color: var(--danger-ink);
+}
+.sig-off .sig-x {
+  position: absolute;
+  top: -5px;
+  left: -3px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--danger-ink);
+  text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg);
+}
+
+/* Bulleted post-update changelog dialog */
+.changelog {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text);
+  max-height: 48vh;
+  overflow-y: auto;
+}
+.changelog li::marker {
+  color: var(--accent-ink);
+}
+
 /* Live ILI9341 Grill Screen preview */
 .gs-wrap { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 16px; }
 .gs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

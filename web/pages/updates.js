@@ -272,9 +272,8 @@ export function renderConsole(view) {
     bar.hidden = !showPct;
     bar.firstChild.style.width = `${Math.round((r.progress || 0) * 100)}%`;
     rb.hidden = !r.reboot_required;
-    /* back on a new version: the announcement is this page, so it is not shown again elsewhere */
+    /* When the new version comes back, watchUpdate() redirects to #/home and shows the changelog. */
     if (!announced && r.version !== bootVersion) announced = true;
-    if (!announced) { announced = true; api('/update').then((u) => { if (u?.installed?.ts) api('/update/seen', { body: {} }).catch(() => {}); }).catch(() => {}); }
     t = setTimeout(poll, r.busy ? 700 : 3000);
   }
   poll();

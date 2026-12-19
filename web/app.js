@@ -771,7 +771,14 @@ function watchUpdate(s) {
   if (st === 'verifying' || st === 'installing') updWasBusy = true;
   if (updWasBusy && s?.version && updBootVersion && s.version !== updBootVersion) {
     updWasBusy = false;
-    (async () => { try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { /* no worker */ } setTimeout(() => location.reload(), 1200); })();
+    (async () => {
+      try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { /* no worker */ }
+      setTimeout(() => {
+        /* Return to the main cook/home page so the changelog announcement appears automatically. */
+        location.hash = '#/home';
+        location.reload();
+      }, 1200);
+    })();
   }
   if (updWasBusy && PF.connected && (st === 'idle' || st === 'error' || !st) && s?.version === updBootVersion) updWasBusy = false;
   PF.updating = updWasBusy;
@@ -800,16 +807,18 @@ onStatus((s) => {
    The change log is the release's notes -- one line per change, written when the change was made --
    so it is short, and it is the same text the update page offered before the install. */
 export function updatedDialog(u) {
-  const lines = String(u.notes || '').split(/\r?\n/).map((l) => l.replace(/^\s*[-*]\s+/, '').trim()).filter((l) => l && !/^#|^\*\*Full Changelog/.test(l));
-  const log = el('ul', { class: 'changelog', hidden: true }, lines.length ? lines.map((l) => el('li', {}, l)) : el('li', {}, 'No release notes'));
+  const lines = String(u.notes || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*[-*•]\s+/, '').trim())
+    .filter((l) => l && !/^#|^\*\*Full Changelog/.test(l));
+  const log = el('ul', { class: 'changelog' },
+    lines.length ? lines.map((l) => el('li', {}, l)) : el('li', {}, 'No release notes'));
   return dialog((close) => el('div', {},
-    el('h3', {}, `Updated to ${String(u.to).replace(/^v/, '')}`),
-    el('p', { class: 'muted' }, u.from ? `From ${String(u.from).replace(/^v/, '')}.` : ''),
+    el('h3', {}, `Updated to v${String(u.to).replace(/^v/, '')}`),
+    u.from ? el('p', { class: 'muted', style: 'margin-bottom:10px' }, `Updated from v${String(u.from).replace(/^v/, '')}`) : null,
     log,
-    /* dismissive left, committing right: Close, then the change log, which is the thing to look at */
     el('div', { class: 'btnrow' },
-      el('button', { class: 'btn ghost', type: 'button', onclick: () => close(true) }, 'Close'),
-      el('button', { class: 'btn primary', type: 'button', onclick: (e) => { log.hidden = !log.hidden; e.currentTarget.textContent = log.hidden ? 'Changelog' : 'Hide Changelog'; } }, 'Changelog'))));
+      el('button', { class: 'btn primary', type: 'button', onclick: () => close(true) }, 'Done'))));
 }
 
 /* What the last install left: shown once, on whichever device opens the app first afterwards,
@@ -1150,9 +1159,11 @@ function paintNet() {
   const net = lastNet;
   wifi.hidden = false;
   if (!PF.connected) {
-    wifi.className = 'tb-ind muted';
-    wifi.title = 'Signal Unknown · Disconnected';
-    wifi.replaceChildren(lucide('wifi'));
+    wifi.className = 'tb-ind bad';
+    wifi.title = 'Disconnected from grill';
+    wifi.replaceChildren(el('span', { class: 'sig-off', 'aria-label': 'Disconnected' },
+      bars(4, 'wifi'),
+      el('span', { class: 'sig-x', 'aria-hidden': 'true' }, '×')));
   } else if (net.hotspot) {
     wifi.className = 'tb-ind warn'; wifi.title = `Setup hotspot: ${net.ssid || ''}`;
     wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'AP'));
@@ -1163,7 +1174,6 @@ function paintNet() {
     wifi.className = 'tb-ind'; wifi.title = `Wired · ${net.ip}`;
     wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'LAN'));
   } else wifi.hidden = true;
-  paintLink();
 }
 
 /* A drop-down hung under the header, anchored to one of the indicators beside it.
