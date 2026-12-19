@@ -56,12 +56,13 @@ case "$cmd" in
 		port="${2:-80}"
 		[[ "$port" =~ ^[0-9]{1,5}$ ]] && [ $((10#$port)) -ge 1 ] && [ $((10#$port)) -le 65535 ] || { echo "not a port: $port" >&2; exit 2; }
 		port=$((10#$port))
-		tailscale serve reset >/dev/null 2>&1 || true
-		if tailscale serve --bg --yes --tls-terminated-tcp=443 "tcp://127.0.0.1:$port" >/dev/null 2>&1; then
+		tailscale serve reset >>"$LOG" 2>&1 || true
+		if tailscale serve --bg --yes --tls-terminated-tcp=443 "tcp://127.0.0.1:$port" >>"$LOG" 2>&1 \
+		   || tailscale serve --bg --tls-terminated-tcp=443 "tcp://127.0.0.1:$port" >>"$LOG" 2>&1; then
 			echo "serving (tls-terminated tcp)"
 		else
 			# an older Tailscale without TCP forwarding: the HTTP proxy is better than nothing
-			tailscale serve --bg "http://127.0.0.1:$port"
+			tailscale serve --bg "http://127.0.0.1:$port" >>"$LOG" 2>&1
 			echo "serving (http proxy)"
 		fi
 		;;

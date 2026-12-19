@@ -26,8 +26,8 @@
 #define TAG "web"
 /* Each WebSocket holds a civetweb worker thread for as long as it is open. The cap sits well below
  * the worker count, so however many sockets a phone leaves behind, the API still has threads. */
-#define MAX_WS 8
-#define NUM_THREADS "20"
+#define MAX_WS 16
+#define NUM_THREADS "32"
 
 extern const pf_embedded_file pf_web_files[];
 extern const size_t pf_web_count;
@@ -603,7 +603,7 @@ int pf_web_start(const char *bind_addr, int port)
 		 * times out and waits again, for ever, holding its thread. With ping/pong on, every quiet
 		 * interval sends a ping, and a socket that leaves five unanswered is closed. A live
 		 * browser answers pings on its own. Ten seconds puts a dead socket down within a minute. */
-		"websocket_timeout_ms", "10000",
+		"websocket_timeout_ms", "5000",
 		"enable_websocket_ping_pong", "yes",
 		"enable_directory_listing", "no",
 		"tcp_nodelay", "1",

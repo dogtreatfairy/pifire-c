@@ -121,8 +121,8 @@ void pf_tailscale_brief(bool *configured, bool *online, char *name, size_t n)
 		pf_status st;
 		pf_status_get(&st);
 		char err[80];
-		if (!st.sim && pf_set_bool("network.tailscale_https", false) && strcmp(mode, "tcp") && strcmp(mode, "http")) {
-			LOGI(TAG, "publishing the web app again as TLS-terminated TCP (was the HTTP/2 proxy)");
+		if (!st.sim && pf_set_bool("network.tailscale_https", false) && strcmp(mode, "tcp")) {
+			LOGI(TAG, "publishing the web app again as TLS-terminated TCP (was %s)", mode[0] ? mode : "unset");
 			pf_tailscale_action("serve", err, sizeof err);
 		}
 	}

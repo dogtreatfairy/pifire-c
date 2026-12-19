@@ -171,27 +171,56 @@ function reconnectNow() {
   try { old?.close(); } catch {}
   connect();
 }
+let lastPingAt = 0;
 setInterval(() => {
   if (document.hidden) return;
   const now = Date.now();
   if (!ws) { connect(); return; }
-  if (ws.readyState === WebSocket.CONNECTING && now - connectingAt > 6000) reconnectNow();
-  else if (ws.readyState === WebSocket.OPEN && now - lastMsgAt > 8000) reconnectNow();   /* the daemon pushes at least every 5 s */
-  else if (ws.readyState === WebSocket.CLOSED) reconnectNow();
+  /* Give waking cellular/DERP Tailscale handshakes up to 12 s before aborting CONNECTING. */
+  if (ws.readyState === WebSocket.CONNECTING && now - connectingAt > 12000) reconnectNow();
+  else if (ws.readyState === WebSocket.OPEN) {
+    const silent = now - lastMsgAt;
+    if (silent > 12000) reconnectNow();
+    else if (silent > 7000 && now - lastPingAt > 6000) {
+      lastPingAt = now;
+      try { ws.send('"ping"'); } catch { reconnectNow(); }
+    }
+  } else if (ws.readyState === WebSocket.CLOSED) reconnectNow();
 }, 2000);
 /* Coming back from a sleeping phone. A wake fires several events at once (visibilitychange,
    pageshow, focus, online), and each used to close the socket and open another. Every one of those
    left a socket behind on the grill that it could not tell was dead, each holding a server thread,
-   and over Tailscale a handful of wakes used them all up. So: one resume at a time, and the socket
-   is asked whether it is alive before it is replaced -- a live one answers within a moment and is
-   kept. The status is fetched over plain HTTP alongside, so the screen is right as soon as anything
-   gets through. */
-let resumeAt = 0, probeTimer = null, hiddenAt = 0;
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); });
+   and over Tailscale a handful of wakes used them all up. So: one resume at a time, cleanly close
+   the socket when backgrounded for > 8 s (so iOS doesn't leak ghost sockets on the Pi), and probe
+   before replacing on brief switches. */
+let resumeAt = 0, probeTimer = null, hiddenAt = 0, hideCloseTimer = null;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    clearTimeout(hideCloseTimer);
+    hideCloseTimer = setTimeout(() => {
+      if (document.hidden && ws) {
+        const old = ws; ws = null;
+        clearTimeout(wsTimer);
+        try { old.close(); } catch {}
+      }
+    }, 8000);
+  } else {
+    clearTimeout(hideCloseTimer);
+    hideCloseTimer = null;
+  }
+});
+window.addEventListener('pagehide', () => {
+  clearTimeout(wsTimer);
+  clearTimeout(hideCloseTimer);
+  if (ws) { const old = ws; ws = null; try { old.close(); } catch {} }
+});
 function resumeNow() {
   const now = Date.now();
   if (now - resumeAt < 3000) return;
   resumeAt = now;
+  clearTimeout(hideCloseTimer);
+  hideCloseTimer = null;
   pollStatus();
   checkVersion();
   clearTimeout(probeTimer);
@@ -205,7 +234,7 @@ function resumeNow() {
     const asked = Date.now();
     try { ws.send('"ping"'); } catch { reconnectNow(); return; }
     probeTimer = setTimeout(() => { if (lastMsgAt < asked) reconnectNow(); }, 2500);
-  } else if (!ws || ws.readyState !== WebSocket.CONNECTING || now - connectingAt > 6000) reconnectNow();
+  } else if (!ws || ws.readyState !== WebSocket.CONNECTING || now - connectingAt > 12000) reconnectNow();
 }
 
 /* The daemon can be updated while this app is sitting in the background -- on a phone it may not be

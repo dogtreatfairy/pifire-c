@@ -89,6 +89,13 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
   e.respondWith((async () => {
     const cached = await caches.match(e.request);
+    /* Every release ships with a new VERSION cache name and checkVersion() triggers a SW update
+       when the daemon upgrades. Serving cached CORE shell files immediately (0 ms) avoids firing
+       10+ concurrent fetches into a waking Tailscale tunnel that would otherwise saturate iOS
+       Safari's 6-connection host limit and starve /api/v1/status and /ws. */
+    if (cached && CORE.includes(url.pathname)) {
+      return cached;
+    }
     const fromNet = netFetch(e.request).then((r) => {
       if (r && r.ok) caches.open(VERSION).then((c) => c.put(e.request, r.clone())).catch(() => {});
       return usable(r) ? r : null;
