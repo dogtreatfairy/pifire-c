@@ -10,7 +10,7 @@ const VERSION = 'pifire-@PF_VERSION@';
    the LAN it fetched in 20 ms and nobody noticed, and over a tunnel still waking up on the phone
    the request never answered and the app sat on a blank page. Anything added to app.js's imports,
    or to a page's, goes in this list; tests/check_sw_cache.sh fails the build if it does not. */
-const CORE = ['/', '/index.html', '/app.js', '/style.css', '/icons.js', '/conditions.js',
+const CORE = ['/', '/index.html', '/app.js', '/style.css', '/icons.js', '/conditions.js', '/display_emu.js',
   '/pages/home.js', '/pages/history.js', '/pages/cook.js', '/pages/settings.js', '/pages/more.js', '/pages/network.js',
   '/pages/probes.js', '/pages/rules.js', '/pages/pellets.js', '/pages/learning.js', '/pages/backup.js', '/pages/updates.js'];
 /* Everything else is worth having and survivable without: a missing chart library costs the

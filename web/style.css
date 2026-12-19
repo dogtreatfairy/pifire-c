@@ -5109,12 +5109,54 @@ form > .field:first-child, form > .toggle:first-child {
   background: var(--line);
   margin: 2px 0;
 }
-.cg-ha-step.ha-dragging {
-  opacity: 0.45;
+body.ha-is-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
 }
-.cg-ha-step.ha-drop-target > .ha-card {
+.ha-drag-handle {
+  touch-action: none;
+  cursor: grab;
+}
+.cg-ha-step.ha-dragging {
+  position: relative;
+}
+.cg-ha-step.ha-dragging > .ha-card {
+  opacity: 0.14;
+  border: 2px dashed var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  pointer-events: none;
+}
+.cg-ha-step.ha-dragging .cg-ha-node {
+  background: var(--accent);
+  color: var(--on-accent);
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+}
+.ha-drag-slot-label {
+  position: absolute;
+  inset: 0 0 10px 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+}
+.ha-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  margin: 0 !important;
+  pointer-events: none;
+  border: 1.5px solid var(--accent) !important;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px color-mix(in oklab, var(--accent) 40%, transparent);
+  transform: scale(1.02);
+  opacity: 0.96;
 }
 .cg-set-card {
   padding: 4px 14px !important;
@@ -5299,6 +5341,98 @@ form > .field:first-child, form > .toggle:first-child {
   color: var(--info-ink);
 }
 
+/* 2-step Probe Target Workflow */
+.cg-wf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+.cg-wf-step {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cg-wf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 2px;
+}
+.cg-wf-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 6px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.cg-wf-back .ic { width: 15px; height: 15px; }
+.cg-wf-meat {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.cg-meat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.cg-meat-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.cg-meat-card:active {
+  background: var(--surface2);
+  border-color: var(--accent);
+}
+.cg-meat-card.custom {
+  grid-column: 1 / -1;
+  background: var(--surface2);
+  border-style: dashed;
+}
+.cg-meat-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cg-meat-card-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.cg-meat-card-meta {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.cg-meat-card-chev {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex: none;
+}
+
 /* Live ILI9341 Grill Screen preview */
 .gs-wrap { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 16px; }
 .gs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -5322,14 +5456,12 @@ form > .field:first-child, form > .toggle:first-child {
   justify-content: center;
 }
 .gs-bezel.portrait { max-width: 300px; }
-.gs-img {
+.gs-canvas {
   display: block;
   width: 100%;
   height: auto;
   border-radius: 6px;
   background: #000;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 .gs-controls { display: flex; flex-direction: column; gap: 10px; max-width: 440px; width: 100%; margin: 0 auto; }
 .gs-orient { width: 100%; }

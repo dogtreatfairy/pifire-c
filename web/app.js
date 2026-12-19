@@ -5,6 +5,7 @@ import { renderCook } from './pages/cook.js';
 import { renderProbes } from './pages/probes.js';
 import { renderSettings } from './pages/settings.js';
 import { icon as lucide, brandIcon, MODE_ICON, tileStyle } from './icons.js';
+import { renderIliEmulator } from './display_emu.js';
 import { renderMore } from './pages/more.js';
 import { renderNetwork } from './pages/network.js';
 
@@ -520,53 +521,25 @@ export function openNotifications() {
 
 export function openGrillScreen() {
   let alive = true;
-  let paused = false;
   let orient = 'auto';
-  let inFlight = false;
-  let timer = null;
+  let themeMode = 'auto';
+  let rafId = 0;
 
   return pushScreen(() => {
     const wrap = el('div', { class: 'gs-wrap' });
-    const statusDot = el('span', { class: 'gs-dot live' });
-    const statusTxt = el('span', {}, 'Live · 2 Hz');
-    const metaEl = el('div', { class: 'gs-meta' }, 'ILI9341 Display');
+    const metaEl = el('div', { class: 'gs-meta' }, 'ILI9341 Emulated');
 
-    const img = el('img', { class: 'gs-img', alt: 'Grill ILI9341 screen preview' });
-    const bezel = el('div', { class: 'gs-bezel' }, img);
+    const canvas = el('canvas', { class: 'gs-canvas', 'aria-label': 'Emulated ILI9341 grill display' });
+    const bezel = el('div', { class: 'gs-bezel' }, canvas);
 
-    const loadFrame = () => {
-      if (!alive || inFlight || document.hidden) return;
-      inFlight = true;
-      const q = orient === 'auto' ? '' : `orient=${orient}&`;
-      const url = `/api/v1/display/frame?${q}t=${Date.now()}`;
-      const next = new Image();
-      next.onload = () => {
-        inFlight = false;
-        if (!alive) return;
-        img.src = url;
-        bezel.classList.toggle('portrait', next.naturalHeight > next.naturalWidth);
-        const theme = PF.settings?.display?.theme === 'light' ? 'Light' : 'Dark';
-        metaEl.textContent = `ILI9341 · ${next.naturalWidth}×${next.naturalHeight} · ${theme}`;
-      };
-      next.onerror = () => { inFlight = false; };
-      next.src = url;
+    const draw = (now) => {
+      if (!alive) return;
+      const info = renderIliEmulator(canvas, PF.status, PF.settings, { orient, themeMode, now });
+      bezel.classList.toggle('portrait', !info.landscape);
+      const tLabel = info.theme === 'light' ? 'Light' : 'Dark';
+      metaEl.textContent = `ILI9341 · ${info.w}×${info.h} · ${tLabel}`;
+      rafId = requestAnimationFrame(draw);
     };
-
-    const pauseBtn = el('button', {
-      type: 'button', class: 'btn sm',
-      onclick: () => {
-        paused = !paused;
-        statusDot.className = `gs-dot ${paused ? 'paused' : 'live'}`;
-        statusTxt.textContent = paused ? 'Paused' : 'Live · 2 Hz';
-        pauseBtn.replaceChildren(lucide(paused ? 'play' : 'pause', 'ic btn-ic'), el('span', {}, paused ? 'Resume' : 'Pause'));
-        if (!paused) loadFrame();
-      },
-    }, lucide('pause', 'ic btn-ic'), el('span', {}, 'Pause'));
-
-    const refreshBtn = el('button', {
-      type: 'button', class: 'btn sm',
-      onclick: () => loadFrame(),
-    }, lucide('refresh-cw', 'ic btn-ic'), el('span', {}, 'Refresh'));
 
     const orientSeg = el('div', { class: 'segmented gs-orient' });
     const paintOrient = () => {
@@ -577,28 +550,39 @@ export function openGrillScreen() {
       ].map(([v, lbl]) => el('button', {
         type: 'button',
         class: orient === v ? 'active' : '',
-        onclick: () => { orient = v; paintOrient(); loadFrame(); },
+        onclick: () => { orient = v; paintOrient(); },
       }, lbl)));
     };
     paintOrient();
+
+    const themeSeg = el('div', { class: 'segmented gs-orient' });
+    const paintTheme = () => {
+      themeSeg.replaceChildren(...[
+        ['auto', 'Auto Theme'],
+        ['dark', 'Dark'],
+        ['light', 'Light'],
+      ].map(([v, lbl]) => el('button', {
+        type: 'button',
+        class: themeMode === v ? 'active' : '',
+        onclick: () => { themeMode = v; paintTheme(); },
+      }, lbl)));
+    };
+    paintTheme();
 
     wrap.append(
       el('div', { class: 'gs-head' },
         el('div', {},
           el('h2', { class: 'gs-title' }, 'Grill Screen'),
           metaEl),
-        el('div', { class: 'gs-live' }, statusDot, statusTxt)),
+        el('div', { class: 'gs-live' }, el('span', { class: 'gs-dot live' }), el('span', {}, 'Emulated'))),
       bezel,
-      el('div', { class: 'gs-controls' },
-        orientSeg,
-        el('div', { class: 'gs-btns' }, pauseBtn, refreshBtn)));
+      el('div', { class: 'gs-controls' }, orientSeg, themeSeg));
 
-    loadFrame();
-    timer = setInterval(() => { if (!paused) loadFrame(); }, 500);
+    rafId = requestAnimationFrame(draw);
     return wrap;
   }, { title: 'Grill Screen', back: 'Back' }).then((v) => {
     alive = false;
-    if (timer) clearInterval(timer);
+    if (rafId) cancelAnimationFrame(rafId);
     return v;
   });
 }

@@ -625,6 +625,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
     let formSteps = [];
     let after = initQ?.after || 0;
     let showPicker = !(initQ?.target > 0);
+    let pickerStep = initQ?.target > 0 ? 2 : 1;
 
     const normalizeStep = (st) => {
       const hasT = (st.temp || 0) > 0;
@@ -902,7 +903,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         }
       }
 
-      // Quick Cook Target Picker (Library holds granular editing; Probe screen is fast 2-tap setup)
+      // Quick Cook Target Workflow: Step 1 (Select Meat) -> Step 2 (Target, Thickness & Details)
       if (showPicker) {
         const fMap = foodPresetsMap();
         const namedGroups = Object.keys(fMap).filter((m) => m.toLowerCase() !== 'custom').sort(alphaCmp);
@@ -910,205 +911,241 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         const categories = [...namedGroups, 'Custom'];
         if (selMeat !== 'Custom' && !fMap[selMeat]) selMeat = categories[0] || 'Custom';
 
-        const tempIn = el('input', {
-          type: 'text', inputmode: 'decimal', value: String(Math.round(formTemp || toUser(135))),
-          'aria-label': `Cook Temperature (${u})`,
-          onchange: (e) => { const v = parseFloat(e.target.value); if (v > 0) formTemp = Math.round(v); },
-        });
-        const restMinIn = el('input', {
-          type: 'text', inputmode: 'numeric', value: String(formRestMin ?? 5),
-          'aria-label': 'Rest Time (minutes)',
-          onchange: (e) => { formRestMin = Math.max(0, Math.round(parseFloat(e.target.value) || 0)); },
-        });
-        const closestThick = thickOptsIn.reduce((a, b) => Math.abs(b - formThickIn) < Math.abs(a - formThickIn) ? b : a, thickOptsIn[0]);
-        const thickSel = selectBox(
-          thickOptsIn.map((iv) => [String(iv), fmtThick(toUserThick(iv))]),
-          String(closestThick),
-          (v) => { formThickIn = Number(v); });
-
-        const foodTypeCard = el('div', { class: 'card tight cg-set-card' },
-          el('div', { class: 'field' },
-            el('label', {}, 'Food Type'),
-            selectBox(
-              categories.map((m) => [m, m === 'Custom' ? 'Custom Temperature' : m]),
-              selMeat,
-              (v) => { loadPresetIntoForm(v); drawBody(); })));
-
-        const pickList = el('div', { class: 'ios-list cg-qpick-list' });
-        if (selMeat !== 'Custom' && fMap[selMeat]) {
-          const pl = fMap[selMeat];
-          if (!pl.some((x) => x.name === selDone)) loadPresetIntoForm(selMeat, pl[0]?.name);
-          for (const d of pl) {
-            const isSel = selDone === d.name;
-            const isRest = d.restType === 'rest_to';
-            const seqTxt = d.steps?.length ? d.steps.map((s) => `${s.name}${s.temp > 0 ? ` ${s.temp}${u}` : ''}`).join(', ') : null;
-            const sub = [d.desc, d.restMin > 0 ? `${d.restMin}m rest` : null, seqTxt].filter(Boolean).join(' · ');
-            pickList.append(el('button', {
+        if (pickerStep === 1) {
+          const grid = el('div', { class: 'cg-meat-grid' });
+          for (const m of categories) {
+            const list = m === 'Custom' ? customSaved : (fMap[m] || []);
+            const temps = list.map((x) => Math.round(x.to)).filter((x) => x > 0);
+            const meta = m === 'Custom'
+              ? (list.length ? `${list.length} saved · any temp` : 'Set any temperature')
+              : temps.length > 1
+                ? `${Math.min(...temps)}–${Math.max(...temps)}${u}`
+                : temps.length === 1 ? `${temps[0]}${u}` : `${list.length} target`;
+            grid.append(el('button', {
               type: 'button',
-              class: `cg-qpick-row${isSel ? ' sel' : ''}`,
-              onclick: () => { loadPresetIntoForm(selMeat, d.name); drawBody(); },
-            },
-              el('span', { class: 'cg-qpick-check' }, isSel ? lucide('check', 'ic') : null),
-              el('span', { class: 'cg-qpick-main' },
-                el('span', { class: 'cg-qpick-name' }, d.name),
-                el('span', { class: 'cg-qpick-sub' }, sub)),
-              el('span', { class: 'cg-qpick-right' },
-                el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
-                el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At'))));
-          }
-        } else {
-          for (const d of customSaved) {
-            const isSel = selDone === d.name;
-            const isRest = d.restType === 'rest_to';
-            const sub = [d.desc, d.restMin > 0 ? `${d.restMin}m rest` : null].filter(Boolean).join(' · ');
-            pickList.append(el('button', {
-              type: 'button',
-              class: `cg-qpick-row${isSel ? ' sel' : ''}`,
-              onclick: () => { loadPresetIntoForm('Custom', d.name); formCustomLabel = d.name; drawBody(); },
-            },
-              el('span', { class: 'cg-qpick-check' }, isSel ? lucide('check', 'ic') : null),
-              el('span', { class: 'cg-qpick-main' },
-                el('span', { class: 'cg-qpick-name' }, d.name),
-                sub ? el('span', { class: 'cg-qpick-sub' }, sub) : null),
-              el('span', { class: 'cg-qpick-right' },
-                el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
-                el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At'))));
-          }
-          const lblIn = el('input', {
-            type: 'text', value: formCustomLabel, placeholder: 'Optional label (e.g. Tri-tip)',
-            onchange: (e) => { formCustomLabel = e.target.value; },
-          });
-          pickList.append(el('div', { class: 'cg-set-card', style: 'border:0;background:transparent' },
-            el('div', { class: 'field' },
-              el('label', {}, 'Target Type'),
-              segmented([['rest_to', 'Rest To'], ['remove_at', 'Remove At']], formType, (v) => { formType = v; drawBody(); })),
-            el('div', { class: 'field' },
-              el('label', {}, `Target Temperature (${u})`),
-              el('div', { class: 'num-input' },
-                el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = Math.max(32, (parseFloat(tempIn.value) || formTemp) - 5); tempIn.value = String(formTemp); } }, '−'),
-                tempIn,
-                el('span', { class: 'muted' }, u),
-                el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = (parseFloat(tempIn.value) || formTemp) + 5; tempIn.value = String(formTemp); } }, '+'))),
-            el('div', { class: 'field' }, el('label', {}, 'Label'), lblIn)));
-        }
-
-        const thickCard = formType === 'rest_to' ? el('div', { class: 'card tight cg-set-card' },
-          el('div', { class: 'field' }, el('label', {}, 'Cut Thickness'), thickSel)) : null;
-
-        /* Optional collapsed Advanced Options fold for one-off tweaks without cluttering the quick flow */
-        const stepTitle = (st) => {
-          const cond = st.trig === 'timer' ? `after ${st.mins} min`
-            : st.trig === 'or' ? `${st.mins} min or ${st.temp}${u}`
-            : st.trig === 'and' ? `${st.mins} min and ${st.temp}${u}`
-            : `at ${st.temp}${u}`;
-          return `${st.name || 'Step'} · ${cond}`;
-        };
-        const seqList = el('div', { class: 'ha-nested-list' });
-        formSteps.forEach((st, si) => {
-          const sDet = el('details', { class: 'ha-card', open: !!st._open });
-          sDet.addEventListener('toggle', () => { st._open = sDet.open; });
-          const sTitleEl = el('div', { class: 'ha-card-title' }, stepTitle(st));
-          const sHead = el('summary', { class: 'ha-card-head' },
-            el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
-            el('span', { class: 'ha-type-ic' }, lucide('rotate-ccw', 'ic')),
-            el('div', { class: 'ha-card-titles' }, sTitleEl),
-            el('button', {
-              type: 'button', class: 'ha-hdr-btn', 'aria-label': 'Step actions',
-              onclick: (e) => {
-                e.preventDefault(); e.stopPropagation();
-                const seqClip = clipGet('seq');
-                dialog((dc) => el('div', { class: 'ha-menu-sheet' },
-                  el('div', { class: 'ha-menu-title' }, stepTitle(st)),
-                  el('div', { class: 'ha-menu-list' },
-                    seqClip ? el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); seqClip._open = true; formSteps.splice(si, 0, seqClip); drawBody(); } }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Paste Above')) : null,
-                    seqClip ? el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); seqClip._open = true; formSteps.splice(si + 1, 0, seqClip); drawBody(); } }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Paste Below')) : null,
-                    seqClip ? el('div', { class: 'ha-menu-sep' }) : null,
-                    el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); clipSet('seq', st); toast('Step copied'); } }, lucide('copy', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Copy Step')),
-                    el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); clipSet('seq', st); formSteps.splice(si, 1); drawBody(); toast('Step cut'); } }, lucide('scissors', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Cut Step')),
-                    el('div', { class: 'ha-menu-sep' }),
-                    el('button', { type: 'button', class: 'ha-menu-item danger', onclick: () => { dc(); formSteps.splice(si, 1); drawBody(); } }, lucide('trash-2', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Delete Step'))),
-                  el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel')));
+              class: `cg-meat-card${m === 'Custom' ? ' custom' : ''}`,
+              onclick: () => {
+                loadPresetIntoForm(m);
+                pickerStep = 2;
+                drawBody();
               },
-            }, lucide('ellipsis-vertical', 'ic')));
-          const sBody = el('div', { class: 'ha-card-body' },
-            el('div', { class: 'field' }, el('label', {}, 'Action'), el('input', { type: 'text', value: st.name, onchange: (e) => { st.name = e.target.value.trim() || 'Step'; sTitleEl.textContent = stepTitle(st); } })),
-            el('div', { class: 'field' }, el('label', {}, 'Trigger'), selectBox([['or', 'Timer OR Internal Temp'], ['and', 'Timer AND Internal Temp'], ['temp', 'Internal Temp'], ['timer', 'Timer']], st.trig, (v) => { st.trig = v; drawBody(); })));
-          if (st.trig !== 'timer') sBody.append(el('div', { class: 'field' }, el('label', {}, `Internal Temperature (${u})`), el('input', { type: 'text', inputmode: 'decimal', value: String(st.temp), onchange: (e) => { st.temp = Math.max(32, Math.round(parseFloat(e.target.value) || st.temp)); sTitleEl.textContent = stepTitle(st); } })));
-          if (st.trig !== 'temp') sBody.append(el('div', { class: 'field' }, el('label', {}, 'Duration (min)'), el('input', { type: 'text', inputmode: 'numeric', value: String(st.mins), onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); } })));
-          sDet.append(sHead, sBody);
-          seqList.append(sDet);
-        });
-        if (formSteps.length < 6) {
-          const seqClip = clipGet('seq');
-          seqList.append(el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
-            el('button', { type: 'button', class: 'ha-add-pill', onclick: () => { formSteps.push({ name: 'Flip', trig: 'or', temp: Math.max(toUser(85), Math.round(formTemp - deltaUser(35))), mins: 2, _open: true }); drawBody(); } }, lucide('plus', 'ic'), el('span', {}, 'Add step')),
-            seqClip ? el('button', { type: 'button', class: 'ha-add-pill', onclick: () => { seqClip._open = true; formSteps.push(seqClip); drawBody(); } }, lucide('clipboard', 'ic'), el('span', {}, `Paste (${seqClip.name || 'Step'})`)) : null));
-        }
-
-        const customFold = el('details', { class: 'ha-card' },
-          el('summary', { class: 'ha-card-head' },
-            el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
-            el('span', { class: 'ha-type-ic' }, lucide('sliders-horizontal', 'ic')),
-            el('div', { class: 'ha-card-titles' },
-              el('div', { class: 'ha-card-title' }, 'Advanced Options'),
-              el('div', { class: 'ha-card-sub' }, `${formType === 'rest_to' ? 'Rest To' : 'Remove At'} ${formTemp}${u} · ${formRestMin}m rest${formSteps.length ? ` · ${formSteps.length} step${formSteps.length === 1 ? '' : 's'}` : ''}`))),
-          el('div', { class: 'ha-card-body' },
-            selMeat !== 'Custom' ? el('div', { class: 'field' }, el('label', {}, 'Target Type'), segmented([['rest_to', 'Rest To'], ['remove_at', 'Remove At']], formType, (v) => { formType = v; drawBody(); })) : null,
-            selMeat !== 'Custom' ? el('div', { class: 'field' }, el('label', {}, `Target Temperature (${u})`),
-              el('div', { class: 'num-input' },
-                el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = Math.max(32, (parseFloat(tempIn.value) || formTemp) - 5); tempIn.value = String(formTemp); } }, '−'),
-                tempIn, el('span', { class: 'muted' }, u),
-                el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = (parseFloat(tempIn.value) || formTemp) + 5; tempIn.value = String(formTemp); } }, '+')) ) : null,
-            el('div', { class: 'field' }, el('label', {}, 'Rest Time (min)'),
-              el('div', { class: 'num-input' },
-                el('button', { class: 'btn', type: 'button', onclick: () => { formRestMin = Math.max(0, (parseFloat(restMinIn.value) || 0) - 5); restMinIn.value = String(formRestMin); } }, '−'),
-                restMinIn, el('span', { class: 'muted' }, 'min'),
-                el('button', { class: 'btn', type: 'button', onclick: () => { formRestMin = (parseFloat(restMinIn.value) || 0) + 5; restMinIn.value = String(formRestMin); } }, '+'))),
-            formType === 'rest_to' ? el('div', { class: 'field' }, el('label', {}, 'Resting Method'), segmented([['board', 'Open Board'], ['foil', 'Foil / Cooler']], formRestMethod, (v) => { formRestMethod = v; })) : null,
-            el('div', { class: 'field' }, el('label', {}, 'When Target Is Reached'), segmented(AFTER, after, (v) => (after = v))),
-            el('div', { class: 'field' }, el('label', {}, 'Cook Sequence'), seqList)));
-
-        const commitTarget = async () => {
-          const tVal = parseFloat(tempIn.value);
-          if (Number.isNaN(tVal) || tVal <= 0) { tempIn.focus(); return; }
-          const rMin = Math.max(0, Math.round(parseFloat(restMinIn.value) || 0));
-          formTemp = Math.round(tVal);
-          formRestMin = rMin;
-          const isRest = formType === 'rest_to';
-          const isPreset = selMeat !== 'Custom' && foodPresetsMap()[selMeat];
-          const steps = formSteps.map((st) => {
-            const out = { name: st.name || 'Step' };
-            if (st.trig === 'temp' || st.trig === 'or' || st.trig === 'and') out.temp = Math.round(st.temp || 0);
-            if (st.trig === 'timer' || st.trig === 'or' || st.trig === 'and') out.duration_s = Math.max(60, Math.round((st.mins || 1) * 60));
-            if (st.trig === 'and') out.match_all = true;
-            return out;
-          }).filter((x) => (x.temp || 0) > 0 || (x.duration_s || 0) > 0);
-          await saveProbeSteps(q.label, steps);
-          const meatName = isPreset ? selMeat : '';
-          const doneName = isPreset ? selDone : formCustomLabel.trim();
-          await cmd({
-            cmd: 'target', label: q.label,
-            thickness: toUserThick(formThickIn),
-            rest_insulated: isRest && formRestMethod === 'foil',
-            rest_min: formRestMin,
-            ...(isRest
-              ? { rest: formTemp, after, meat: meatName, done: doneName }
-              : { target: formTemp, after, meat: meatName, done: doneName, finish: 0 }),
+            },
+              el('span', { class: 'cg-meat-card-main' },
+                el('span', { class: 'cg-meat-card-name' }, m === 'Custom' ? 'Custom' : m),
+                el('span', { class: 'cg-meat-card-meta' }, meta)),
+              lucide('chevron-right', 'ic cg-meat-card-chev')));
+          }
+          bodySlot.append(...[
+            el('div', { class: 'ios-group' },
+              el('div', { class: 'cg-wf-head' },
+                el('h2', { style: 'margin:0' }, 'Select Meat'),
+                el('span', { class: 'cg-wf-step' }, 'Step 1 of 2')),
+              grid),
+            has ? el('div', { class: 'btnrow', style: 'margin-bottom:14px' },
+              el('button', { class: 'btn ghost', type: 'button', onclick: () => { showPicker = false; drawBody(); } }, 'Cancel')) : null,
+          ].filter(Boolean));
+        } else {
+          const tempIn = el('input', {
+            type: 'text', inputmode: 'decimal', value: String(Math.round(formTemp || toUser(135))),
+            'aria-label': `Cook Temperature (${u})`,
+            onchange: (e) => { const v = parseFloat(e.target.value); if (v > 0) formTemp = Math.round(v); },
           });
-          toast(`${q.name} → ${doneName || `${formTemp}${u}`}`);
-          if (returnOnSet) { close(); return; }
-          showPicker = false;
-          setTimeout(() => { drawBody(); drawChart(); }, 250);
-        };
+          const restMinIn = el('input', {
+            type: 'text', inputmode: 'numeric', value: String(formRestMin ?? 5),
+            'aria-label': 'Rest Time (minutes)',
+            onchange: (e) => { formRestMin = Math.max(0, Math.round(parseFloat(e.target.value) || 0)); },
+          });
+          const closestThick = thickOptsIn.reduce((a, b) => Math.abs(b - formThickIn) < Math.abs(a - formThickIn) ? b : a, thickOptsIn[0]);
+          const thickSel = selectBox(
+            thickOptsIn.map((iv) => [String(iv), fmtThick(toUserThick(iv))]),
+            String(closestThick),
+            (v) => { formThickIn = Number(v); });
 
-        bodySlot.append(...[
-          el('div', { class: 'ios-group' }, el('h2', {}, 'Select Cook Target'), foodTypeCard, pickList),
-          thickCard ? el('div', { class: 'ios-group' }, thickCard) : null,
-          el('div', { class: 'ios-group' }, customFold),
-          el('div', { class: 'btnrow', style: 'margin-bottom:14px' },
-            has ? el('button', { class: 'btn ghost', type: 'button', onclick: () => { showPicker = false; drawBody(); } }, 'Cancel') : null,
-            el('button', { class: 'btn primary', type: 'button', onclick: commitTarget }, 'Set Target')),
-        ].filter(Boolean));
+          const stepBar = el('div', { class: 'cg-wf-bar' },
+            el('button', {
+              type: 'button',
+              class: 'cg-wf-back',
+              onclick: () => { pickerStep = 1; drawBody(); },
+            }, lucide('chevron-left', 'ic'), el('span', {}, 'Change Meat')),
+            el('span', { class: 'cg-wf-meat' }, selMeat === 'Custom' ? 'Custom' : selMeat),
+            el('span', { class: 'cg-wf-step' }, 'Step 2 of 2'));
+
+          const pickList = el('div', { class: 'ios-list cg-qpick-list' });
+          if (selMeat !== 'Custom' && fMap[selMeat]) {
+            const pl = fMap[selMeat];
+            if (!pl.some((x) => x.name === selDone)) loadPresetIntoForm(selMeat, pl[0]?.name);
+            for (const d of pl) {
+              const isSel = selDone === d.name;
+              const isRest = d.restType === 'rest_to';
+              const seqTxt = d.steps?.length ? d.steps.map((s) => `${s.name}${s.temp > 0 ? ` ${s.temp}${u}` : ''}`).join(', ') : null;
+              const sub = [d.desc, d.restMin > 0 ? `${d.restMin}m rest` : null, seqTxt].filter(Boolean).join(' · ');
+              pickList.append(el('button', {
+                type: 'button',
+                class: `cg-qpick-row${isSel ? ' sel' : ''}`,
+                onclick: () => { loadPresetIntoForm(selMeat, d.name); drawBody(); },
+              },
+                el('span', { class: 'cg-qpick-check' }, isSel ? lucide('check', 'ic') : null),
+                el('span', { class: 'cg-qpick-main' },
+                  el('span', { class: 'cg-qpick-name' }, d.name),
+                  el('span', { class: 'cg-qpick-sub' }, sub)),
+                el('span', { class: 'cg-qpick-right' },
+                  el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
+                  el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At'))));
+            }
+          } else {
+            for (const d of customSaved) {
+              const isSel = selDone === d.name;
+              const isRest = d.restType === 'rest_to';
+              const sub = [d.desc, d.restMin > 0 ? `${d.restMin}m rest` : null].filter(Boolean).join(' · ');
+              pickList.append(el('button', {
+                type: 'button',
+                class: `cg-qpick-row${isSel ? ' sel' : ''}`,
+                onclick: () => { loadPresetIntoForm('Custom', d.name); formCustomLabel = d.name; drawBody(); },
+              },
+                el('span', { class: 'cg-qpick-check' }, isSel ? lucide('check', 'ic') : null),
+                el('span', { class: 'cg-qpick-main' },
+                  el('span', { class: 'cg-qpick-name' }, d.name),
+                  sub ? el('span', { class: 'cg-qpick-sub' }, sub) : null),
+                el('span', { class: 'cg-qpick-right' },
+                  el('span', { class: 'cg-qpick-temp' }, `${Math.round(d.to)}${u}`),
+                  el('span', { class: `cg-qpick-badge ${isRest ? 'rest' : 'final'}` }, isRest ? 'Rest To' : 'Remove At'))));
+            }
+            const lblIn = el('input', {
+              type: 'text', value: formCustomLabel, placeholder: 'Optional label (e.g. Tri-tip)',
+              onchange: (e) => { formCustomLabel = e.target.value; },
+            });
+            pickList.append(el('div', { class: 'cg-set-card', style: 'border:0;background:transparent' },
+              el('div', { class: 'field' },
+                el('label', {}, 'Target Type'),
+                segmented([['rest_to', 'Rest To'], ['remove_at', 'Remove At']], formType, (v) => { formType = v; drawBody(); })),
+              el('div', { class: 'field' },
+                el('label', {}, `Target Temperature (${u})`),
+                el('div', { class: 'num-input' },
+                  el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = Math.max(32, (parseFloat(tempIn.value) || formTemp) - 5); tempIn.value = String(formTemp); } }, '−'),
+                  tempIn,
+                  el('span', { class: 'muted' }, u),
+                  el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = (parseFloat(tempIn.value) || formTemp) + 5; tempIn.value = String(formTemp); } }, '+'))),
+              el('div', { class: 'field' }, el('label', {}, 'Label'), lblIn)));
+          }
+
+          const thickCard = formType === 'rest_to' ? el('div', { class: 'card tight cg-set-card' },
+            el('div', { class: 'field' }, el('label', {}, 'Cut Thickness'), thickSel)) : null;
+
+          /* Optional collapsed Advanced Options fold for one-off tweaks without cluttering the quick flow */
+          const stepTitle = (st) => {
+            const cond = st.trig === 'timer' ? `after ${st.mins} min`
+              : st.trig === 'or' ? `${st.mins} min or ${st.temp}${u}`
+              : st.trig === 'and' ? `${st.mins} min and ${st.temp}${u}`
+              : `at ${st.temp}${u}`;
+            return `${st.name || 'Step'} · ${cond}`;
+          };
+          const seqList = el('div', { class: 'ha-nested-list' });
+          formSteps.forEach((st, si) => {
+            const sDet = el('details', { class: 'ha-card', open: !!st._open });
+            sDet.addEventListener('toggle', () => { st._open = sDet.open; });
+            const sTitleEl = el('div', { class: 'ha-card-title' }, stepTitle(st));
+            const sHead = el('summary', { class: 'ha-card-head' },
+              el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+              el('span', { class: 'ha-type-ic' }, lucide('rotate-ccw', 'ic')),
+              el('div', { class: 'ha-card-titles' }, sTitleEl),
+              el('button', {
+                type: 'button', class: 'ha-hdr-btn', 'aria-label': 'Step actions',
+                onclick: (e) => {
+                  e.preventDefault(); e.stopPropagation();
+                  const seqClip = clipGet('seq');
+                  dialog((dc) => el('div', { class: 'ha-menu-sheet' },
+                    el('div', { class: 'ha-menu-title' }, stepTitle(st)),
+                    el('div', { class: 'ha-menu-list' },
+                      seqClip ? el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); seqClip._open = true; formSteps.splice(si, 0, seqClip); drawBody(); } }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Paste Above')) : null,
+                      seqClip ? el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); seqClip._open = true; formSteps.splice(si + 1, 0, seqClip); drawBody(); } }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Paste Below')) : null,
+                      seqClip ? el('div', { class: 'ha-menu-sep' }) : null,
+                      el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); clipSet('seq', st); toast('Step copied'); } }, lucide('copy', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Copy Step')),
+                      el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); clipSet('seq', st); formSteps.splice(si, 1); drawBody(); toast('Step cut'); } }, lucide('scissors', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Cut Step')),
+                      el('div', { class: 'ha-menu-sep' }),
+                      el('button', { type: 'button', class: 'ha-menu-item danger', onclick: () => { dc(); formSteps.splice(si, 1); drawBody(); } }, lucide('trash-2', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Delete Step'))),
+                    el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel')));
+                },
+              }, lucide('ellipsis-vertical', 'ic')));
+            const sBody = el('div', { class: 'ha-card-body' },
+              el('div', { class: 'field' }, el('label', {}, 'Action'), el('input', { type: 'text', value: st.name, onchange: (e) => { st.name = e.target.value.trim() || 'Step'; sTitleEl.textContent = stepTitle(st); } })),
+              el('div', { class: 'field' }, el('label', {}, 'Trigger'), selectBox([['or', 'Timer OR Internal Temp'], ['and', 'Timer AND Internal Temp'], ['temp', 'Internal Temp'], ['timer', 'Timer']], st.trig, (v) => { st.trig = v; drawBody(); })));
+            if (st.trig !== 'timer') sBody.append(el('div', { class: 'field' }, el('label', {}, `Internal Temperature (${u})`), el('input', { type: 'text', inputmode: 'decimal', value: String(st.temp), onchange: (e) => { st.temp = Math.max(32, Math.round(parseFloat(e.target.value) || st.temp)); sTitleEl.textContent = stepTitle(st); } })));
+            if (st.trig !== 'temp') sBody.append(el('div', { class: 'field' }, el('label', {}, 'Duration (min)'), el('input', { type: 'text', inputmode: 'numeric', value: String(st.mins), onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); } })));
+            sDet.append(sHead, sBody);
+            seqList.append(sDet);
+          });
+          if (formSteps.length < 6) {
+            const seqClip = clipGet('seq');
+            seqList.append(el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+              el('button', { type: 'button', class: 'ha-add-pill', onclick: () => { formSteps.push({ name: 'Flip', trig: 'or', temp: Math.max(toUser(85), Math.round(formTemp - deltaUser(35))), mins: 2, _open: true }); drawBody(); } }, lucide('plus', 'ic'), el('span', {}, 'Add step')),
+              seqClip ? el('button', { type: 'button', class: 'ha-add-pill', onclick: () => { seqClip._open = true; formSteps.push(seqClip); drawBody(); } }, lucide('clipboard', 'ic'), el('span', {}, `Paste (${seqClip.name || 'Step'})`)) : null));
+          }
+
+          const customFold = el('details', { class: 'ha-card' },
+            el('summary', { class: 'ha-card-head' },
+              el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+              el('span', { class: 'ha-type-ic' }, lucide('sliders-horizontal', 'ic')),
+              el('div', { class: 'ha-card-titles' },
+                el('div', { class: 'ha-card-title' }, 'Edit Details'),
+                el('div', { class: 'ha-card-sub' }, `${formType === 'rest_to' ? 'Rest To' : 'Remove At'} ${formTemp}${u} · ${formRestMin}m rest${formSteps.length ? ` · ${formSteps.length} step${formSteps.length === 1 ? '' : 's'}` : ''}`))),
+            el('div', { class: 'ha-card-body' },
+              selMeat !== 'Custom' ? el('div', { class: 'field' }, el('label', {}, 'Target Type'), segmented([['rest_to', 'Rest To'], ['remove_at', 'Remove At']], formType, (v) => { formType = v; drawBody(); })) : null,
+              selMeat !== 'Custom' ? el('div', { class: 'field' }, el('label', {}, `Target Temperature (${u})`),
+                el('div', { class: 'num-input' },
+                  el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = Math.max(32, (parseFloat(tempIn.value) || formTemp) - 5); tempIn.value = String(formTemp); } }, '−'),
+                  tempIn, el('span', { class: 'muted' }, u),
+                  el('button', { class: 'btn', type: 'button', onclick: () => { formTemp = (parseFloat(tempIn.value) || formTemp) + 5; tempIn.value = String(formTemp); } }, '+')) ) : null,
+              el('div', { class: 'field' }, el('label', {}, 'Rest Time (min)'),
+                el('div', { class: 'num-input' },
+                  el('button', { class: 'btn', type: 'button', onclick: () => { formRestMin = Math.max(0, (parseFloat(restMinIn.value) || 0) - 5); restMinIn.value = String(formRestMin); } }, '−'),
+                  restMinIn, el('span', { class: 'muted' }, 'min'),
+                  el('button', { class: 'btn', type: 'button', onclick: () => { formRestMin = (parseFloat(restMinIn.value) || 0) + 5; restMinIn.value = String(formRestMin); } }, '+'))),
+              formType === 'rest_to' ? el('div', { class: 'field' }, el('label', {}, 'Resting Method'), segmented([['board', 'Open Board'], ['foil', 'Foil / Cooler']], formRestMethod, (v) => { formRestMethod = v; })) : null,
+              el('div', { class: 'field' }, el('label', {}, 'When Target Is Reached'), segmented(AFTER, after, (v) => (after = v))),
+              el('div', { class: 'field' }, el('label', {}, 'Cook Sequence'), seqList)));
+
+          const commitTarget = async () => {
+            const tVal = parseFloat(tempIn.value);
+            if (Number.isNaN(tVal) || tVal <= 0) { tempIn.focus(); return; }
+            const rMin = Math.max(0, Math.round(parseFloat(restMinIn.value) || 0));
+            formTemp = Math.round(tVal);
+            formRestMin = rMin;
+            const isRest = formType === 'rest_to';
+            const isPreset = selMeat !== 'Custom' && foodPresetsMap()[selMeat];
+            const steps = formSteps.map((st) => {
+              const out = { name: st.name || 'Step' };
+              if (st.trig === 'temp' || st.trig === 'or' || st.trig === 'and') out.temp = Math.round(st.temp || 0);
+              if (st.trig === 'timer' || st.trig === 'or' || st.trig === 'and') out.duration_s = Math.max(60, Math.round((st.mins || 1) * 60));
+              if (st.trig === 'and') out.match_all = true;
+              return out;
+            }).filter((x) => (x.temp || 0) > 0 || (x.duration_s || 0) > 0);
+            await saveProbeSteps(q.label, steps);
+            const meatName = isPreset ? selMeat : '';
+            const doneName = isPreset ? selDone : formCustomLabel.trim();
+            await cmd({
+              cmd: 'target', label: q.label,
+              thickness: toUserThick(formThickIn),
+              rest_insulated: isRest && formRestMethod === 'foil',
+              rest_min: formRestMin,
+              ...(isRest
+                ? { rest: formTemp, after, meat: meatName, done: doneName }
+                : { target: formTemp, after, meat: meatName, done: doneName, finish: 0 }),
+            });
+            toast(`${q.name} → ${doneName || `${formTemp}${u}`}`);
+            if (returnOnSet) { close(); return; }
+            showPicker = false;
+            setTimeout(() => { drawBody(); drawChart(); }, 250);
+          };
+
+          bodySlot.append(...[
+            el('div', { class: 'ios-group' }, stepBar, pickList),
+            thickCard ? el('div', { class: 'ios-group' }, thickCard) : null,
+            el('div', { class: 'ios-group' }, customFold),
+            el('div', { class: 'btnrow', style: 'margin-bottom:14px' },
+              has ? el('button', { class: 'btn ghost', type: 'button', onclick: () => { showPicker = false; drawBody(); } }, 'Cancel') : null,
+              el('button', { class: 'btn primary', type: 'button', onclick: commitTarget }, 'Set Target')),
+          ].filter(Boolean));
+        }
       }
 
       // Alarms section (always Settings-style)
@@ -2087,42 +2124,91 @@ function recipeEditor(rec0, isNew) {
       }
       const tl = el('div', { class: 'cg-ha-flow' });
 
-      /* Pointer drag-to-reorder on the `=` handle (works on both touch & desktop). */
+      /* Pointer drag-to-reorder on the `=` handle (works on both touch & desktop):
+       * lifts a floating ghost card under the pointer, turns the source row into a dashed
+       * insertion slot, and physically displaces sibling steps with live step numbers. */
       const startDrag = (ev, fromIdx) => {
-        const rows = Array.from(tl.children);
         const minIdx = blocks[0]?.block === 'startup' ? 1 : 0;
         const last = blocks[blocks.length - 1];
         const maxIdx = last && last.block === 'mode' && last.mode === 'Shutdown' ? blocks.length - 2 : blocks.length - 1;
         if (fromIdx < minIdx || fromIdx > maxIdx) return;
-        let targetIdx = fromIdx;
-        rows[fromIdx]?.classList.add('ha-dragging');
+
+        ev.preventDefault();
+        const srcRow = tl.children[fromIdx];
+        if (!srcRow) return;
+        const srcCard = srcRow.querySelector('.ha-card');
+        const rect = (srcCard || srcRow).getBoundingClientRect();
+        const grabOffsetY = ev.clientY - rect.top;
+
+        // Floating ghost card that follows the pointer
+        const ghost = (srcCard || srcRow).cloneNode(true);
+        ghost.classList.add('ha-drag-ghost');
+        ghost.style.left = `${Math.round(rect.left)}px`;
+        ghost.style.top = `${Math.round(rect.top)}px`;
+        ghost.style.width = `${Math.round(rect.width)}px`;
+        document.body.append(ghost);
+
+        // Turn the source row into a live drop placeholder
+        srcRow.classList.add('ha-dragging');
+        const slotHint = el('div', { class: 'ha-drag-slot-label' }, `Drop as Step ${fromIdx + 1}`);
+        srcRow.append(slotHint);
+
+        let curIdx = fromIdx;
+        const renumber = () => {
+          Array.from(tl.children).forEach((row, idx) => {
+            const node = row.querySelector('.cg-ha-node');
+            if (node) node.textContent = String(idx + 1);
+            row.classList.toggle('last', idx === tl.children.length - 1);
+          });
+          slotHint.textContent = `Drop as Step ${curIdx + 1}`;
+        };
+
+        document.body.classList.add('ha-is-dragging');
+
         const onMove = (e) => {
+          e.preventDefault();
           const y = e.clientY;
-          let next = fromIdx;
+          ghost.style.top = `${Math.round(y - grabOffsetY)}px`;
+
+          const children = Array.from(tl.children);
+          let nextIdx = curIdx;
           for (let k = minIdx; k <= maxIdx; k++) {
-            const r = rows[k]?.getBoundingClientRect();
-            if (!r) continue;
-            if (y > r.top + r.height / 2) next = k;
+            const row = children[k];
+            if (!row || row === srcRow) continue;
+            const r = row.getBoundingClientRect();
+            const mid = r.top + r.height / 2;
+            if (k < curIdx && y < mid) { nextIdx = k; break; }
+            if (k > curIdx && y > mid) { nextIdx = k; }
           }
-          if (next !== targetIdx) {
-            rows[targetIdx]?.classList.remove('ha-drop-target');
-            targetIdx = next;
-            if (targetIdx !== fromIdx) rows[targetIdx]?.classList.add('ha-drop-target');
+          if (nextIdx !== curIdx) {
+            if (nextIdx < curIdx) {
+              tl.insertBefore(srcRow, children[nextIdx]);
+            } else {
+              tl.insertBefore(srcRow, children[nextIdx].nextSibling);
+            }
+            curIdx = nextIdx;
+            renumber();
           }
         };
+
         const onUp = () => {
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           window.removeEventListener('pointercancel', onUp);
-          rows.forEach((r) => r.classList.remove('ha-dragging', 'ha-drop-target'));
-          if (targetIdx !== fromIdx) {
+          document.body.classList.remove('ha-is-dragging');
+          ghost.remove();
+          slotHint.remove();
+          srcRow.classList.remove('ha-dragging');
+          if (curIdx !== fromIdx) {
             const [moved] = blocks.splice(fromIdx, 1);
-            blocks.splice(targetIdx, 0, moved);
-            openIdx = openIdx === fromIdx ? targetIdx : -1;
-            touched(); draw();
+            blocks.splice(curIdx, 0, moved);
+            openIdx = openIdx === fromIdx ? curIdx : -1;
+            touched();
           }
+          draw();
         };
-        window.addEventListener('pointermove', onMove);
+
+        window.addEventListener('pointermove', onMove, { passive: false });
         window.addEventListener('pointerup', onUp);
         window.addEventListener('pointercancel', onUp);
       };
