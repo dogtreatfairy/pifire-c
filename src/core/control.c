@@ -448,6 +448,7 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 	c->lid_event = false;
 	c->lid_recovering = false;
 	c->lid_recover_t = 0;
+	c->lid_pre_u = 0;
 	c->lid_hist_n = 0;
 	c->lid_hist_head = 0;
 	c->fan_pid_active = false;
@@ -2342,15 +2343,15 @@ static void run_hold_cycle(pf_control *c, double now)
 	if (!c->cinst) {
 		u = c->cfg.u_min;
 	} else if (c->lid_open) {
-		/* The lid is open, so the pit reading is the garden's and says nothing about the fire. The
-		 * controller is not asked: it would floor the feed against that reading and wind up for an
-		 * overshoot once the lid closed, which is what the pause was for. But feeding nothing lets
-		 * the fire burn down for the length of the pause. So the feed is the one the grill has
-		 * learned holds this set point -- what the fire needs to stay where it was -- until the lid
-		 * is back on and the pit has climbed off its low (run_mode), or the pause runs out. */
+		/* Hold steady-state feed while the lid is open so the firepot doesn't burn down.
+		 * In cold ambient weather (e.g. 35 F holding 350 F), the grill's active pre-lid duty
+		 * can be much higher than the learned u_ff; keep at least 85% of lid_pre_u so an
+		 * open lid never starves the fire. */
 		int nobs = 0;
 		c->learn.u_ff = pf_learning_uff(c->setpoint_c, isnan(c->ambient_c) ? 20 : c->ambient_c, c->cfg.u_min, c->cfg.u_max, &nobs);
-		u = c->learn.u_ff;
+		double hold_u = c->learn.u_ff;
+		if (c->lid_pre_u > 0) hold_u = fmax(hold_u, c->lid_pre_u * 0.85);
+		u = pf_clamp(hold_u, c->cfg.u_min, c->cfg.u_max);
 	} else if (c->autotune.active) {
 		u = autotune_step(c, now);
 		c->ctrl_reset_needed = true;
@@ -2410,6 +2411,7 @@ static void run_hold_cycle(pf_control *c, double now)
 					c->lid_recovering = false;
 				} else {
 					double base_u = (c->learn.u_ff > 0) ? c->learn.u_ff : pf_clamp(c->u_applied, c->cfg.u_min, c->cfg.u_max);
+					if (c->lid_pre_u > base_u) base_u = c->lid_pre_u;
 					double frac = pf_clamp((now - c->lid_recover_t) / 150.0, 0.0, 1.0);
 					double max_recov_u = fmin(c->cfg.u_max, fmax(base_u + 0.10 + 0.25 * frac, c->cfg.u_min + 0.15));
 					if (u > max_recov_u) u = max_recov_u;
@@ -2611,6 +2613,7 @@ static void run_mode(pf_control *c, double now)
 			c->lid_recovering = false;
 			c->lid_open_until = now + g->lid_pause_s;
 			c->lid_low_c = c->pit_c;
+			c->lid_pre_u = pf_clamp(c->u_applied, g->u_min, g->u_max);
 			c->target_reached = false;
 			/* The feed pauses; the fan does not. It used to stop as well, and a fire in a pot with
 			 * no air for the length of the pause can go out -- the one thing an open lid must not
