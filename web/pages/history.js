@@ -435,59 +435,75 @@ export function renderHistory(view) {
         draw: [(u) => {
           const ctx = u.ctx;
           ctx.save();
+          const px = window.devicePixelRatio || 1;
           const top = u.bbox.top, bot = u.bbox.top + u.bbox.height;
           if (showModes() && modeMarks.length) {
-            ctx.font = '700 10px -apple-system, Inter, sans-serif';
+            const fontPx = Math.round(11 * px);
+            const padX = Math.round(5 * px);
+            const pillH = Math.round(17 * px);
+            const rowStep = Math.round(20 * px);
+            const minGap = Math.round(68 * px);
+            ctx.font = `700 ${fontPx}px -apple-system, Inter, sans-serif`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
             let lastX = -1e9, row = 0;
             for (const mk of modeMarks) {
               const x = u.valToPos(mk.ts, 'x', true);
               if (x < u.bbox.left || x > u.bbox.left + u.bbox.width) continue;
               ctx.strokeStyle = mk.color;
-              ctx.globalAlpha = 0.45;
-              ctx.lineWidth = 1.25;
-              ctx.setLineDash([3, 3]);
+              ctx.globalAlpha = 0.5;
+              ctx.lineWidth = 1.5 * px;
+              ctx.setLineDash([4 * px, 4 * px]);
               ctx.beginPath();
               ctx.moveTo(x, top);
               ctx.lineTo(x, bot);
               ctx.stroke();
               ctx.setLineDash([]);
-              ctx.globalAlpha = 0.95;
-              row = (x - lastX < 52) ? (row + 1) % 3 : 0;
+              ctx.globalAlpha = 1;
+              row = (x - lastX < minGap) ? (row + 1) % 3 : 0;
               lastX = x;
-              const ly = top + 12 + row * 14;
               const tw = ctx.measureText(mk.label).width;
-              const bx = Math.min(x + 3, u.bbox.left + u.bbox.width - tw - 6);
-              ctx.fillStyle = 'rgba(13, 11, 10, 0.78)';
-              ctx.fillRect(bx - 2, ly - 9, tw + 4, 12);
+              const pillW = tw + padX * 2;
+              const bx = Math.max(u.bbox.left + 2 * px, Math.min(x + 4 * px, u.bbox.left + u.bbox.width - pillW - 2 * px));
+              const by = top + 4 * px + row * rowStep;
+              ctx.fillStyle = 'rgba(13, 11, 10, 0.90)';
+              ctx.strokeStyle = mk.color;
+              ctx.lineWidth = 1 * px;
+              ctx.beginPath();
+              if (ctx.roundRect) ctx.roundRect(bx, by, pillW, pillH, 4 * px);
+              else ctx.rect(bx, by, pillW, pillH);
+              ctx.fill();
+              ctx.stroke();
               ctx.fillStyle = mk.color;
-              ctx.fillText(mk.label, bx, ly);
+              ctx.fillText(mk.label, bx + padX, by + pillH / 2 + 0.5 * px);
             }
-            ctx.globalAlpha = 1;
           }
           if (preds.length && histLen > 0) {
             const xNow = u.valToPos(nowTs, 'x', true);
             ctx.strokeStyle = 'rgba(255, 122, 0, 0.45)';
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.5 * px;
+            ctx.setLineDash([4 * px, 4 * px]);
             ctx.beginPath();
             ctx.moveTo(xNow, top);
             ctx.lineTo(xNow, bot);
             ctx.stroke();
             ctx.setLineDash([]);
             ctx.fillStyle = '#FF7A00';
-            ctx.font = '600 10px -apple-system, Inter, sans-serif';
-            ctx.fillText('NOW', xNow + 4, top + 12);
+            ctx.font = `700 ${Math.round(11 * px)}px -apple-system, Inter, sans-serif`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            ctx.fillText('NOW', xNow + 4 * px, top + 4 * px);
 
             for (const ep of predEndpoints) {
               if (hiddenProbes.has(ep.key)) continue;
               const ex = u.valToPos(ep.ts, 'x', true);
               const ey = u.valToPos(ep.temp, 'y', true);
               ctx.beginPath();
-              ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
+              ctx.arc(ex, ey, 4.5 * px, 0, Math.PI * 2);
               ctx.fillStyle = ep.color;
               ctx.fill();
               ctx.strokeStyle = '#0D0B0A';
-              ctx.lineWidth = 1.5;
+              ctx.lineWidth = 1.5 * px;
               ctx.stroke();
             }
           }

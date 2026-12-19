@@ -1390,7 +1390,7 @@ function recipeEditor(rec0, isNew) {
                     el('h3', {}, `Add to ${node.kind === 'or' ? 'OR' : 'AND'}`),
                     el('p', { class: 'help' }, 'Pick a condition or nested AND / OR group.'),
                     el('div', { class: 'opts' },
-                      el('button', { class: 'btn primary', type: 'button', onclick: () => {
+                      el('button', { class: 'btn', type: 'button', onclick: () => {
                         close();
                         pushChild({ kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125 });
                       } }, 'Probe (Food Temp or Target)'),
@@ -1530,7 +1530,7 @@ function recipeEditor(rec0, isNew) {
             close();
             insert({ block: 'mode', mode: 'Hold', setpoint: isC ? 110 : 225, s_plus: false, message: '' });
           } }, 'Mode (Hold / Smoke / Finish)'),
-          el('button', { class: 'btn primary', type: 'button', onclick: () => {
+          el('button', { class: 'btn', type: 'button', onclick: () => {
             close();
             insert({ block: 'cond', node: { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125 } });
           } }, 'Probe (Food / Pit Temp or Target)'),
@@ -1577,10 +1577,9 @@ function recipeEditor(rec0, isNew) {
       const tl = el('div', { class: 'cg-ha-flow' });
       blocks.forEach((b, i) => {
         const isLast = i === blocks.length - 1;
-        const nCls = b.block === 'mode' && b.mode !== 'Shutdown' ? 'mode' : '';
         tl.append(el('div', { class: `cg-ha-step${isLast ? ' last' : ''}` },
           el('div', { class: 'cg-ha-rail', 'aria-hidden': 'true' },
-            el('span', { class: `cg-ha-node ${nCls}` }, String(i + 1)),
+            el('span', { class: 'cg-ha-node' }, String(i + 1)),
             !isLast ? el('span', { class: 'cg-ha-line' }) : null),
           blockCard(b, i, draw)));
       });

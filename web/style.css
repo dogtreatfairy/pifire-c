@@ -4649,10 +4649,6 @@ form > .field:first-child, form > .toggle:first-child {
   justify-content: center;
   flex: none;
 }
-.cg-ha-node.mode {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
 .cg-ha-line {
   width: 2px;
   flex: 1 1 auto;
