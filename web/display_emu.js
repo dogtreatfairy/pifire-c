@@ -234,6 +234,29 @@ function drawBanner(ctx, th, s, mode, blink, W) {
   }
 }
 
+function drawCountdownGlyph(ctx, x, y, col) {
+  ctx.save();
+  ctx.strokeStyle = col;
+  ctx.fillStyle = col;
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // Top and bottom caps
+  ctx.beginPath();
+  ctx.moveTo(x + 1, y + 1); ctx.lineTo(x + 11, y + 1);
+  ctx.moveTo(x + 1, y + 15); ctx.lineTo(x + 11, y + 15);
+  // Hourglass outline
+  ctx.moveTo(x + 2, y + 1); ctx.lineTo(x + 2, y + 4); ctx.lineTo(x + 6, y + 8); ctx.lineTo(x + 2, y + 12); ctx.lineTo(x + 2, y + 15);
+  ctx.moveTo(x + 10, y + 1); ctx.lineTo(x + 10, y + 4); ctx.lineTo(x + 6, y + 8); ctx.lineTo(x + 10, y + 12); ctx.lineTo(x + 10, y + 15);
+  ctx.stroke();
+  // Sand in bottom bulb
+  ctx.beginPath();
+  ctx.moveTo(x + 3.5, y + 14); ctx.lineTo(x + 6, y + 11); ctx.lineTo(x + 8.5, y + 14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawDatablock(ctx, th, s, settings, mode, blink, phase2s, x, y, w, h, compact) {
   const topH = Math.floor(h / 2);
   const botY = y + topH + 1;
@@ -249,17 +272,23 @@ function drawDatablock(ctx, th, s, settings, mode, blink, phase2s, x, y, w, h, c
   let mcol = th.text;
   let vcol = th.text;
   let transMode = false;
+  let showCountdown = false;
   let transCol = th.accent;
 
   if (mode === 'Hold' && sp > 0) {
     const reached = s?.target_reached !== false;
     const spEta = Number(s?.setpoint_eta_s ?? -1);
     const showEta = !reached && spEta > 0 && phase2s;
-    mstr = 'Hold';
     if (showEta) {
+      const prim = (s?.probes || []).find((p) => p.role === 'Primary');
+      const cooling = prim && typeof prim.temp === 'number' && prim.temp > sp + 1.0;
+      mstr = cooling ? 'Cooling' : 'Heating';
+      mcol = cooling ? th.info : th.accent;
       vstr = fmtClock(spEta);
       vcol = th.text;
+      showCountdown = true;
     } else {
+      mstr = 'Hold';
       vstr = String(Math.round(sp));
       vcol = th.accent;
     }
@@ -309,8 +338,19 @@ function drawDatablock(ctx, th, s, settings, mode, blink, phase2s, x, y, w, h, c
     fitFont(ctx, lbl, 16, 11, w - 10, 700);
     if (!blink) drawTextCenter(ctx, lbl, cx, botY + botH / 2 + 1, col);
   } else if (vstr) {
-    fitFont(ctx, vstr, compact ? 36 : 42, 16, w - 10, 700);
-    drawTextCenter(ctx, vstr, cx, botY + botH / 2 + 1, vcol);
+    const iconW = showCountdown ? 16 : 0;
+    fitFont(ctx, vstr, compact ? 36 : 42, 16, w - 10 - iconW, 700);
+    if (showCountdown) {
+      const tw = ctx.measureText(vstr).width;
+      const sx = cx - (iconW + tw) / 2;
+      drawCountdownGlyph(ctx, sx, botY + (botH - 16) / 2, mcol);
+      ctx.fillStyle = vcol;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(vstr, sx + iconW, botY + botH / 2 + 1);
+    } else {
+      drawTextCenter(ctx, vstr, cx, botY + botH / 2 + 1, vcol);
+    }
   }
 }
 
@@ -348,7 +388,7 @@ function drawProbeCol(ctx, th, p, units, blink, phase2s, x, y, w, h) {
   const sig = !valid ? 0 : rssi >= -60 ? 4 : rssi >= -72 ? 3 : rssi >= -84 ? 2 : 1;
   const bat = typeof p?.battery === 'number' ? Math.round(p.battery) : -2;
   const batStr = bat >= 0 ? `${bat}%` : bat === -1 ? '--' : '';
-  const showBatTop = wireless && !!batStr && phase2s;
+  const showBatTop = valid && wireless && !!batStr && phase2s;
 
   const wide = w >= 90;
   const pad = wide ? 5 : 4;

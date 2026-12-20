@@ -697,10 +697,30 @@ enum { DB_FOCUS_NONE = 0, DB_FOCUS_SETPOINT, DB_FOCUS_HOPPER };
 static int g_hop_h;
 static int g_sp_h;   /* the set point, or Smoke's P-mode: whatever a press there changes */
 
+/* Compact 12x16 hourglass countdown glyph drawn beside time-to-setpoint on the ILI9341. */
+static void draw_countdown_glyph(pf_gfx *g, int x, int y, uint16_t col)
+{
+	/* Top & bottom caps */
+	pf_gfx_rect(g, x, y, 12, 2, col);
+	pf_gfx_rect(g, x, y + 14, 12, 2, col);
+	/* Upper funnel */
+	pf_gfx_rect(g, x + 1, y + 2, 10, 2, col);
+	pf_gfx_rect(g, x + 2, y + 4, 8, 2, col);
+	pf_gfx_rect(g, x + 4, y + 6, 4, 2, col);
+	/* Pinch & lower funnel */
+	pf_gfx_rect(g, x + 5, y + 8, 2, 1, col);
+	pf_gfx_rect(g, x + 4, y + 9, 4, 1, col);
+	pf_gfx_rect(g, x + 2, y + 10, 8, 2, col);
+	pf_gfx_rect(g, x + 1, y + 12, 10, 2, col);
+	/* Hollow interior of upper & lower bulbs */
+	pf_gfx_rect(g, x + 3, y + 3, 6, 1, g->th.bg);
+	pf_gfx_rect(g, x + 4, y + 4, 4, 2, g->th.bg);
+	pf_gfx_rect(g, x + 3, y + 12, 6, 2, g->th.bg);
+}
+
 static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, const char *mode, const char *units, bool blink, unsigned tick, int x, int y, int w, int h, bool compact, int focus)
 {
 	(void)focus;
-	(void)primary;
 	(void)units;
 	g_hop_h = 0;
 	g_sp_h = 0;
@@ -727,16 +747,22 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 	uint16_t vcol = g->th.text;
 
 	bool trans_mode = false;
+	bool show_countdown_icon = false;
 	uint16_t trans_fill = g->th.accent;
 	if (!strcmp(mode, "Hold") && sp > 0) {
 		bool reached = pf_json_bool((cJSON *)s, "target_reached", true);
 		double sp_eta = pf_json_num((cJSON *)s, "setpoint_eta_s", -1);
 		bool show_eta = !reached && sp_eta > 0 && (((tick / 4u) & 1u) != 0);
-		snprintf(mstr, sizeof mstr, "Hold");
 		if (show_eta) {
+			const cJSON *pt = primary ? cJSON_GetObjectItem((cJSON *)primary, "temp") : NULL;
+			bool cooling = cJSON_IsNumber(pt) && pt->valuedouble > sp + 1.0;
+			snprintf(mstr, sizeof mstr, "%s", cooling ? "Cooling" : "Heating");
+			mcol = cooling ? g->th.info : g->th.accent;
 			fmt_clock(vstr, sizeof vstr, sp_eta);
 			vcol = g->th.text;
+			show_countdown_icon = true;
 		} else {
+			snprintf(mstr, sizeof mstr, "Hold");
 			snprintf(vstr, sizeof vstr, "%.0f", sp);
 			vcol = g->th.accent;
 		}
@@ -794,10 +820,20 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 		while (lpx > 12 && pf_gfx_text_width(B, lpx, lbl) > w - 8) lpx--;
 		if (!blink) pf_gfx_text_center(g, B, lpx, cx, bot_y + (bot_h - pf_gfx_line_height(B, lpx)) / 2, lbl, fill);
 	} else if (vstr[0]) {
+		int icon_w = show_countdown_icon ? 16 : 0;
 		int vpx = val_px;
-		while (vpx > 16 && pf_gfx_text_width(B, vpx, vstr) > w - 8) vpx -= 2;
+		while (vpx > 16 && pf_gfx_text_width(B, vpx, vstr) + icon_w > w - 8) vpx -= 2;
 		int vh = pf_gfx_line_height(B, vpx);
-		pf_gfx_text_center(g, B, vpx, cx, bot_y + (bot_h - vh) / 2, vstr, vcol);
+		int vy = bot_y + (bot_h - vh) / 2;
+		if (show_countdown_icon) {
+			int tw = pf_gfx_text_width(B, vpx, vstr);
+			int total_w = icon_w + tw;
+			int sx = cx - total_w / 2;
+			draw_countdown_glyph(g, sx, bot_y + (bot_h - 16) / 2, mcol);
+			pf_gfx_text(g, B, vpx, sx + icon_w, vy, vstr, vcol);
+		} else {
+			pf_gfx_text_center(g, B, vpx, cx, vy, vstr, vcol);
+		}
 	}
 }
 
@@ -922,7 +958,7 @@ static void draw_probe_col(pf_gfx *g, const cJSON *p, const char *units, bool bl
 	if (battery >= 0) snprintf(bat, sizeof bat, "%d%%", battery % 1000);
 	else if (battery == -1) snprintf(bat, sizeof bat, "--");
 
-	bool show_bat_top = wireless && bat[0] && phase;
+	bool show_bat_top = valid && wireless && bat[0] && phase;
 	int bat_px = w >= 90 ? 16 : 14;
 	int right_w = !wireless ? 0 : show_bat_top ? (8 + 2 + pf_gfx_text_width(B, bat_px, bat) + 4) : (8 + 2 + 15 + 3);
 	int rot_w = show_step ? 14 : 0;

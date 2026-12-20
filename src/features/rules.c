@@ -108,7 +108,7 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 
 	/* everything else lives at a fixed path in the status */
 	static const struct { const char *domain, *trait, *path; } MAP[] = {
-		{ "grill", "mode", "mode" }, { "grill", "temp", NULL }, { "grill", "over", NULL }, { "grill", "setpoint", "setpoint" },
+		{ "grill", "mode", "mode" }, { "grill", "temp", NULL }, { "grill", "over", NULL }, { "grill", "within", NULL }, { "grill", "setpoint", "setpoint" },
 		{ "grill", "error", "safety.error_code" }, { "grill", "cook_elapsed", "cook_elapsed" },
 		{ "grill", "mode_remaining", "timers.mode_remaining" }, { "grill", "lid_open", "lid_open" },
 		{ "grill", "hopper", "hopper_pct" },
@@ -142,23 +142,20 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		{ "step", "all_probes_done", "step.all_probes_done" }, { "step", "any_probe_done", "step.any_probe_done" },
 		{ "step", "prompt", "step.prompt" }, { "step", "lid", "step.lid" },
 	};
-	if (!strcmp(domain, "grill") && (!strcmp(trait, "temp") || !strcmp(trait, "over"))) {
+	if (!strcmp(domain, "grill") && (!strcmp(trait, "temp") || !strcmp(trait, "over") || !strcmp(trait, "within"))) {
 		/* "over" is how far the pit sits from its set point: positive is hot, negative is cold.
-		 * It is what "stabilised", "running hot" and "running cold" are all written against.
-		 *
-		 * It has no meaning while a tuning measurement is running. The relay is deliberately
-		 * driving the pit either side of the target to see how the grill answers, so a rule about
-		 * the grill running hot would be reporting the tuner's own doing, several times per set
-		 * point. The pit temperature itself is still a fact and still testable; only the distance
-		 * from a target the grill is not currently trying to hold goes away. */
+		 * "within" is the unsigned distance |pit - setpoint|, so "within <= 10 for 3 min"
+		 * cleanly expresses "within +/-10 degrees of setpoint for at least 3 minutes". */
 		double sp = pf_json_num((cJSON *)status, "setpoint", 0);
-		if (!strcmp(trait, "over") && (sp <= 0 || pf_json_bool((cJSON *)status, "autotune.active", false))) return v_none();
+		if (strcmp(trait, "temp") && (sp <= 0 || pf_json_bool((cJSON *)status, "autotune.active", false))) return v_none();
 		const cJSON *p;
 		cJSON_ArrayForEach(p, jget(status, "probes"))
 			if (!strcmp(pf_json_str((cJSON *)p, "role", ""), "Primary")) {
 				const cJSON *t = jget(p, "temp");
 				if (!cJSON_IsNumber(t)) return v_none();
-				return v_num(strcmp(trait, "over") ? t->valuedouble : t->valuedouble - sp);
+				if (!strcmp(trait, "temp")) return v_num(t->valuedouble);
+				if (!strcmp(trait, "within")) return v_num(fabs(t->valuedouble - sp));
+				return v_num(t->valuedouble - sp);
 			}
 		return v_none();
 	}
@@ -326,6 +323,7 @@ typedef struct rstate_s {
 	double held_since;    /* when the condition first became true, 0 = not true */
 	double false_since;   /* when it went false, for the delay before it is declared over */
 	double last_fired;
+	double last_sp;       /* last observed setpoint, for rearm_on_setpoint rules */
 	bool armed;           /* false once fired, until the condition goes false again */
 	bool raised;          /* there is an entry in the alarm table waiting to be cleared */
 } rstate;
@@ -740,6 +738,8 @@ void pf_rules_tick(const cJSON *status, double now)
 		double hold = pf_json_num((cJSON *)rule, "for_s", 0);
 		double cooldown = pf_json_num((cJSON *)rule, "cooldown_s", 300);
 		double repeat = pf_json_num((cJSON *)rule, "repeat_s", 0);
+		bool rearm_sp = pf_json_bool((cJSON *)rule, "rearm_on_setpoint", false);
+		double cur_sp = pf_json_num((cJSON *)status, "setpoint", 0);
 		const cJSON *when = jget(rule, "when");
 
 		int matches = 0;
@@ -748,6 +748,15 @@ void pf_rules_tick(const cJSON *status, double now)
 			/* The deadband only applies to a rule that is already reporting: it decides when the
 			 * report ends, never when it starts. */
 			rstate *pre = state_for(id, instances[i].label);
+			if (pre && rearm_sp && cur_sp > 0) {
+				if (pre->last_sp > 0 && fabs(cur_sp - pre->last_sp) > 0.5) {
+					pre->armed = true;
+					pre->held_since = 0;
+					pre->last_fired = 0;
+					memset(pre->timers, 0, sizeof pre->timers);
+				}
+				pre->last_sp = cur_sp;
+			}
 			double db = (pre && pre->raised) ? pf_json_num((cJSON *)rule, "deadband", 0) : 0;
 			bool ok = when ? eval_node_at(status, &instances[i], when, &matched, db, pre, now) : false;
 			if (every) { matches += ok ? 1 : 0; continue; }
@@ -888,6 +897,7 @@ static const struct trait_def TRAIT_TABLE[] = {
 		{ "probe", "in_use", "bool", "", "In This Cook", false },
 		{ "grill", "mode", "enum", "", "Mode", false }, { "grill", "temp", "temperature", "deg", "Pit Temperature", false },
 		{ "grill", "over", "temperature", "deg", "Degrees From Set Point", true },
+		{ "grill", "within", "temperature", "deg", "Distance From Set Point", true },
 		{ "grill", "setpoint", "temperature", "deg", "Set Point", false }, { "grill", "error", "string", "", "Error Code", false },
 		{ "grill", "cook_elapsed", "duration", "s", "Cook Time", false }, { "grill", "mode_remaining", "duration", "s", "Time Left In Mode", false },
 		/* How long the grill has been aiming at the target it has now. A pit short of its set point
