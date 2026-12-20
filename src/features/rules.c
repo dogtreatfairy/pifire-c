@@ -324,6 +324,7 @@ typedef struct rstate_s {
 	double false_since;   /* when it went false, for the delay before it is declared over */
 	double last_fired;
 	double last_sp;       /* last observed setpoint, for rearm_on_setpoint rules */
+	char last_mode[24];   /* last observed mode, for rearm_on_mode rules */
 	bool armed;           /* false once fired, until the condition goes false again */
 	bool raised;          /* there is an entry in the alarm table waiting to be cleared */
 } rstate;
@@ -667,9 +668,14 @@ static void fire(const cJSON *rule, const cJSON *status, const inst *in, const v
 	 * minutes early would be an instruction to do the wrong thing. A rule may name its own action. */
 	const cJSON *when = jget(rule, "when");
 	bool arrival = when_has_trait(when, "target") && !when_has_trait(when, "eta");
-	if (fresh && in && in->name && (arrival || jget(rule, "flash"))) {
-		const char *act = pf_json_str((cJSON *)rule, "flash", "Remove from Heat");
-		pf_alarms_flash_probe(key, in->label ? in->label : in->name, in->name, act);
+	const cJSON *fl = jget(rule, "flash");
+	bool want_flash = cJSON_IsString(fl) ? fl->valuestring[0] != 0 : cJSON_IsTrue(fl);
+	if (fresh && (arrival || want_flash)) {
+		const char *act = (cJSON_IsString(fl) && fl->valuestring[0]) ? fl->valuestring : (arrival ? "Remove from Heat" : title);
+		if (in && in->name && in->domain && !strcmp(in->domain, "probe"))
+			pf_alarms_flash_probe(key, in->label ? in->label : in->name, in->name, act);
+		else
+			pf_alarms_flash_probe(key, "", "", act);
 	}
 	if (!fresh && !renotify) return;
 	pf_events_emit_ex(code, crit, sinks, title, "%s", body);
@@ -739,7 +745,9 @@ void pf_rules_tick(const cJSON *status, double now)
 		double cooldown = pf_json_num((cJSON *)rule, "cooldown_s", 300);
 		double repeat = pf_json_num((cJSON *)rule, "repeat_s", 0);
 		bool rearm_sp = pf_json_bool((cJSON *)rule, "rearm_on_setpoint", false);
+		bool rearm_mode = pf_json_bool((cJSON *)rule, "rearm_on_mode", false);
 		double cur_sp = pf_json_num((cJSON *)status, "setpoint", 0);
+		const char *cur_mode = pf_json_str((cJSON *)status, "mode", "");
 		const cJSON *when = jget(rule, "when");
 
 		int matches = 0;
@@ -756,6 +764,15 @@ void pf_rules_tick(const cJSON *status, double now)
 					memset(pre->timers, 0, sizeof pre->timers);
 				}
 				pre->last_sp = cur_sp;
+			}
+			if (pre && rearm_mode && cur_mode[0]) {
+				if (pre->last_mode[0] && strcmp(cur_mode, pre->last_mode)) {
+					pre->armed = true;
+					pre->held_since = 0;
+					pre->last_fired = 0;
+					memset(pre->timers, 0, sizeof pre->timers);
+				}
+				pf_strlcpy(pre->last_mode, cur_mode, sizeof pre->last_mode);
 			}
 			double db = (pre && pre->raised) ? pf_json_num((cJSON *)rule, "deadband", 0) : 0;
 			bool ok = when ? eval_node_at(status, &instances[i], when, &matched, db, pre, now) : false;

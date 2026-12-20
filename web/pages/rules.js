@@ -414,11 +414,45 @@ function ruleEditor(rule, isNew, allRules) {
             onchange: (e) => { r.name = e.target.value; touched(); },
           })));
 
-      // Step 1: When (Conditions timeline block)
+      // Step 1: Trigger (What arms this notification recipe)
+      const trigMode = r.rearm_on_setpoint ? 'setpoint' : r.rearm_on_mode ? 'mode' : 'always';
+      const trigLabel = trigMode === 'setpoint' ? 'When a new setpoint is set'
+        : trigMode === 'mode' ? 'When grill mode changes'
+        : 'Always armed';
+      const triggerCard = el('details', { class: 'ha-card', open: true },
+        el('summary', { class: 'ha-card-head' },
+          el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+          el('span', { class: 'ha-type-ic' }, lucide('zap', 'ic')),
+          el('div', { class: 'ha-card-titles' },
+            el('div', { class: 'ha-card-title' }, 'Trigger'),
+            el('div', { class: 'ha-card-sub' }, `${trigLabel}${r.only_while_cooking !== false ? ' · Cooking only' : ''}`))),
+        el('div', { class: 'ha-card-body' },
+          el('div', { class: 'field' },
+            el('label', {}, 'Arm Notification On'),
+            selectBox([
+              ['always', 'Always Armed (Condition Only)'],
+              ['setpoint', 'New Setpoint Set'],
+              ['mode', 'Grill Mode Changed'],
+            ], trigMode, (v) => {
+              r.rearm_on_setpoint = v === 'setpoint';
+              r.rearm_on_mode = v === 'mode';
+              touched();
+              draw();
+            })),
+          el('label', { class: 'toggle' },
+            el('div', {},
+              el('div', {}, 'Only While Cooking'),
+              el('div', { class: 'help' }, 'Off: also active while stopped')),
+            el('span', { class: 'switch' }, el('input', {
+              type: 'checkbox', checked: r.only_while_cooking !== false,
+              onchange: (e) => { r.only_while_cooking = e.target.checked; touched(); draw(); },
+            }), el('span')))));
+
+      // Step 2: Conditions (What must be true to proceed)
       const condList = el('div', { class: 'ha-nested-list' });
       r.when.conditions.forEach((c, ci) => condList.append(renderConditionCard(c, r.when.conditions, ci, draw)));
       if (!r.when.conditions.length) {
-        condList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add one or more conditions to trigger this notification.'));
+        condList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add one or more conditions that must match to proceed.'));
       }
       condList.append(el('button', {
         type: 'button', class: 'ha-add-pill',
@@ -451,16 +485,16 @@ function ruleEditor(rule, isNew, allRules) {
           el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
           el('span', { class: 'ha-type-ic' }, lucide(r.when.op === 'any' ? 'logic-or' : 'ampersand', 'ic')),
           el('div', { class: 'ha-card-titles' },
-            el('div', { class: 'ha-card-title' }, 'When Conditions Match'),
+            el('div', { class: 'ha-card-title' }, 'Conditions'),
             el('div', { class: 'ha-card-sub' }, `${r.when.op === 'any' ? 'Any' : 'All'} of ${r.when.conditions.length} condition${r.when.conditions.length === 1 ? '' : 's'}`))),
         el('div', { class: 'ha-card-body' },
           r.when.conditions.length > 1 ? el('div', { class: 'field' },
-            el('label', {}, 'Combine Conditions'),
+            el('label', {}, 'Match Mode'),
             segmented([['all', 'AND (All)'], ['any', 'OR (Any)']], r.when.op, (v) => { r.when.op = v; touched(); draw(); })) : null,
           probeScope,
           condList));
 
-      // Step 2: Then (Send Notification)
+      // Step 3: Actions (Send Notification + Display on Grill Screen)
       const tokenChips = el('div', { class: 'chips' });
       let lastFocused = null;
       const track = (input) => { input.addEventListener('focus', () => (lastFocused = input)); return input; };
@@ -481,6 +515,14 @@ function ruleEditor(rule, isNew, allRules) {
       }
       const sinkBox = el('div', { class: 'chips' });
       r.sinks ||= ['app'];
+      const allSelected = SINKS.every(([v]) => r.sinks.includes(v));
+      sinkBox.append(el('button', {
+        class: `chip ${allSelected ? 'on' : ''}`, type: 'button',
+        onclick: () => {
+          r.sinks = allSelected ? ['app'] : SINKS.map(([v]) => v);
+          touched(); draw();
+        },
+      }, 'All Devices'));
       for (const [v, l] of SINKS) {
         const on = r.sinks.includes(v);
         sinkBox.append(el('button', { class: `chip ${on ? 'on' : ''}`, type: 'button', onclick: () => {
@@ -488,68 +530,74 @@ function ruleEditor(rule, isNew, allRules) {
           touched(); draw();
         } }, l));
       }
+      const flashOn = typeof r.flash === 'string' ? r.flash.length > 0 : !!r.flash;
+      const actionSummary = [
+        allSelected ? 'All devices' : `${(r.sinks || []).length} channel${(r.sinks || []).length === 1 ? '' : 's'}`,
+        flashOn ? 'Grill screen' : null,
+      ].filter(Boolean).join(' · ');
+
       const thenCard = el('details', { class: 'ha-card', open: true },
         el('summary', { class: 'ha-card-head' },
           el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
           el('span', { class: 'ha-type-ic' }, lucide('bell', 'ic')),
           el('div', { class: 'ha-card-titles' },
-            el('div', { class: 'ha-card-title' }, 'Then Send Notification'),
-            el('div', { class: 'ha-card-sub' }, `${titleCase(r.level || 'normal')} · ${(r.sinks || []).length} channel${(r.sinks || []).length === 1 ? '' : 's'}`))),
+            el('div', { class: 'ha-card-title' }, 'Actions'),
+            el('div', { class: 'ha-card-sub' }, `${titleCase(r.level || 'normal')} · ${actionSummary}`))),
         el('div', { class: 'ha-card-body' },
+          el('div', { class: 'field' }, el('label', {}, 'Send Notification To'), sinkBox),
+          el('label', { class: 'toggle' },
+            el('div', {},
+              el('div', {}, 'Display on External Grill Screen'),
+              el('div', { class: 'help' }, 'Flash this alert on the ILI9341 display until acknowledged.')),
+            el('span', { class: 'switch' }, el('input', {
+              type: 'checkbox', checked: flashOn,
+              onchange: (e) => { r.flash = e.target.checked ? (r.title || r.name || 'Alert') : ''; touched(); draw(); },
+            }), el('span'))),
+          flashOn ? el('div', { class: 'field' },
+            el('label', {}, 'Grill Screen Text'),
+            el('input', {
+              type: 'text', value: typeof r.flash === 'string' ? r.flash : (r.title || ''),
+              placeholder: 'e.g. Set Point Reached',
+              onchange: (e) => { r.flash = e.target.value.trim() || 'Alert'; touched(); },
+            })) : null,
           el('div', { class: 'field' }, el('label', {}, 'Title'), titleIn),
           el('div', { class: 'field' }, el('label', {}, 'Message'), bodyIn),
-          el('div', { class: 'field' }, el('label', {}, 'Insert Dynamic Value'), tokenChips),
+          el('details', { class: 'ha-card', style: 'margin:4px 0' },
+            el('summary', { class: 'ha-card-head' },
+              el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+              el('div', { class: 'ha-card-titles' }, el('div', { class: 'ha-card-title', style: 'font-size:13px' }, 'Insert Dynamic Value ({setpoint}, {grill_temp}, …)'))),
+            el('div', { class: 'ha-card-body' }, tokenChips)),
           preview,
           el('div', { class: 'field' }, el('label', {}, 'Urgency'),
             segmented(LEVELS, r.level || 'normal', (v) => { r.level = v; touched(); draw(); })),
-          el('div', { class: 'field' }, el('label', {}, 'Send To'), sinkBox),
           el('div', { class: 'form-actions' },
             actionBtn('test', 'Send Test', { size: '', onclick: async () => {
               try { await api('/rules/test', { body: r }); toast('Test Sent'); } catch (e) { toast(e.message, true); }
-            } }, 'send'))));
+            } }, 'send')),
+          el('details', { class: 'ha-card', style: 'margin-top:6px' },
+            el('summary', { class: 'ha-card-head' },
+              el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+              el('span', { class: 'ha-type-ic' }, lucide('sliders-horizontal', 'ic')),
+              el('div', { class: 'ha-card-titles' },
+                el('div', { class: 'ha-card-title', style: 'font-size:13px' }, 'Cooldown & Advanced'))),
+            el('div', { class: 'ha-card-body' },
+              el('div', { class: 'field' },
+                el('label', {}, 'Cooldown (seconds between sends)'),
+                el('input', { type: 'text', inputmode: 'numeric', value: String(r.cooldown_s ?? 300), onchange: (e) => { r.cooldown_s = parseInt(e.target.value, 10) || 0; touched(); } })),
+              el('div', { class: 'field' },
+                el('label', {}, 'Repeat Every (seconds · 0 = once per trigger)'),
+                el('input', { type: 'text', inputmode: 'numeric', value: String(r.repeat_s ?? 0), onchange: (e) => { r.repeat_s = parseInt(e.target.value, 10) || 0; touched(); } })),
+              el('div', { class: 'field' },
+                el('label', {}, 'Stands In For (silences these while active)'),
+                el('div', { class: 'chips' }, (allRules || []).filter((o) => o.id !== r.id).map((o) => {
+                  const on = (r.supersedes || []).includes(o.id);
+                  return el('button', { class: `chip ${on ? 'on' : ''}`, type: 'button', onclick: () => {
+                    r.supersedes = on ? (r.supersedes || []).filter((x) => x !== o.id) : [...(r.supersedes || []), o.id];
+                    touched(); draw();
+                  } }, o.name || o.id);
+                })))))));
 
-      // Step 3: Rearm & Behavior
-      const rearmCard = el('details', { class: 'ha-card' },
-        el('summary', { class: 'ha-card-head' },
-          el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
-          el('span', { class: 'ha-type-ic' }, lucide('sliders-horizontal', 'ic')),
-          el('div', { class: 'ha-card-titles' },
-            el('div', { class: 'ha-card-title' }, 'Rearm & Cooldown'),
-            el('div', { class: 'ha-card-sub' }, `${r.rearm_on_setpoint ? 'Rearms on setpoint change · ' : ''}${r.only_while_cooking !== false ? 'Cooking only' : 'Always active'}`))),
-        el('div', { class: 'ha-card-body' },
-          el('label', { class: 'toggle' },
-            el('div', {},
-              el('div', {}, 'Rearm When Setpoint Changes'),
-              el('div', { class: 'help' }, 'Notify again automatically when you change the grill setpoint to a new temperature.')),
-            el('span', { class: 'switch' }, el('input', {
-              type: 'checkbox', checked: !!r.rearm_on_setpoint,
-              onchange: (e) => { r.rearm_on_setpoint = e.target.checked; touched(); },
-            }), el('span'))),
-          el('label', { class: 'toggle' },
-            el('div', {},
-              el('div', {}, 'Only While Cooking'),
-              el('div', { class: 'help' }, 'Off: also triggers while stopped')),
-            el('span', { class: 'switch' }, el('input', {
-              type: 'checkbox', checked: r.only_while_cooking !== false,
-              onchange: (e) => { r.only_while_cooking = e.target.checked; touched(); },
-            }), el('span'))),
-          el('div', { class: 'field' },
-            el('label', {}, 'Cooldown (seconds between sends)'),
-            el('input', { type: 'text', inputmode: 'numeric', value: String(r.cooldown_s ?? 300), onchange: (e) => { r.cooldown_s = parseInt(e.target.value, 10) || 0; touched(); } })),
-          el('div', { class: 'field' },
-            el('label', {}, 'Repeat Every (seconds · 0 = once per trigger)'),
-            el('input', { type: 'text', inputmode: 'numeric', value: String(r.repeat_s ?? 0), onchange: (e) => { r.repeat_s = parseInt(e.target.value, 10) || 0; touched(); } })),
-          el('div', { class: 'field' },
-            el('label', {}, 'Stands In For (silences these while active)'),
-            el('div', { class: 'chips' }, (allRules || []).filter((o) => o.id !== r.id).map((o) => {
-              const on = (r.supersedes || []).includes(o.id);
-              return el('button', { class: `chip ${on ? 'on' : ''}`, type: 'button', onclick: () => {
-                r.supersedes = on ? (r.supersedes || []).filter((x) => x !== o.id) : [...(r.supersedes || []), o.id];
-                touched(); draw();
-              } }, o.name || o.id);
-            })))));
-
-      // Visual timeline flow (1. When -> 2. Then -> 3. Behavior)
+      // Visual timeline flow: 1. Trigger -> 2. Conditions -> 3. Actions
       const stepWrap = (num, card, isLast) => el('div', { class: `cg-ha-step${isLast ? ' last' : ''}` },
         el('div', { class: 'cg-ha-rail', 'aria-hidden': 'true' },
           el('span', { class: 'cg-ha-node' }, String(num)),
@@ -558,9 +606,9 @@ function ruleEditor(rule, isNew, allRules) {
 
       body.append(
         nameCard,
-        stepWrap(1, whenCard, false),
-        stepWrap(2, thenCard, false),
-        stepWrap(3, rearmCard, true));
+        stepWrap(1, triggerCard, false),
+        stepWrap(2, whenCard, false),
+        stepWrap(3, thenCard, true));
       refreshPreview();
     };
     draw();
@@ -611,8 +659,10 @@ export async function renderRules(view) {
   const edit = async (rule, isNew) => {
     const r = await ruleEditor(rule, isNew, rules);
     if (!r) return;
-    if (r === 'delete') rules = rules.filter((x) => x.id !== rule.id);
-    else if (isNew) rules.push(r);
+    if (r === 'delete') {
+      if (!await confirmDialog('Delete Notification?', rule.name, 'Delete', true)) return;
+      rules = rules.filter((x) => x.id !== rule.id);
+    } else if (isNew) rules.push(r);
     else rules = rules.map((x) => (x.id === r.id ? r : x));
     await save();
   };
@@ -634,43 +684,49 @@ export async function renderRules(view) {
 
   let filter = 'all';
   const FILTERS = [['all', 'All'], ['on', 'On'], ['off', 'Off']];
-  const bar = el('div', { class: 'filter-bar' });
-  const paintBar = () => bar.replaceChildren(segmented(FILTERS, filter, (v) => { filter = v; draw(); }));
+  const filterBar = el('div', { class: 'filter-bar' });
+  const paintBar = () => filterBar.replaceChildren(segmented(FILTERS, filter, (v) => { filter = v; draw(); }));
   paintBar();
 
   const draw = () => {
     list.innerHTML = '';
     const shown = [...rules]
-      .filter((r) => filter === 'all' || (filter === 'on' ? r.enabled : !r.enabled))
+      .filter((r) => filter === 'all' || (filter === 'on' ? r.enabled !== false : r.enabled === false))
       .sort(byUrgencyThenName);
-    if (!shown.length) list.append(el('div', { class: 'row' }, el('span', { class: 'muted' }, rules.length ? 'No notifications in this filter.' : 'No notifications configured.')));
     for (const r of shown) {
-      const sw = el('label', { class: 'switch' },
-        el('input', { type: 'checkbox', checked: !!r.enabled, onchange: (e) => { r.enabled = e.target.checked; save(); } }), el('span'));
-      list.append(el('div', { class: `rule-row ${r.enabled ? '' : 'off'}` },
-        el('button', { class: 'rule-main', type: 'button', onclick: () => edit(r, false) },
-          el('span', { class: `lvl-dot lvl-${r.level || 'normal'}` }),
-          el('span', { class: 'rule-text' }, el('span', { class: 'rule-name' }, r.name || r.id), el('span', { class: 'rule-sub' }, summarise(r)))),
-        sw));
+      const sw = el('label', { class: 'switch', onclick: (e) => e.stopPropagation() },
+        el('input', { type: 'checkbox', checked: r.enabled !== false, onchange: async (e) => { r.enabled = e.target.checked; await save(); } }), el('span'));
+      list.append(el('div', { class: `prow rule-row ${r.enabled === false ? 'off' : ''}` },
+        el('div', { class: 'row' },
+          el('button', { class: 'rule-main', type: 'button', onclick: () => edit(r, false) },
+            el('span', { class: 'body' },
+              el('span', { class: 't' }, r.name || r.id,
+                el('span', { class: `pill sm lvl-${r.level || 'normal'}` }, (r.level || 'normal').toUpperCase())),
+              el('span', { class: 's' }, summarise(r)))),
+          sw)));
     }
+    if (!shown.length) list.append(el('p', { class: 'help', style: 'padding:var(--sp-3)' }, rules.length ? 'No notifications in this filter.' : 'No Conditional Notifications'));
   };
   draw();
 
   const xfer = transferActions({
     what: 'notifications', filename: 'pifire-notifications',
-    fetchDoc: () => api('/rules').then((d) => ({ kind: 'pifire-rules', version: 1, rules: d.rules || [] })),
+    fetchDoc: () => api('/rules/export'),
+    confirmText: 'Matching IDs are replaced. Temperatures convert to this grill\u2019s unit.',
     importDoc: async (doc) => {
-      if (!Array.isArray(doc?.rules)) throw new Error('No notifications in file');
-      rules = doc.rules;
-      await save();
+      const r = await api('/rules/import', { body: doc });
+      toast(`Imported ${r.imported} notification${r.imported === 1 ? '' : 's'}${r.replaced ? `, ${r.replaced} replaced` : ''}`);
+      rules = (await api('/rules')).rules || [];
+      draw();
     },
-    confirmText: 'Replaces the current notifications with the ones in this file.',
   });
+  const bar = actionBar(
+    [iconBtn('upload', 'Import', { onclick: xfer.upload }), iconBtn('download', 'Export', { onclick: xfer.download })],
+    [actionBtn('add', 'Add Notification', { size: '', class: 'primary', onclick: addNewPrompt })]);
+
   view.append(
-    el('p', { class: 'help' }, 'Trigger notifications when grill, probe, or system conditions match — built with the same timeline flow as recipes.'),
-    bar, list,
-    actionBar([
-      iconBtn('download', 'Export Notifications', { onclick: xfer.download }),
-      iconBtn('upload', 'Import Notifications', { onclick: xfer.upload }),
-    ], [actionBtn('add', 'Add Notification', { size: '', class: 'primary', onclick: addNewPrompt })]));
+    el('h2', {}, 'Conditional Notifications'),
+    filterBar,
+    list);
+  queueMicrotask(() => (view.closest('main') || view).append(bar));
 }

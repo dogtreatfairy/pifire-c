@@ -5178,16 +5178,35 @@ body.ha-is-dragging {
   padding: 3px;
 }
 .cg-set-card .segmented button,
-.ha-card-body .segmented button {
+.ha-card-body .segmented button,
+.filter-bar .segmented button,
+.gs-controls .segmented button {
   color: var(--muted);
   border: 1px solid transparent;
 }
 .cg-set-card .segmented button.active,
-.ha-card-body .segmented button.active {
+.ha-card-body .segmented button.active,
+.filter-bar .segmented button.active,
+.gs-controls .segmented button.active {
   background: var(--surface2);
   border-color: var(--line2);
   color: var(--text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.filter-bar {
+  margin: 10px 0 14px;
+}
+.filter-bar .segmented,
+.gs-controls .segmented {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.rule-edit .cg-ha-flow {
+  gap: 14px;
+  padding-bottom: 18px;
+}
+.rule-edit .ha-card-body {
+  gap: 12px;
 }
 .cg-plinks.bat {
   color: var(--text);
