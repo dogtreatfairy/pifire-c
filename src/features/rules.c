@@ -84,6 +84,20 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 			if (!cJSON_IsNumber(tp) || !cJSON_IsNumber(tg) || tg->valuedouble <= 0) return v_none();
 			return v_num(tp->valuedouble - tg->valuedouble);
 		}
+		if (!strcmp(trait, "at_target")) {
+			const cJSON *tp = jget(o, "temp"), *tg = jget(o, "target");
+			bool valid = cJSON_IsTrue(jget(o, "valid"));
+			return v_bool(valid && cJSON_IsNumber(tp) && cJSON_IsNumber(tg) && tg->valuedouble > 0 && tp->valuedouble >= tg->valuedouble);
+		}
+		if (!strcmp(trait, "step_due")) {
+			const cJSON *ns = jget(o, "next_step"), *nt = jget(o, "next_step_temp"), *tp = jget(o, "temp");
+			bool valid = cJSON_IsTrue(jget(o, "valid"));
+			bool has_step = cJSON_IsString(ns) && ns->valuestring[0] != 0;
+			bool reached = has_step && valid && cJSON_IsNumber(tp) && cJSON_IsNumber(nt) && nt->valuedouble > 0 && tp->valuedouble >= nt->valuedouble;
+			return v_bool(reached);
+		}
+		if (!strcmp(trait, "resting")) return v_bool(cJSON_IsTrue(jget(o, "resting")));
+		if (!strcmp(trait, "rest_done")) return v_bool(cJSON_IsTrue(jget(o, "rest_done")));
 		if (!strcmp(trait, "valid") || !strcmp(trait, "connected")) {
 			/* a wireless probe that has gone quiet reads invalid, which is what "connected" means here */
 			return v_bool(cJSON_IsTrue(jget(o, "valid")));
@@ -109,6 +123,7 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 	/* everything else lives at a fixed path in the status */
 	static const struct { const char *domain, *trait, *path; } MAP[] = {
 		{ "grill", "mode", "mode" }, { "grill", "temp", NULL }, { "grill", "over", NULL }, { "grill", "within", NULL }, { "grill", "setpoint", "setpoint" },
+		{ "grill", "target_reached", "target_reached" },
 		{ "grill", "error", "safety.error_code" }, { "grill", "cook_elapsed", "cook_elapsed" },
 		{ "grill", "mode_remaining", "timers.mode_remaining" }, { "grill", "lid_open", "lid_open" },
 		{ "grill", "hopper", "hopper_pct" },
@@ -142,6 +157,32 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		{ "step", "all_probes_done", "step.all_probes_done" }, { "step", "any_probe_done", "step.any_probe_done" },
 		{ "step", "prompt", "step.prompt" }, { "step", "lid", "step.lid" },
 	};
+	if (!strcmp(domain, "system") && (!strcmp(trait, "mem_free_pct") || !strcmp(trait, "cpu_temp"))) {
+		static double sys_at = 0, mem_pct = -1, cpu_c = -1;
+		double now = pf_now();
+		if (now - sys_at > 10.0) {
+			sys_at = now;
+			FILE *mf = fopen("/proc/meminfo", "r");
+			if (mf) {
+				long tot = 0, avail = 0;
+				char line[128];
+				while (fgets(line, sizeof line, mf)) {
+					if (!strncmp(line, "MemTotal:", 9)) tot = strtol(line + 9, NULL, 10);
+					else if (!strncmp(line, "MemAvailable:", 13)) avail = strtol(line + 13, NULL, 10);
+				}
+				fclose(mf);
+				if (tot > 0 && avail >= 0) mem_pct = round((double)avail * 1000.0 / (double)tot) / 10.0;
+			}
+			FILE *tf = fopen("/sys/class/thermal/thermal_zone0/temp", "r");
+			if (tf) {
+				long mc = 0;
+				if (fscanf(tf, "%ld", &mc) == 1 && mc > 0) cpu_c = (double)mc / 1000.0;
+				fclose(tf);
+			}
+		}
+		if (!strcmp(trait, "mem_free_pct")) return mem_pct >= 0 ? v_num(mem_pct) : v_none();
+		return cpu_c >= 0 ? v_num(pf_from_c(cpu_c, pf_settings_units())) : v_none();
+	}
 	if (!strcmp(domain, "grill") && (!strcmp(trait, "temp") || !strcmp(trait, "over") || !strcmp(trait, "within"))) {
 		/* "over" is how far the pit sits from its set point: positive is hot, negative is cold.
 		 * "within" is the unsigned distance |pit - setpoint|, so "within <= 10 for 3 min"
@@ -910,12 +951,16 @@ static const struct trait_def TRAIT_TABLE[] = {
 		{ "probe", "over", "temperature", "deg", "Degrees Past Target", true }, { "probe", "eta", "duration", "s", "Time To Target", false },
 		{ "probe", "battery", "percent", "%", "Battery", false }, { "probe", "signal", "number", "bars", "Signal Bars", false },
 		{ "probe", "rssi", "number", "dBm", "Signal Strength", false }, { "probe", "connected", "bool", "", "Connected", false },
+		{ "probe", "at_target", "bool", "", "At Target (Rest To / Remove At)", false },
+		{ "probe", "step_due", "bool", "", "Next Cook Step Reached", false },
+		{ "probe", "resting", "bool", "", "Resting", false },
+		{ "probe", "rest_done", "bool", "", "Rest Complete", false },
 		{ "probe", "wireless", "bool", "", "Is Bluetooth", false }, { "probe", "name", "string", "", "Name", false },
 		{ "probe", "in_use", "bool", "", "In This Cook", false },
 		{ "grill", "mode", "enum", "", "Mode", false }, { "grill", "temp", "temperature", "deg", "Pit Temperature", false },
 		{ "grill", "over", "temperature", "deg", "Degrees From Set Point", true },
 		{ "grill", "within", "temperature", "deg", "Distance From Set Point", true },
-		{ "grill", "setpoint", "temperature", "deg", "Set Point", false }, { "grill", "error", "string", "", "Error Code", false },
+		{ "grill", "setpoint", "temperature", "deg", "Set Point", false }, { "grill", "target_reached", "bool", "", "Set Point Reached", false }, { "grill", "error", "string", "", "Error Code", false },
 		{ "grill", "cook_elapsed", "duration", "s", "Cook Time", false }, { "grill", "mode_remaining", "duration", "s", "Time Left In Mode", false },
 		/* How long the grill has been aiming at the target it has now. A pit short of its set point
 		 * is ordinary while it climbs; this is what separates climbing from not getting there. */
@@ -929,6 +974,7 @@ static const struct trait_def TRAIT_TABLE[] = {
 		{ "weather", "temp", "temperature", "deg", "Outdoor Temperature", false }, { "weather", "wind", "number", "km/h", "Wind", false },
 		{ "weather", "humidity", "percent", "%", "Humidity", false },
 		{ "system", "wifi_signal", "percent", "%", "Wi-Fi Signal", false }, { "system", "tailscale_online", "bool", "", "Tailscale Online", false },
+		{ "system", "mem_free_pct", "percent", "%", "Pi Available RAM", false }, { "system", "cpu_temp", "temperature", "deg", "Pi CPU Temperature", false },
 		{ "system", "update_available", "bool", "", "PiFire Update Available", false },
 		{ "system", "update_version", "string", "", "PiFire Update Version", false },
 		{ "system", "system_updates", "number", "", "System Updates Pending", false },

@@ -5208,6 +5208,48 @@ body.ha-is-dragging {
 .rule-edit .ha-card-body {
   gap: 12px;
 }
+.ha-title-row {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ha-entity-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ha-for-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ha-for-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.ha-for-box input {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 8px 0 !important;
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
 .cg-plinks.bat {
   color: var(--text);
   font-size: 13.5px;

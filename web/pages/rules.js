@@ -2,10 +2,9 @@ import { PF, el, api, patchSettings, transferActions, actionBar, toast, confirmD
 import { icon as lucide } from '../icons.js';
 import { titleCase, describeNode, catalogue, cat, domainOf, hoistFor, fmtSecs } from '../conditions.js';
 
-// Conditional Notifications: unified timeline & recursive Home Assistant-style condition builder
-// matching the Library / Recipe design language (AND / OR first, uniform .ha-card at every depth,
-// relative Pit Temperature +/- from Current Setpoint, per-condition "For at least" duration, and
-// automatic rearming on setpoint change).
+// Conditional Notifications ("Notification Recipes"):
+// Home Assistant-inspired Trigger -> Conditions -> Actions timeline using State, Numeric State,
+// AND, and OR cards — matching the exact design language of Recipes & Food Library.
 
 const LEVELS = [['info', 'Info'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
 const RANK = { critical: 0, high: 1, normal: 2, info: 3 };
@@ -14,15 +13,60 @@ const byUrgencyThenName = (a, b) => (RANK[a.level] ?? 2) - (RANK[b.level] ?? 2) 
 const SINKS = [['app', 'In App'], ['webpush', 'This Device'], ['pushover', 'Pushover'], ['ntfy', 'ntfy']];
 const ROLES = [['any', 'Any Probe'], ['Food', 'Food Probes'], ['Primary', 'Pit Probe'], ['Aux', 'Aux Probes']];
 const LINKS = [['any', 'Wired & Bluetooth'], ['bluetooth', 'Bluetooth Only'], ['wired', 'Wired Only']];
-const MODES = ['Startup', 'Smoke', 'Hold', 'Shutdown', 'Monitor', 'Stop', 'Error'];
+const MODES = ['Startup', 'Smoke', 'Hold', 'Shutdown', 'Relight', 'Monitor', 'Stop', 'Error'];
 
-/* Shared clipboard for Cut / Copy / Paste across notification conditions */
+/* Curated State entities (discrete / boolean / enum states) */
+const STATE_ENTITIES = [
+  { key: 'grill:mode', entity: 'grill', trait: 'mode', label: 'Grill Mode', pill: 'Grill Mode', kind: 'enum', options: MODES },
+  { key: 'grill:target_reached', entity: 'grill', trait: 'target_reached', label: 'Grill Set Point Reached', pill: 'Set Point', kind: 'bool', on: 'Reached', off: 'Not Reached' },
+  { key: 'grill:lid_open', entity: 'grill', trait: 'lid_open', label: 'Grill Lid', pill: 'Grill Lid', kind: 'bool', on: 'Open', off: 'Closed' },
+  { key: 'grill:heating', entity: 'grill', trait: 'heating', label: 'Grill Heating', pill: 'Heating', kind: 'bool', on: 'Heating', off: 'Idle' },
+  { key: 'grill:error', entity: 'grill', trait: 'error', label: 'Grill Error Code', pill: 'Grill Error', kind: 'string' },
+  { key: 'probe:at_target', entity: 'probe', trait: 'at_target', label: 'Food Probe: At Target (Rest To / Remove At)', pill: 'Food Probes', kind: 'bool', on: 'At Target', off: 'Below Target' },
+  { key: 'probe:step_due', entity: 'probe', trait: 'step_due', label: 'Food Probe: Next Cook Step Reached', pill: 'Food Probes', kind: 'bool', on: 'Step Reached', off: 'Pending' },
+  { key: 'probe:resting', entity: 'probe', trait: 'resting', label: 'Food Probe: Resting', pill: 'Food Probes', kind: 'bool', on: 'Resting', off: 'Cooking' },
+  { key: 'probe:rest_done', entity: 'probe', trait: 'rest_done', label: 'Food Probe: Rest Complete', pill: 'Food Probes', kind: 'bool', on: 'Rest Done', off: 'Resting' },
+  { key: 'probe:connected', entity: 'probe', trait: 'connected', label: 'Food Probe: Connection', pill: 'Food Probes', kind: 'bool', on: 'Connected', off: 'Disconnected' },
+  { key: 'probe:in_use', entity: 'probe', trait: 'in_use', label: 'Food Probe: In This Cook', pill: 'Food Probes', kind: 'bool', on: 'In Cook', off: 'Unused' },
+  { key: 'timer:running', entity: 'timer', trait: 'running', label: 'Timer State', pill: 'Timer', kind: 'bool', on: 'Running', off: 'Stopped' },
+  { key: 'system:tailscale_online', entity: 'system', trait: 'tailscale_online', label: 'Tailscale VPN', pill: 'Tailscale', kind: 'bool', on: 'Online', off: 'Offline' },
+  { key: 'system:backup_done', entity: 'system', trait: 'backup_done', label: 'Backup Finished', pill: 'Backup', kind: 'bool', on: 'Finished', off: 'Idle' },
+  { key: 'system:backup_failed', entity: 'system', trait: 'backup_failed', label: 'Backup Failed', pill: 'Backup', kind: 'bool', on: 'Failed', off: 'OK' },
+  { key: 'system:restarted', entity: 'system', trait: 'restarted', label: 'Grill Restarted', pill: 'System', kind: 'bool', on: 'Restarted', off: 'Normal' },
+  { key: 'system:update_available', entity: 'system', trait: 'update_available', label: 'PiFire Update Available', pill: 'System', kind: 'bool', on: 'Available', off: 'Up to Date' },
+];
+
+/* Curated Numeric State entities (continuous readings) */
+const NUMERIC_ENTITIES = [
+  { key: 'grill:pit', entity: 'grill', trait: 'within', label: 'Pit Temperature', pill: 'Pit Temp', unit: 'deg', supportsSetpointRef: true },
+  { key: 'grill:setpoint', entity: 'grill', trait: 'setpoint', label: 'Grill Set Point', pill: 'Set Point', unit: 'deg' },
+  { key: 'grill:aiming_s', entity: 'grill', trait: 'aiming_s', label: 'Time Since Mode / Setpoint Change (s)', pill: 'Grill Timer', unit: 's' },
+  { key: 'grill:cook_elapsed', entity: 'grill', trait: 'cook_elapsed', label: 'Total Cook Time (s)', pill: 'Cook Time', unit: 's' },
+  { key: 'probe:temp', entity: 'probe', trait: 'temp', label: 'Food Probe Temperature', pill: 'Food Probes', unit: 'deg', supportsProbeTargetRef: true },
+  { key: 'probe:over', entity: 'probe', trait: 'over', label: 'Food Probe Degrees Past Target', pill: 'Food Probes', unit: 'deg' },
+  { key: 'probe:eta', entity: 'probe', trait: 'eta', label: 'Food Probe Time To Target (s)', pill: 'Food Probes', unit: 's' },
+  { key: 'probe:eta_step', entity: 'probe', trait: 'eta_step', label: 'Food Probe Time To Next Step (s)', pill: 'Food Probes', unit: 's' },
+  { key: 'probe:battery', entity: 'probe', trait: 'battery', label: 'Food Probe Battery (%)', pill: 'Probe Battery', unit: '%' },
+  { key: 'probe:signal', entity: 'probe', trait: 'signal', label: 'Food Probe Signal Bars', pill: 'Probe Signal', unit: 'bars' },
+  { key: 'hopper:level', entity: 'hopper', trait: 'level', label: 'Hopper Pellet Level (%)', pill: 'Hopper', unit: '%' },
+  { key: 'timer:remaining', entity: 'timer', trait: 'remaining', label: 'Timer Remaining (s)', pill: 'Timer', unit: 's' },
+  { key: 'weather:temp', entity: 'weather', trait: 'temp', label: 'Outdoor Temperature', pill: 'Weather', unit: 'deg' },
+  { key: 'weather:wind', entity: 'weather', trait: 'wind', label: 'Wind Speed', pill: 'Weather', unit: 'km/h' },
+  { key: 'system:mem_free_pct', entity: 'system', trait: 'mem_free_pct', label: 'Raspberry Pi Available RAM (%)', pill: 'Pi RAM', unit: '%' },
+  { key: 'system:cpu_temp', entity: 'system', trait: 'cpu_temp', label: 'Raspberry Pi CPU Temp', pill: 'Pi CPU', unit: 'deg' },
+  { key: 'system:wifi_signal', entity: 'system', trait: 'wifi_signal', label: 'Wi-Fi Signal (%)', pill: 'Wi-Fi', unit: '%' },
+];
+
 let ruleClip = null;
 const clipCopy = (n) => { ruleClip = structuredClone(n); };
 const clipPaste = () => (ruleClip ? structuredClone(ruleClip) : null);
 
 function isGroup(n) {
   return !!n && (n.op === 'all' || n.op === 'any') && Array.isArray(n.conditions);
+}
+
+function isRefValue(v) {
+  return !!v && typeof v === 'object' && typeof v.trait === 'string';
 }
 
 function fmtFor(s) {
@@ -32,50 +76,79 @@ function fmtFor(s) {
   return `for ${fmtSecs(n)}`;
 }
 
-function condCardTitle(c, domain) {
+function isStateCondition(c, domain) {
+  const ent = c.entity || domain || 'grill';
+  const tr = c.trait || '';
+  if (STATE_ENTITIES.some((s) => s.entity === ent && s.trait === tr)) return true;
+  if (c.op === 'is_on' || c.op === 'is_off' || typeof c.value === 'boolean') return true;
+  const tDef = domainOf(ent)?.traits?.find((t) => t.id === tr);
+  return tDef?.type === 'bool' || tDef?.type === 'enum' || tDef?.type === 'string';
+}
+
+function condMeta(c, domain) {
   const u = degUnit();
   if (isGroup(c)) {
     const cnt = c.conditions.length;
-    return c.op === 'any'
-      ? `If any of ${cnt} condition${cnt === 1 ? '' : 's'} match`
-      : `If ${cnt} condition${cnt === 1 ? '' : 's'} match`;
+    return {
+      icon: c.op === 'any' ? 'logic-or' : 'ampersand',
+      title: c.op === 'any' ? `If any of ${cnt} match` : `If ${cnt} condition${cnt === 1 ? '' : 's'} match`,
+      pill: c.op === 'any' ? 'OR' : 'AND',
+    };
   }
   const ent = c.entity || domain || 'grill';
   const tr = c.trait || '';
   const hold = c.for_s > 0 ? ` · ${fmtFor(c.for_s)}` : '';
+
+  // State condition
+  const stDef = STATE_ENTITIES.find((s) => s.entity === ent && s.trait === tr);
+  if (stDef) {
+    if (stDef.kind === 'bool') {
+      const wantOn = c.op !== 'is_off' && c.value !== false;
+      return { icon: 'activity', title: `State is ${wantOn ? stDef.on : stDef.off}${hold}`, pill: stDef.pill };
+    }
+    if (stDef.kind === 'enum') {
+      const not = c.op === '!=' || c.op === 'is_not';
+      return { icon: 'activity', title: `State ${not ? 'is not' : 'is'} ${c.value || 'Hold'}${hold}`, pill: stDef.pill };
+    }
+    return { icon: 'activity', title: `${stDef.label} ${c.op === '!=' ? '!=' : 'is'} ${c.value || '—'}${hold}`, pill: stDef.pill };
+  }
+
+  // Pit Temp numeric state (within / over / temp)
   if (ent === 'grill' && tr === 'within') {
-    return `Pit within ±${c.value ?? 10}${u} of setpoint${hold}`;
+    return { icon: 'gauge', title: `Within ±${c.value ?? 10}${u} of setpoint${hold}`, pill: 'Pit Temp' };
   }
   if (ent === 'grill' && tr === 'over') {
     const v = Number(c.value ?? 0);
-    if (c.op === '<=' || c.op === '<') return `Pit ${Math.abs(v)}${u} below setpoint${hold}`;
-    return `Pit ${Math.abs(v)}${u} above setpoint${hold}`;
+    const dir = (c.op === '<=' || c.op === '<') ? 'below' : 'above';
+    return { icon: 'gauge', title: `${Math.abs(v)}${u} ${dir} setpoint${hold}`, pill: 'Pit Temp' };
   }
   if (ent === 'grill' && tr === 'temp') {
-    return `Pit temp ${c.op || '>='} ${c.value ?? 225}${u}${hold}`;
+    return { icon: 'gauge', title: `${c.op || '>='} ${isRefValue(c.value) ? titleCase(c.value.trait) : `${c.value ?? 225}${u}`}${hold}`, pill: 'Pit Temp' };
   }
-  if (ent === 'grill' && tr === 'mode') {
-    return `Grill mode ${c.op === '!=' ? 'is not' : 'is'} ${c.value || 'Hold'}${hold}`;
-  }
-  return `${describeNode(c, domain, true) || 'Condition'}${hold}`;
-}
 
-function condCardIcon(c, domain) {
-  if (isGroup(c)) return c.op === 'any' ? 'logic-or' : 'ampersand';
-  const ent = c.entity || domain || 'grill';
-  if (ent === 'grill') return c.trait === 'mode' ? 'flame' : 'thermometer';
-  if (ent === 'probe') return 'thermometer';
-  if (ent === 'hopper') return 'package';
-  if (ent === 'timer') return 'timer';
-  if (ent === 'weather') return 'cloud-sun';
-  return 'activity';
+  // Other numeric state
+  const numDef = NUMERIC_ENTITIES.find((n) => n.entity === ent && n.trait === tr);
+  const unitTxt = numDef?.unit === 'deg' ? u : (numDef?.unit || '');
+  let valTxt = '';
+  if (isRefValue(c.value)) {
+    const refLbl = c.value.trait === 'target' ? 'Probe Target' : c.value.trait === 'setpoint' ? 'Setpoint' : titleCase(c.value.trait);
+    const off = Number(c.value.offset || 0);
+    valTxt = off ? `${refLbl} ${off > 0 ? `+ ${off}` : `− ${Math.abs(off)}`}${unitTxt}` : refLbl;
+  } else {
+    valTxt = `${c.value ?? 0}${unitTxt}`;
+  }
+  return {
+    icon: isStateCondition(c, domain) ? 'activity' : 'gauge',
+    title: `${c.op || '>='} ${valTxt}${hold}`,
+    pill: numDef?.pill || titleCase(tr || ent),
+  };
 }
 
 function summarise(r) {
   const dom = r.select?.domain || 'grill';
   const what = describeNode(r.when, dom, true);
-  const rearm = r.rearm_on_setpoint ? ' · Rearms on setpoint' : '';
-  return `${what || 'No conditions'}${rearm}`;
+  const trig = r.rearm_on_setpoint ? 'On new setpoint · ' : r.rearm_on_mode ? 'On mode change · ' : '';
+  return `${trig}${what || 'No conditions'}`;
 }
 
 const blankRule = () => ({
@@ -110,12 +183,36 @@ const setpointReachedPreset = () => ({
   title: 'Grill Reached Set Point',
   body: 'Pit stabilized at {grill_temp} (target {setpoint}).',
   level: 'normal',
-  sinks: ['app', 'webpush', 'pushover'],
+  sinks: ['app', 'webpush', 'pushover', 'ntfy'],
   for_s: 0,
   cooldown_s: 120,
   repeat_s: 0,
   only_while_cooking: true,
   rearm_on_setpoint: true,
+});
+
+const probeAtTargetPreset = () => ({
+  id: `r${Date.now().toString(36)}`,
+  name: 'Probe Reached Target',
+  enabled: true,
+  select: { domain: 'probe', role: 'Food', link: 'any', match: 'any', include: [], exclude: [] },
+  when: {
+    op: 'all',
+    conditions: [
+      { entity: 'probe', trait: 'in_use', op: 'is_on', value: true, for_s: 0 },
+      { entity: 'probe', trait: 'at_target', op: 'is_on', value: true, for_s: 0 },
+    ],
+  },
+  title: '{probe} Ready to Remove',
+  body: '{probe} reached {temp} (target {target}).',
+  level: 'high',
+  sinks: ['app', 'webpush', 'pushover', 'ntfy'],
+  flash: 'Remove from Heat',
+  for_s: 0,
+  cooldown_s: 300,
+  repeat_s: 0,
+  only_while_cooking: true,
+  rearm_on_setpoint: false,
 });
 
 // ---- editor -------------------------------------------------------------
@@ -155,16 +252,8 @@ function ruleEditor(rule, isNew, allRules) {
       const items = [
         ['ampersand', 'AND', 'All nested conditions must match', () => ({ op: 'all', conditions: [], _open: true })],
         ['logic-or', 'OR', 'Any nested condition must match', () => ({ op: 'any', conditions: [], _open: true })],
-        ['thermometer', 'Pit Temperature', 'Within ±, above, or below setpoint or custom temp', () => ({ entity: 'grill', trait: 'within', op: '<=', value: defTol, for_s: 180, _open: true })],
-        ['flame', 'Grill Mode', 'When grill is in Hold, Smoke, Startup, etc.', () => ({ entity: 'grill', trait: 'mode', op: '==', value: 'Hold', for_s: 0, _open: true })],
-        ['thermometer', 'Food Probe', 'Probe temp, battery, signal, or connection', () => {
-          r.select.domain = 'probe';
-          r.select.role = r.select.role || 'Food';
-          return { entity: 'probe', trait: 'temp', op: '>=', value: PF.units === 'C' ? 74 : 165, for_s: 0, _open: true };
-        }],
-        ['package', 'Hopper Level', 'Alert when pellets drop below a level', () => ({ entity: 'hopper', trait: 'level', op: '<=', value: 20, for_s: 60, _open: true })],
-        ['door-open', 'Lid Open', 'Alert if lid is left open', () => ({ entity: 'grill', trait: 'lid_open', op: 'is_on', value: true, for_s: 120, _open: true })],
-        ['timer', 'Timer / System', 'Timer remaining, outdoor temp, Wi-Fi, updates', () => ({ entity: 'system', trait: 'wifi_signal', op: '<=', value: 25, for_s: 60, _open: true })],
+        ['activity', 'State', 'Grill mode, probe at target / flip / resting, lid, error, VPN', () => ({ entity: 'grill', trait: 'mode', op: '==', value: 'Hold', for_s: 0, _open: true })],
+        ['gauge', 'Numeric State', 'Pit temp (± setpoint), probe temp, battery, hopper, Pi RAM/CPU', () => ({ entity: 'grill', trait: 'within', op: '<=', value: defTol, for_s: 180, _open: true })],
       ];
       const clip = clipPaste();
       return el('div', { class: 'ha-menu-sheet' },
@@ -173,7 +262,7 @@ function ruleEditor(rule, isNew, allRules) {
           clip ? el('button', {
             type: 'button', class: 'ha-menu-item',
             onclick: () => { dc(); clip._open = true; onAdd(clip); },
-          }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, `Paste: ${condCardTitle(clip, r.select.domain)}`)) : null,
+          }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, `Paste: ${condMeta(clip, r.select.domain).title}`)) : null,
           clip ? el('div', { class: 'ha-menu-sep' }) : null,
           ...items.map(([ic, title, sub, make]) => el('button', {
             type: 'button', class: 'ha-menu-item',
@@ -186,7 +275,7 @@ function ruleEditor(rule, isNew, allRules) {
         el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel'));
     });
 
-    const body = el('div', { class: 'cg-ha-flow', style: 'gap:12px' });
+    const body = el('div', { class: 'cg-ha-flow' });
 
     const renderConditionCard = (node, list, idx, redraw) => {
       const u = degUnit();
@@ -194,8 +283,15 @@ function ruleEditor(rule, isNew, allRules) {
       const det = el('details', { class: 'ha-card', open: !!node._open });
       det.addEventListener('toggle', () => { node._open = det.open; });
 
-      const titleEl = el('div', { class: 'ha-card-title' }, condCardTitle(node, dom));
-      const syncTitle = () => { titleEl.textContent = condCardTitle(node, r.select.domain || 'grill'); refreshPreview(); };
+      const meta0 = condMeta(node, dom);
+      const titleEl = el('div', { class: 'ha-card-title' }, meta0.title);
+      const pillEl = el('span', { class: 'ha-entity-pill' }, meta0.pill);
+      const syncTitle = () => {
+        const m = condMeta(node, r.select.domain || 'grill');
+        titleEl.textContent = m.title;
+        pillEl.textContent = m.pill;
+        refreshPreview();
+      };
 
       const menuBtn = el('button', {
         type: 'button', class: 'ha-hdr-btn', 'aria-label': 'Condition actions',
@@ -203,7 +299,7 @@ function ruleEditor(rule, isNew, allRules) {
           e.preventDefault(); e.stopPropagation();
           const clip = clipPaste();
           dialog((dc) => el('div', { class: 'ha-menu-sheet' },
-            el('div', { class: 'ha-menu-title' }, condCardTitle(node, dom)),
+            el('div', { class: 'ha-menu-title' }, condMeta(node, dom).title),
             el('div', { class: 'ha-menu-list' },
               el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); pickConditionDialog((c) => { list.splice(idx, 0, c); touched(); redraw(); }); } }, lucide('arrow-up', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Insert Above')),
               el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); pickConditionDialog((c) => { list.splice(idx + 1, 0, c); touched(); redraw(); }); } }, lucide('arrow-down', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Insert Below')),
@@ -222,8 +318,8 @@ function ruleEditor(rule, isNew, allRules) {
 
       const head = el('summary', { class: 'ha-card-head' },
         el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
-        el('span', { class: 'ha-type-ic' }, lucide(condCardIcon(node, dom), 'ic')),
-        el('div', { class: 'ha-card-titles' }, titleEl),
+        el('span', { class: 'ha-type-ic' }, lucide(meta0.icon, 'ic')),
+        el('div', { class: 'ha-card-titles ha-title-row' }, titleEl, pillEl),
         menuBtn);
 
       const cBody = el('div', { class: 'ha-card-body' });
@@ -245,154 +341,235 @@ function ruleEditor(rule, isNew, allRules) {
         cBody.append(nested);
       } else {
         const ent = node.entity || dom;
-        const isPitTemp = ent === 'grill' && (node.trait === 'within' || node.trait === 'over' || node.trait === 'temp');
+        const asState = isStateCondition(node, dom);
 
-        if (isPitTemp) {
-          const refMode = node.trait === 'temp' ? 'custom' : 'setpoint';
-          const dir = node.trait === 'within' ? 'within'
-            : (node.trait === 'over' && (node.op === '<=' || node.op === '<')) ? 'below' : 'above';
+        // Allow switching between State and Numeric State right inside the card
+        cBody.append(el('div', { class: 'field' },
+          el('label', {}, 'Condition Type'),
+          segmented([['state', 'State'], ['numeric', 'Numeric State']], asState ? 'state' : 'numeric', (v) => {
+            if (v === 'state') {
+              node.entity = 'grill'; node.trait = 'mode'; node.op = '=='; node.value = 'Hold';
+            } else {
+              node.entity = 'grill'; node.trait = 'within'; node.op = '<='; node.value = PF.units === 'C' ? 5 : 10;
+            }
+            touched();
+            redraw();
+          })));
+
+        if (asState) {
+          const curSt = STATE_ENTITIES.find((s) => s.entity === ent && s.trait === node.trait) || STATE_ENTITIES[0];
+          const opts = STATE_ENTITIES.map((s) => [s.key, s.label]);
+          const curKey = STATE_ENTITIES.some((s) => s.entity === ent && s.trait === node.trait) ? curSt.key : `${ent}:${node.trait}`;
+          if (!STATE_ENTITIES.some((s) => s.key === curKey)) {
+            opts.unshift([curKey, `${titleCase(ent)}: ${titleCase(node.trait)}`]);
+          }
           cBody.append(el('div', { class: 'field' },
-            el('label', {}, 'Reference'),
-            segmented([['setpoint', 'Current Setpoint'], ['custom', 'Custom Temp']], refMode, (v) => {
-              if (v === 'setpoint') {
-                node.trait = 'within';
-                node.op = '<=';
-                node.value = PF.units === 'C' ? 5 : 10;
-              } else {
-                node.trait = 'temp';
-                node.op = '>=';
-                node.value = PF.units === 'C' ? 107 : 225;
+            el('label', {}, 'Entity'),
+            selectBox(opts, curKey, (v) => {
+              const found = STATE_ENTITIES.find((s) => s.key === v);
+              if (found) {
+                node.entity = found.entity;
+                node.trait = found.trait;
+                if (found.entity === 'probe') { r.select.domain = 'probe'; r.select.role = r.select.role || 'Food'; }
+                if (found.kind === 'bool') { node.op = 'is_on'; node.value = true; }
+                else if (found.kind === 'enum') { node.op = '=='; node.value = found.options[0]; }
+                else { node.op = '=='; node.value = ''; }
               }
               touched();
               redraw();
             })));
-          if (refMode === 'setpoint') {
-            cBody.append(
-              el('div', { class: 'field' },
-                el('label', {}, 'Condition'),
-                selectBox([
-                  ['within', 'Within ± of Setpoint'],
-                  ['above', 'Above Setpoint (+)'],
-                  ['below', 'Below Setpoint (−)'],
-                ], dir, (v) => {
-                  const mag = Math.abs(Number(node.value) || (PF.units === 'C' ? 5 : 10));
-                  if (v === 'within') { node.trait = 'within'; node.op = '<='; node.value = mag; }
-                  else if (v === 'above') { node.trait = 'over'; node.op = '>='; node.value = mag; }
-                  else { node.trait = 'over'; node.op = '<='; node.value = -mag; }
-                  touched();
-                  redraw();
-                })),
-              el('div', { class: 'field' },
-                el('label', {}, `Offset (${u})`),
-                el('input', {
-                  type: 'text', inputmode: 'decimal',
-                  value: String(Math.abs(Number(node.value ?? 10))),
-                  onchange: (e) => {
-                    const mag = Math.max(0, parseFloat(e.target.value) || 0);
-                    node.value = (node.trait === 'over' && (node.op === '<=' || node.op === '<')) ? -mag : mag;
-                    touched();
-                    syncTitle();
-                  },
-                })));
-          } else {
-            cBody.append(
-              el('div', { class: 'field' },
-                el('label', {}, 'Comparison'),
-                selectBox([['>=', 'At or above (≥)'], ['<=', 'At or below (≤)'], ['>', 'Above (>)'], ['<', 'Below (<)']], node.op || '>=', (v) => {
-                  node.op = v; touched(); syncTitle();
-                })),
-              el('div', { class: 'field' },
-                el('label', {}, `Temperature (${u})`),
-                el('input', {
-                  type: 'text', inputmode: 'decimal', value: String(node.value ?? 225),
-                  onchange: (e) => { node.value = parseFloat(e.target.value) || 0; touched(); syncTitle(); },
-                })));
-          }
-        } else if (ent === 'grill' && node.trait === 'mode') {
-          cBody.append(
-            el('div', { class: 'field' },
-              el('label', {}, 'Condition'),
-              selectBox([['==', 'Mode is'], ['!=', 'Mode is not']], node.op === '!=' ? '!=' : '==', (v) => {
-                node.op = v; touched(); syncTitle();
-              })),
-            el('div', { class: 'field' },
-              el('label', {}, 'Mode'),
-              selectBox(MODES.map((m) => [m, m]), node.value || 'Hold', (v) => {
-                node.value = v; touched(); syncTitle();
-              })));
-        } else {
-          // Generic catalogue trait editor (Probes, Hopper, Weather, Timer, System)
-          const domains = (cat().domains || []).filter((d) => d.id !== 'step');
-          const dObj = domainOf(ent) || domains[0];
-          const traits = dObj?.traits || [];
-          const tObj = traits.find((t) => t.id === node.trait) || traits[0];
-          if (tObj && !node.trait) node.trait = tObj.id;
 
-          cBody.append(
-            el('div', { class: 'field' },
-              el('label', {}, 'Source'),
-              selectBox(domains.map((d) => [d.id, titleCase(d.id)]), ent, (v) => {
-                node.entity = v;
-                if (v === 'probe') r.select.domain = 'probe';
-                const nt = domainOf(v)?.traits?.[0];
-                node.trait = nt?.id || '';
-                node.op = nt?.type === 'bool' ? 'is_on' : '>=';
-                node.value = nt?.type === 'bool' ? true : 0;
-                touched();
-                redraw();
-              })),
-            el('div', { class: 'field' },
-              el('label', {}, 'Property'),
-              selectBox(traits.map((t) => [t.id, t.label || titleCase(t.id)]), node.trait || '', (v) => {
-                node.trait = v;
-                const nt = traits.find((t) => t.id === v);
-                if (nt?.type === 'bool') { node.op = 'is_on'; node.value = true; }
-                else if (node.op === 'is_on' || node.op === 'is_off') { node.op = '>='; node.value = 0; }
-                touched();
-                redraw();
-              })));
-
-          if (tObj?.type === 'bool') {
+          if (curSt.kind === 'bool') {
+            const isOn = node.op !== 'is_off' && node.value !== false;
             cBody.append(el('div', { class: 'field' },
               el('label', {}, 'State'),
-              segmented([['is_on', 'On / True'], ['is_off', 'Off / False']], node.op === 'is_off' ? 'is_off' : 'is_on', (v) => {
-                node.op = v; node.value = v === 'is_on'; touched(); syncTitle();
+              segmented([['on', curSt.on], ['off', curSt.off]], isOn ? 'on' : 'off', (v) => {
+                node.op = v === 'on' ? 'is_on' : 'is_off';
+                node.value = v === 'on';
+                touched();
+                syncTitle();
               })));
-          } else {
+          } else if (curSt.kind === 'enum') {
             cBody.append(
               el('div', { class: 'field' },
                 el('label', {}, 'Comparison'),
-                selectBox([['>=', 'At or above (≥)'], ['<=', 'At or below (≤)'], ['>', 'Above (>)'], ['<', 'Below (<)'], ['==', 'Equals (=)']], node.op || '>=', (v) => {
+                segmented([['==', 'Is'], ['!=', 'Is Not']], node.op === '!=' ? '!=' : '==', (v) => {
                   node.op = v; touched(); syncTitle();
                 })),
               el('div', { class: 'field' },
-                el('label', {}, `Value${tObj?.unit ? ` (${tObj.unit === 'deg' ? u : tObj.unit})` : ''}`),
-                el('input', {
-                  type: 'text', inputmode: tObj?.type === 'string' ? 'text' : 'decimal',
-                  value: String(node.value ?? ''),
-                  onchange: (e) => {
-                    node.value = tObj?.type === 'string' ? e.target.value : (parseFloat(e.target.value) || 0);
-                    touched();
-                    syncTitle();
-                  },
+                el('label', {}, 'State'),
+                selectBox(curSt.options.map((m) => [m, m]), String(node.value || curSt.options[0]), (v) => {
+                  node.value = v; touched(); syncTitle();
                 })));
+          } else {
+            const strVal = isRefValue(node.value) ? '' : String(node.value ?? '');
+            cBody.append(
+              el('div', { class: 'field' },
+                el('label', {}, 'Comparison'),
+                selectBox([['==', 'Equals'], ['!=', 'Does not equal'], ['not_empty', 'Is not empty']], node.op || '==', (v) => {
+                  node.op = v; touched(); syncTitle();
+                })),
+              node.op !== 'not_empty' ? el('div', { class: 'field' },
+                el('label', {}, 'State Value'),
+                el('input', {
+                  type: 'text', value: strVal, placeholder: 'e.g. E01_OVERTEMP',
+                  onchange: (e) => { node.value = e.target.value; touched(); syncTitle(); },
+                })) : null);
+          }
+        } else {
+          // Numeric State
+          const isPitTemp = ent === 'grill' && (node.trait === 'within' || node.trait === 'over' || node.trait === 'temp');
+          const curKey = isPitTemp ? 'grill:pit' : `${ent}:${node.trait}`;
+          const numOpts = NUMERIC_ENTITIES.map((n) => [n.key, n.label]);
+          if (!NUMERIC_ENTITIES.some((n) => n.key === curKey)) {
+            numOpts.unshift([curKey, `${titleCase(ent)}: ${titleCase(node.trait)}`]);
+          }
+          const curNum = NUMERIC_ENTITIES.find((n) => n.key === curKey);
+
+          cBody.append(el('div', { class: 'field' },
+            el('label', {}, 'Entity'),
+            selectBox(numOpts, curKey, (v) => {
+              const found = NUMERIC_ENTITIES.find((n) => n.key === v);
+              if (found) {
+                node.entity = found.entity;
+                node.trait = found.trait;
+                if (found.entity === 'probe') { r.select.domain = 'probe'; r.select.role = r.select.role || 'Food'; }
+                if (found.key === 'grill:pit') {
+                  node.op = '<=';
+                  node.value = PF.units === 'C' ? 5 : 10;
+                } else if (found.key === 'probe:temp') {
+                  node.op = '>=';
+                  node.value = { trait: 'target' };
+                } else {
+                  node.op = '<=';
+                  node.value = found.unit === '%' ? 20 : 0;
+                }
+              }
+              touched();
+              redraw();
+            })));
+
+          if (isPitTemp) {
+            const refMode = node.trait === 'temp' ? 'custom' : 'setpoint';
+            const dir = node.trait === 'within' ? 'within'
+              : (node.trait === 'over' && (node.op === '<=' || node.op === '<')) ? 'below' : 'above';
+            cBody.append(el('div', { class: 'field' },
+              el('label', {}, 'Compare To'),
+              segmented([['setpoint', 'Pit Target (Setpoint)'], ['custom', 'Custom Temp']], refMode, (v) => {
+                if (v === 'setpoint') {
+                  node.trait = 'within'; node.op = '<='; node.value = PF.units === 'C' ? 5 : 10;
+                } else {
+                  node.trait = 'temp'; node.op = '>='; node.value = PF.units === 'C' ? 107 : 225;
+                }
+                touched();
+                redraw();
+              })));
+            if (refMode === 'setpoint') {
+              cBody.append(
+                el('div', { class: 'field' },
+                  el('label', {}, 'Condition'),
+                  selectBox([
+                    ['within', 'Within ± of Setpoint'],
+                    ['above', 'Above Setpoint (+)'],
+                    ['below', 'Below Setpoint (−)'],
+                  ], dir, (v) => {
+                    const mag = Math.abs(Number(isRefValue(node.value) ? 10 : node.value) || (PF.units === 'C' ? 5 : 10));
+                    if (v === 'within') { node.trait = 'within'; node.op = '<='; node.value = mag; }
+                    else if (v === 'above') { node.trait = 'over'; node.op = '>='; node.value = mag; }
+                    else { node.trait = 'over'; node.op = '<='; node.value = -mag; }
+                    touched();
+                    redraw();
+                  })),
+                el('div', { class: 'field' },
+                  el('label', {}, `Offset (${u})`),
+                  el('input', {
+                    type: 'text', inputmode: 'decimal',
+                    value: String(Math.abs(Number(isRefValue(node.value) ? 10 : (node.value ?? 10)))),
+                    onchange: (e) => {
+                      const mag = Math.max(0, parseFloat(e.target.value) || 0);
+                      node.value = (node.trait === 'over' && (node.op === '<=' || node.op === '<')) ? -mag : mag;
+                      touched();
+                      syncTitle();
+                    },
+                  })));
+            } else {
+              const numVal = isRefValue(node.value) ? (PF.units === 'C' ? 107 : 225) : Number(node.value ?? 225);
+              cBody.append(
+                el('div', { class: 'field' },
+                  el('label', {}, 'Comparison'),
+                  selectBox([['>=', 'At or above (≥)'], ['<=', 'At or below (≤)'], ['>', 'Above (>)'], ['<', 'Below (<)']], node.op || '>=', (v) => {
+                    node.op = v; touched(); syncTitle();
+                  })),
+                el('div', { class: 'field' },
+                  el('label', {}, `Temperature (${u})`),
+                  el('input', {
+                    type: 'text', inputmode: 'decimal', value: String(numVal),
+                    onchange: (e) => { node.value = parseFloat(e.target.value) || 0; touched(); syncTitle(); },
+                  })));
+            }
+          } else {
+            const unitTxt = curNum?.unit === 'deg' ? u : (curNum?.unit || '');
+            const refObj = isRefValue(node.value) ? node.value : null;
+            const cmpMode = refObj ? (refObj.trait === 'target' ? 'target' : 'setpoint') : 'custom';
+
+            cBody.append(el('div', { class: 'field' },
+              el('label', {}, 'Comparison'),
+              selectBox([['>=', 'At or above (≥)'], ['<=', 'At or below (≤)'], ['>', 'Above (>)'], ['<', 'Below (<)'], ['==', 'Equals (=)']], node.op || '>=', (v) => {
+                node.op = v; touched(); syncTitle();
+              })));
+
+            if (curNum?.supportsProbeTargetRef || refObj) {
+              cBody.append(el('div', { class: 'field' },
+                el('label', {}, 'Compare To'),
+                segmented([['target', 'Probe Target'], ['custom', 'Custom Value']], cmpMode === 'custom' ? 'custom' : 'target', (v) => {
+                  if (v === 'target') node.value = { trait: 'target', offset: 0 };
+                  else node.value = PF.units === 'C' ? 74 : 165;
+                  touched();
+                  redraw();
+                })));
+            }
+
+            if (isRefValue(node.value)) {
+              cBody.append(el('div', { class: 'field' },
+                el('label', {}, `Offset from ${node.value.trait === 'target' ? 'Probe Target' : titleCase(node.value.trait)} (${unitTxt || u})`),
+                el('input', {
+                  type: 'text', inputmode: 'decimal',
+                  value: String(Number(node.value.offset || 0)),
+                  onchange: (e) => { node.value.offset = parseFloat(e.target.value) || 0; touched(); syncTitle(); },
+                })));
+            } else {
+              cBody.append(el('div', { class: 'field' },
+                el('label', {}, `Value${unitTxt ? ` (${unitTxt})` : ''}`),
+                el('input', {
+                  type: 'text', inputmode: 'decimal',
+                  value: String(node.value ?? 0),
+                  onchange: (e) => { node.value = parseFloat(e.target.value) || 0; touched(); syncTitle(); },
+                })));
+            }
           }
         }
 
-        // Universal "For at least" duration control on every leaf condition (like Home Assistant)
-        const forMins = Math.round((Number(node.for_s) || 0) / 60 * 10) / 10;
+        // Home Assistant-style "For at least" duration (mm : ss)
+        const totS = Math.max(0, Math.round(Number(node.for_s) || 0));
+        const curM = Math.floor(totS / 60);
+        const curS = totS % 60;
+        const mIn = el('input', { type: 'text', inputmode: 'numeric', value: String(curM), placeholder: '0', 'aria-label': 'Minutes' });
+        const sIn = el('input', { type: 'text', inputmode: 'numeric', value: String(curS), placeholder: '0', 'aria-label': 'Seconds' });
+        const updateFor = () => {
+          const mm = Math.max(0, parseInt(mIn.value, 10) || 0);
+          const ss = Math.max(0, Math.min(59, parseInt(sIn.value, 10) || 0));
+          node.for_s = mm * 60 + ss;
+          touched();
+          syncTitle();
+        };
+        mIn.onchange = updateFor;
+        sIn.onchange = updateFor;
         cBody.append(el('div', { class: 'field' },
-          el('label', {}, 'For at least (minutes · 0 = instant)'),
-          el('input', {
-            type: 'text', inputmode: 'decimal',
-            value: String(forMins || 0),
-            onchange: (e) => {
-              const m = Math.max(0, parseFloat(e.target.value) || 0);
-              node.for_s = Math.round(m * 60);
-              touched();
-              syncTitle();
-            },
-          })));
+          el('label', {}, 'For at least'),
+          el('div', { class: 'ha-for-row' },
+            el('div', { class: 'ha-for-box' }, mIn, el('span', { class: 'muted' }, 'min')),
+            el('span', { class: 'muted' }, ':'),
+            el('div', { class: 'ha-for-box' }, sIn, el('span', { class: 'muted' }, 'sec')))));
       }
 
       det.append(head, cBody);
@@ -402,10 +579,9 @@ function ruleEditor(rule, isNew, allRules) {
     const draw = () => {
       body.innerHTML = '';
       const sel = r.select;
-      const isProbe = sel.domain === 'probe';
+      const isProbe = sel.domain === 'probe' || JSON.stringify(r.when).includes('"entity":"probe"');
       const instances = domainOf('probe')?.instances || [];
 
-      // Name card
       const nameCard = el('div', { class: 'card tight cg-set-card' },
         el('div', { class: 'field' },
           el('label', {}, 'Notification Name'),
@@ -414,11 +590,11 @@ function ruleEditor(rule, isNew, allRules) {
             onchange: (e) => { r.name = e.target.value; touched(); },
           })));
 
-      // Step 1: Trigger (What arms this notification recipe)
+      // Step 1: Trigger
       const trigMode = r.rearm_on_setpoint ? 'setpoint' : r.rearm_on_mode ? 'mode' : 'always';
-      const trigLabel = trigMode === 'setpoint' ? 'When a new setpoint is set'
-        : trigMode === 'mode' ? 'When grill mode changes'
-        : 'Always armed';
+      const trigLabel = trigMode === 'setpoint' ? 'New Setpoint Set'
+        : trigMode === 'mode' ? 'Grill Mode Changed'
+        : 'Always Armed';
       const triggerCard = el('details', { class: 'ha-card', open: true },
         el('summary', { class: 'ha-card-head' },
           el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
@@ -448,11 +624,11 @@ function ruleEditor(rule, isNew, allRules) {
               onchange: (e) => { r.only_while_cooking = e.target.checked; touched(); draw(); },
             }), el('span')))));
 
-      // Step 2: Conditions (What must be true to proceed)
+      // Step 2: Conditions
       const condList = el('div', { class: 'ha-nested-list' });
       r.when.conditions.forEach((c, ci) => condList.append(renderConditionCard(c, r.when.conditions, ci, draw)));
       if (!r.when.conditions.length) {
-        condList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add one or more conditions that must match to proceed.'));
+        condList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add a State, Numeric State, AND, or OR condition.'));
       }
       condList.append(el('button', {
         type: 'button', class: 'ha-add-pill',
@@ -460,12 +636,12 @@ function ruleEditor(rule, isNew, allRules) {
       }, lucide('plus', 'ic'), el('span', {}, 'Add condition')));
 
       const probeScope = isProbe ? el('div', { class: 'card tight cg-set-card', style: 'margin-bottom:8px' },
-        el('div', { class: 'field' }, el('label', {}, 'Probes Watched'),
+        el('div', { class: 'field' }, el('label', {}, 'Food Probes'),
+          segmented([['any', 'Any Probe'], ['every', 'All Probes']], sel.match || 'any', (v) => { sel.match = v; touched(); refreshPreview(); })),
+        el('div', { class: 'field' }, el('label', {}, 'Probe Role'),
           selectBox(ROLES, sel.role || 'Food', (v) => { sel.role = v; touched(); draw(); refreshPreview(); })),
         el('div', { class: 'field' }, el('label', {}, 'Connection'),
           selectBox(LINKS, sel.link || 'any', (v) => { sel.link = v; touched(); refreshPreview(); })),
-        el('div', { class: 'field' }, el('label', {}, 'Trigger Mode'),
-          segmented([['any', 'Any Matching'], ['every', 'All Matching']], sel.match || 'any', (v) => { sel.match = v; touched(); refreshPreview(); })),
         instances.length ? el('div', { class: 'field' },
           el('label', {}, 'Only These Probes (optional)'),
           el('div', { class: 'chips' }, ...instances.map((p) => {
@@ -486,7 +662,7 @@ function ruleEditor(rule, isNew, allRules) {
           el('span', { class: 'ha-type-ic' }, lucide(r.when.op === 'any' ? 'logic-or' : 'ampersand', 'ic')),
           el('div', { class: 'ha-card-titles' },
             el('div', { class: 'ha-card-title' }, 'Conditions'),
-            el('div', { class: 'ha-card-sub' }, `${r.when.op === 'any' ? 'Any' : 'All'} of ${r.when.conditions.length} condition${r.when.conditions.length === 1 ? '' : 's'}`))),
+            el('div', { class: 'ha-card-sub' }, `${r.when.op === 'any' ? 'OR · Any' : 'AND · All'} of ${r.when.conditions.length} condition${r.when.conditions.length === 1 ? '' : 's'}`))),
         el('div', { class: 'ha-card-body' },
           r.when.conditions.length > 1 ? el('div', { class: 'field' },
             el('label', {}, 'Match Mode'),
@@ -494,7 +670,7 @@ function ruleEditor(rule, isNew, allRules) {
           probeScope,
           condList));
 
-      // Step 3: Actions (Send Notification + Display on Grill Screen)
+      // Step 3: Actions
       const tokenChips = el('div', { class: 'chips' });
       let lastFocused = null;
       const track = (input) => { input.addEventListener('focus', () => (lastFocused = input)); return input; };
@@ -548,7 +724,7 @@ function ruleEditor(rule, isNew, allRules) {
           el('label', { class: 'toggle' },
             el('div', {},
               el('div', {}, 'Display on External Grill Screen'),
-              el('div', { class: 'help' }, 'Flash this alert on the ILI9341 display until acknowledged.')),
+              el('div', { class: 'help' }, 'Flash alert on the ILI9341 display until acknowledged.')),
             el('span', { class: 'switch' }, el('input', {
               type: 'checkbox', checked: flashOn,
               onchange: (e) => { r.flash = e.target.checked ? (r.title || r.name || 'Alert') : ''; touched(); draw(); },
@@ -597,7 +773,6 @@ function ruleEditor(rule, isNew, allRules) {
                   } }, o.name || o.id);
                 })))))));
 
-      // Visual timeline flow: 1. Trigger -> 2. Conditions -> 3. Actions
       const stepWrap = (num, card, isLast) => el('div', { class: `cg-ha-step${isLast ? ' last' : ''}` },
         el('div', { class: 'cg-ha-rail', 'aria-hidden': 'true' },
           el('span', { class: 'cg-ha-node' }, String(num)),
@@ -668,18 +843,23 @@ export async function renderRules(view) {
   };
 
   const addNewPrompt = () => dialog((dc) => el('div', { class: 'ha-menu-sheet' },
-    el('div', { class: 'ha-menu-title' }, 'New Conditional Notification'),
+    el('div', { class: 'ha-menu-title' }, 'New Notification Recipe'),
     el('div', { class: 'ha-menu-list' },
       el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); edit(setpointReachedPreset(), true); } },
         lucide('crosshair', 'ic ha-menu-ic'),
         el('span', { class: 'ha-menu-lbl' },
           el('div', { style: 'font-weight:600' }, 'Grill Reached Set Point'),
-          el('div', { class: 'help', style: 'margin:0;font-size:12px' }, 'Pit within ±10° for 3 min · rearms on setpoint change'))),
+          el('div', { class: 'help', style: 'margin:0;font-size:12px' }, 'New Setpoint → Pit ±10° for 3 min → Notify'))),
+      el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); edit(probeAtTargetPreset(), true); } },
+        lucide('thermometer', 'ic ha-menu-ic'),
+        el('span', { class: 'ha-menu-lbl' },
+          el('div', { style: 'font-weight:600' }, 'Food Probe At Target'),
+          el('div', { class: 'help', style: 'margin:0;font-size:12px' }, 'State(Food Probes: Any = At Target) → Notify & Grill Screen'))),
       el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); edit(blankRule(), true); } },
         lucide('plus', 'ic ha-menu-ic'),
         el('span', { class: 'ha-menu-lbl' },
           el('div', { style: 'font-weight:600' }, 'Custom Notification'),
-          el('div', { class: 'help', style: 'margin:0;font-size:12px' }, 'Build your own AND / OR condition flow')))),
+          el('div', { class: 'help', style: 'margin:0;font-size:12px' }, 'Build with State, Numeric State, AND / OR')))),
     el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel')));
 
   let filter = 'all';
