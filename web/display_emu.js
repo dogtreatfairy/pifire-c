@@ -182,7 +182,7 @@ function drawBanner(ctx, th, s, mode, blink, W) {
   ctx.fillStyle = th.line;
   ctx.fillRect(x1, 0, 1, H);
 
-  // Col 1: Tuning / Recipe / Hopper
+  // Col 1: Tuning or Hopper (never overwritten by recipe)
   const col1W = x2 - x1;
   const col1Cx = x1 + col1W / 2;
   const tuning = !!(s?.tuning?.running || s?.autotune?.active);
@@ -194,12 +194,6 @@ function drawBanner(ctx, th, s, mode, blink, W) {
     ctx.fillRect(x1 + 1, 0, col1W - 1, H);
     ctx.font = `700 15px ${FONT}`;
     drawTextCenter(ctx, 'TUNE', col1Cx, H / 2 + 0.5, '#000000');
-  } else if (recipe) {
-    const step = (s.recipe.step ?? 0) + 1;
-    const n = s.recipe.nsteps || 0;
-    const txt = s.recipe.waiting ? `${step}/${n} NEXT?` : `STEP ${step}/${n}`;
-    fitFont(ctx, txt, 15, 10, col1W - 8, 700);
-    drawTextCenter(ctx, txt, col1Cx, H / 2 + 0.5, th.accent);
   } else if (hop >= 0) {
     const hs = `HOP: ${Math.round(hop)}%`;
     const crit = hop <= 10;
@@ -216,20 +210,27 @@ function drawBanner(ctx, th, s, mode, blink, W) {
   ctx.fillStyle = th.line;
   ctx.fillRect(x2, 0, 1, H);
 
-  // Col 2: Active timer or cook elapsed
+  // Col 2: Cycles between recipe step (when active) and cook clock / active timer with larger readable font
   const col2W = W - x2;
   const col2Cx = x2 + col2W / 2;
   const timerOn = !!s?.timer?.running;
   const cook = s?.cook_elapsed || 0;
-  if (timerOn) {
-    ctx.font = `700 9px ${FONT}`;
-    drawTextCenter(ctx, 'TIMER', col2Cx, 7, th.accent);
+  const hasClock = timerOn || (mode !== 'Monitor' && cook > 0);
+  const waiting = !!(recipe && s.recipe.waiting);
+  const showRecipe = recipe && (!hasClock || waiting || (Math.floor(Date.now() / 3000) % 2 === 1));
+  if (showRecipe) {
+    const step = (s.recipe.step ?? 0) + 1;
+    const n = s.recipe.nsteps || 0;
+    const txt = waiting ? `${step}/${n} NEXT` : `STEP ${step}/${n}`;
+    fitFont(ctx, txt, 20, 13, col2W - 6, 700);
+    drawTextCenter(ctx, txt, col2Cx, H / 2 + 0.5, th.text);
+  } else if (timerOn) {
     const clk = fmtClock(s.timer.remaining);
-    fitFont(ctx, clk, 15, 11, col2W - 8, 700);
-    drawTextCenter(ctx, clk, col2Cx, 21, th.text);
+    fitFont(ctx, clk, 21, 14, col2W - 6, 700);
+    drawTextCenter(ctx, clk, col2Cx, H / 2 + 0.5, th.text);
   } else if (mode !== 'Monitor' && cook > 0) {
     const clk = fmtClock(cook);
-    fitFont(ctx, clk, 17, 12, col2W - 8, 700);
+    fitFont(ctx, clk, 21, 14, col2W - 6, 700);
     drawTextCenter(ctx, clk, col2Cx, H / 2 + 0.5, th.text);
   }
 }

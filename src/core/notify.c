@@ -1221,20 +1221,24 @@ static void load_steps(pf_notify_probe *p, pf_units units)
 		if (p->nsteps >= PF_MAX_STEPS) break;
 		double t = pf_json_num(it, "temp", 0);
 		int dur = (int)pf_json_num(it, "duration_s", 0);
+		int fs = (int)pf_json_num(it, "for_s", 0);
 		if (!(t > 0) && dur <= 0) continue;
 		pf_notify_step *st = &p->steps[p->nsteps++];
 		memset(st, 0, sizeof *st);
 		pf_strlcpy(st->name, pf_json_str(it, "name", "Step"), sizeof st->name);
 		st->temp_c = t > 0 ? pf_to_c(t, units) : 0;
 		st->duration_s = dur > 0 ? dur : 0;
+		st->for_s = fs > 0 ? fs : 0;
 		st->match_all = pf_json_bool(it, "match_all", false);
 		st->fired = false;
 		st->started_t = 0;
+		st->held_since = 0;
 		for (int k = 0; k < nkeep; k++) {
 			if (fabs(keep[k].temp_c - st->temp_c) < 0.01 && keep[k].duration_s == st->duration_s
-			    && keep[k].match_all == st->match_all && !strcmp(keep[k].name, st->name)) {
+			    && keep[k].for_s == st->for_s && keep[k].match_all == st->match_all && !strcmp(keep[k].name, st->name)) {
 				st->fired = keep[k].fired;
 				st->started_t = keep[k].started_t;
+				st->held_since = keep[k].held_since;
 				break;
 			}
 		}
@@ -1504,7 +1508,17 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			bool met = (has_temp && has_dur)
 				? (next_st->match_all ? (temp_met && dur_met) : (temp_met || dur_met))
 				: (temp_met || dur_met);
-			if (cooking && met) {
+			bool held_ok = met;
+			if (next_st->for_s > 0) {
+				if (!met || !cooking) {
+					next_st->held_since = 0;
+					held_ok = false;
+				} else {
+					if (next_st->held_since <= 0) next_st->held_since = now;
+					held_ok = (now - next_st->held_since) >= next_st->for_s;
+				}
+			}
+			if (cooking && held_ok) {
 				next_st->fired = true;
 				pf_events_emit("Probe_Step", next_st->name, "%s: %s · %.0f%s", name, next_st->name, pf_from_c(t, units), u);
 				pf_alarms_flash_probe_code("Probe_Step", p->label, name, next_st->name);

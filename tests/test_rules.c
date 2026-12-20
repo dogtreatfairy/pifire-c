@@ -5,6 +5,7 @@
 #include "core/util.h"
 #include "features/rules.h"
 #include "features/alarms.h"
+#include "core/cmdq.h"
 #include "features/push.h"
 #include "core/status.h"
 #include <math.h>
@@ -1062,10 +1063,81 @@ static void test_heating_after_startup(void)
 	cJSON_Delete(st);
 }
 
+/* Explicit entity:"probe" must preserve strict inline per-probe reference isolation. */
+static void test_explicit_probe_entity_preserves_inline_isolation(void)
+{
+	only_rule("{\"id\":\"iso\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"probe\",\"role\":\"Food\",\"link\":\"any\",\"match\":\"any\"},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":["
+	            "{\"entity\":\"probe\",\"trait\":\"temp\",\"op\":\">=\",\"value\":{\"trait\":\"target\"}}]},"
+	          "\"title\":\"{probe} hit target\",\"body\":\"{temp}\",\"level\":\"high\",\"sinks\":[\"app\"]}");
+	cJSON *st = status();
+	pf_rules_tick(st, 1000);
+	TEST_ASSERT_EQUAL_INT(1, g_ncap);
+	TEST_ASSERT_EQUAL_STRING("Probe 2 hit target", g_cap[0].title);
+	cJSON_Delete(st);
+}
+
+/* Individual entity targeting: entity:"probe:BT1" targets BT1 directly even inside a grill-domain rule. */
+static void test_individual_probe_entity_targeting(void)
+{
+	only_rule("{\"id\":\"ind\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"grill\",\"match\":\"any\"},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":["
+	            "{\"entity\":\"probe:BT1\",\"trait\":\"battery\",\"op\":\"<\",\"value\":50}]},"
+	          "\"title\":\"BT1 low\",\"body\":\"\",\"level\":\"info\",\"sinks\":[\"app\"]}");
+	cJSON *st = status();
+	pf_rules_tick(st, 1000);
+	TEST_ASSERT_EQUAL_INT(1, g_ncap);
+	TEST_ASSERT_EQUAL_STRING("BT1 low", g_cap[0].title);
+	cJSON_Delete(st);
+}
+
+/* Multi-action automation chain: Notify -> Emergency Stop -> Run Fan for 300s -> Auto Fan Off. */
+static void test_multi_action_automation_chain_and_delayed_fan_off(void)
+{
+	pf_cmdq_init();
+	pf_cmd drain;
+	while (pf_cmdq_pop(&drain)) {}
+	only_rule("{\"id\":\"ovh\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"grill\",\"match\":\"any\"},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"grill\",\"trait\":\"temp\",\"op\":\">=\",\"value\":200}]},"
+	          "\"actions\":["
+	            "{\"type\":\"notify\",\"title\":\"Overheat!\",\"body\":\"Pit {grill_temp}\",\"level\":\"critical\",\"sinks\":[\"app\"]},"
+	            "{\"type\":\"mode\",\"mode\":\"Stop\"},"
+	            "{\"type\":\"output\",\"output\":\"fan\",\"state\":true,\"fan_pct\":100,\"duration_s\":300}"
+	          "]}");
+	cJSON *st = status();
+	pf_rules_tick(st, 1000);
+	TEST_ASSERT_EQUAL_INT(1, g_ncap);
+	TEST_ASSERT_EQUAL_STRING("Overheat!", g_cap[0].title);
+
+	bool saw_stop = false, saw_fan_on = false, saw_fan_off = false;
+	pf_cmd c;
+	while (pf_cmdq_pop(&c)) {
+		if (c.type == PF_CMD_STOP) saw_stop = true;
+		if (c.type == PF_CMD_MANUAL_OUTPUT && !strcmp(c.str, "fan") && c.flag) saw_fan_on = true;
+		if (c.type == PF_CMD_MANUAL_OUTPUT && !strcmp(c.str, "fan") && !c.flag) saw_fan_off = true;
+	}
+	TEST_ASSERT_TRUE_MESSAGE(saw_stop, "expected Emergency Stop command");
+	TEST_ASSERT_TRUE_MESSAGE(saw_fan_on, "expected Fan ON command");
+	TEST_ASSERT_FALSE_MESSAGE(saw_fan_off, "fan should still be running before 300s");
+
+	pf_rules_tick(st, 1301);
+	while (pf_cmdq_pop(&c)) {
+		if (c.type == PF_CMD_MANUAL_OUTPUT && !strcmp(c.str, "fan") && !c.flag) saw_fan_off = true;
+	}
+	TEST_ASSERT_TRUE_MESSAGE(saw_fan_off, "expected automatic Fan OFF after 300s");
+	cJSON_Delete(st);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_class_rule_fires_per_probe);
+	RUN_TEST(test_explicit_probe_entity_preserves_inline_isolation);
+	RUN_TEST(test_individual_probe_entity_targeting);
+	RUN_TEST(test_multi_action_automation_chain_and_delayed_fan_off);
 	RUN_TEST(test_heating_after_startup);
 	RUN_TEST(test_selectors);
 	RUN_TEST(test_hold_time);

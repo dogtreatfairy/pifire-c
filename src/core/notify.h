@@ -18,8 +18,10 @@ typedef struct {
 	char name[24];
 	double temp_c;
 	int duration_s;
+	int for_s;          /* optional hold duration before step fires */
 	bool match_all;
 	double started_t;
+	double held_since;  /* monotonic time condition first became true */
 	bool fired;
 } pf_notify_step;
 

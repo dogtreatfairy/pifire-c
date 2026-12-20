@@ -4,6 +4,7 @@
 #include "display/screens.h"
 #include "display/qr.h"
 #include "core/settings.h"
+#include "core/util.h"
 #include <math.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -627,21 +628,12 @@ static void draw_banner(pf_gfx *g, const cJSON *s, const char *mode, bool blink)
 	}
 	pf_gfx_rect(g, x1, 0, 1, H, g->th.line);
 
-	/* Column 1 (x1..x2): Tuning / Recipe / Hopper % */
+	/* Column 1 (x1..x2): Tuning or Hopper % (never overwritten by recipe) */
 	int col1_w = x2 - x1;
 	int col1_cx = x1 + col1_w / 2;
 	if (tuning) {
 		pf_gfx_rect(g, x1 + 1, 0, col1_w - 1, H, g->th.info);
 		pf_gfx_text_center(g, B, 18, col1_cx, (H - pf_gfx_line_height(B, 18)) / 2, "TUNE", on_fill_text(g, g->th.info));
-	} else if (recipe) {
-		int step = (int)pf_json_num((cJSON *)s, "recipe.step", 0) + 1;
-		int n = (int)pf_json_num((cJSON *)s, "recipe.nsteps", 0);
-		char up[20];
-		if (pf_json_bool((cJSON *)s, "recipe.waiting", false)) snprintf(up, sizeof up, "%d/%d NEXT?", step % 100, n % 100);
-		else snprintf(up, sizeof up, "STEP %d/%d", step % 100, n % 100);
-		int px = 18;
-		while (px > 12 && pf_gfx_text_width(B, px, up) > col1_w - 8) px--;
-		pf_gfx_text_center(g, B, px, col1_cx, (H - pf_gfx_line_height(B, px)) / 2, up, g->th.accent);
 	} else if (hop >= 0) {
 		char hs[20];
 		snprintf(hs, sizeof hs, "HOP: %d%%", hop % 1000);
@@ -659,22 +651,34 @@ static void draw_banner(pf_gfx *g, const cJSON *s, const char *mode, bool blink)
 	}
 	pf_gfx_rect(g, x2, 0, 1, H, g->th.line);
 
-	/* Column 2 (x2..W): total cook timer (all modes except Monitor) or active countdown timer */
+	/* Column 2 (x2..W): cycles between recipe step (when active) and cook clock / active timer,
+	 * using a bold full-height font so it stays easy to read across the patio. */
 	int col2_w = W - x2;
 	int col2_cx = x2 + col2_w / 2;
-	char clk[16] = "";
+	char clk[20] = "";
 	bool timer_on = pf_json_bool((cJSON *)s, "timer.running", false);
 	double cook = pf_json_num((cJSON *)s, "cook_elapsed", 0);
-	if (timer_on) {
+	bool has_clock = timer_on || (strcmp(mode, "Monitor") && cook > 0);
+	bool waiting = recipe && pf_json_bool((cJSON *)s, "recipe.waiting", false);
+	bool show_recipe = recipe && (!has_clock || waiting || (((int)(pf_now() / 3.0)) % 2 == 1));
+	if (show_recipe) {
+		int step = (int)pf_json_num((cJSON *)s, "recipe.step", 0) + 1;
+		int n = (int)pf_json_num((cJSON *)s, "recipe.nsteps", 0);
+		char up[20];
+		if (waiting) snprintf(up, sizeof up, "%d/%d NEXT", step % 100, n % 100);
+		else snprintf(up, sizeof up, "STEP %d/%d", step % 100, n % 100);
+		int px = 23;
+		while (px > 14 && pf_gfx_text_width(B, px, up) > col2_w - 6) px--;
+		pf_gfx_text_center(g, B, px, col2_cx, (H - pf_gfx_line_height(B, px)) / 2, up, g->th.text);
+	} else if (timer_on) {
 		fmt_clock(clk, sizeof clk, pf_json_num((cJSON *)s, "timer.remaining", 0));
-		pf_gfx_text_center(g, B, 9, col2_cx, 1, "TIMER", g->th.accent);
-		int cpx = 17;
-		while (cpx > 12 && pf_gfx_text_width(B, cpx, clk) > col2_w - 8) cpx--;
-		pf_gfx_text_center(g, B, cpx, col2_cx, 11, clk, g->th.text);
+		int cpx = 24;
+		while (cpx > 15 && pf_gfx_text_width(B, cpx, clk) > col2_w - 6) cpx--;
+		pf_gfx_text_center(g, B, cpx, col2_cx, (H - pf_gfx_line_height(B, cpx)) / 2, clk, g->th.text);
 	} else if (strcmp(mode, "Monitor") && cook > 0) {
 		fmt_clock(clk, sizeof clk, cook);
-		int cpx = 20;
-		while (cpx > 13 && pf_gfx_text_width(B, cpx, clk) > col2_w - 8) cpx--;
+		int cpx = 24;
+		while (cpx > 15 && pf_gfx_text_width(B, cpx, clk) > col2_w - 6) cpx--;
 		pf_gfx_text_center(g, B, cpx, col2_cx, (H - pf_gfx_line_height(B, cpx)) / 2, clk, g->th.text);
 	}
 }

@@ -12,11 +12,105 @@ const presetsC = [80, 107, 120, 135, 150, 175, 205, 230, 260];
 const presets = () => (PF.units === 'C' ? presetsC : presetsF);
 const spRange = () => ({ min: PF.settings?.safety?.min_target ?? (PF.units === 'C' ? 71 : 160), max: PF.settings?.safety?.max_target ?? (PF.units === 'C' ? 288 : 550) });
 
-const holdAt = async (s, change, force = false, initial = null) => {
-  const def = initial ?? s.setpoint ?? PF.settings?.startup?.start_to_mode?.primary_setpoint ?? (PF.units === 'C' ? 107 : 225);
-  const v = await numberDialog('Hold Temperature', def, { presets: presets(), ...spRange() });
+let activeHoldPop = null;
+function closeHoldPop() {
+  if (!activeHoldPop) return;
+  activeHoldPop.scrim.remove();
+  activeHoldPop.pop.remove();
+  document.removeEventListener('keydown', activeHoldPop.onKey);
+  activeHoldPop = null;
+}
+
+const holdAt = async (s, change, force = false, initial = null, anchor = null) => {
+  const u = degUnit();
+  const def = Math.round(initial ?? (s.setpoint > 0 ? s.setpoint : null) ?? PF.settings?.startup?.start_to_mode?.primary_setpoint ?? (PF.units === 'C' ? 107 : 225));
+  const { min, max } = spRange();
+  const commit = (n) => {
+    if (!(n >= min && n <= max)) { toast(`Enter ${min}–${max}${u}`, true); return false; }
+    if (change) cmd({ cmd: 'setpoint', setpoint: n });
+    else cmd({ cmd: 'mode', mode: 'Hold', setpoint: n, force });
+    return true;
+  };
+
+  if (anchor && anchor.getBoundingClientRect) {
+    if (activeHoldPop?.anchor === anchor) { closeHoldPop(); return; }
+    closeHoldPop();
+    const scrim = el('div', { class: 'cg-pop-scrim', onclick: closeHoldPop });
+    const inp = el('input', {
+      type: 'text', inputmode: 'decimal', class: 'cg-hold-in sm',
+      value: String(def), 'aria-label': `Hold Temperature (${u})`,
+      onfocus: (e) => e.target.select(),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && commit(Math.round(parseFloat(inp.value) || 0))) closeHoldPop();
+      },
+    });
+    const setBtn = el('button', {
+      type: 'button', class: 'btn primary cg-hold-set',
+      onclick: () => { if (commit(Math.round(parseFloat(inp.value) || 0))) closeHoldPop(); },
+    }, 'Set');
+    const grid = el('div', { class: 'cg-temp-grid' }, ...presets().map((t) => el('button', {
+      type: 'button',
+      class: `btn cg-temp-cell${t === def ? ' active' : ''}`,
+      onclick: () => { if (commit(t)) closeHoldPop(); },
+    }, `${t}${u}`)));
+    const arrow = el('span', { class: 'cg-pop-arrow', 'aria-hidden': 'true' });
+    const pop = el('div', { class: 'cg-hold-pop', role: 'dialog', 'aria-label': 'Hold Temperature' },
+      el('div', { class: 'cg-hold-top' },
+        el('div', { class: 'cg-hold-in-wrap' }, inp, el('span', { class: 'cg-hold-unit' }, u)),
+        setBtn),
+      grid,
+      arrow);
+    const onKey = (e) => { if (e.key === 'Escape') closeHoldPop(); };
+    document.addEventListener('keydown', onKey);
+    document.body.append(scrim, pop);
+    const r = anchor.getBoundingClientRect();
+    const popW = Math.min(288, window.innerWidth - 24);
+    pop.style.width = `${popW}px`;
+    const cx = r.left + r.width / 2;
+    const left = Math.max(12, Math.min(window.innerWidth - popW - 12, Math.round(cx - popW / 2)));
+    pop.style.left = `${left}px`;
+    pop.style.bottom = `${Math.round(window.innerHeight - r.top + 10)}px`;
+    arrow.style.left = `${Math.max(18, Math.min(popW - 18, Math.round(cx - left)))}px`;
+    requestAnimationFrame(() => pop.classList.add('in'));
+    activeHoldPop = { anchor, scrim, pop, onKey };
+    return;
+  }
+
+  const v = await dialog((close) => {
+    const inp = el('input', {
+      type: 'text', inputmode: 'decimal', class: 'cg-hold-in',
+      value: String(def), 'aria-label': `Hold Temperature (${u})`,
+      onfocus: (e) => e.target.select(),
+      onkeydown: (e) => {
+        if (e.key === 'Enter') {
+          const n = Math.round(parseFloat(inp.value) || 0);
+          if (n >= min && n <= max) close(n);
+          else toast(`Enter ${min}–${max}${u}`, true);
+        }
+      },
+    });
+    const grid = el('div', { class: 'cg-temp-grid' }, ...presets().map((t) => el('button', {
+      type: 'button',
+      class: `btn cg-temp-cell${t === def ? ' active' : ''}`,
+      onclick: () => close(t),
+    }, `${t}${u}`)));
+    return el('div', { class: 'cg-hold-pad' },
+      el('h3', {}, 'Hold Temperature'),
+      el('div', { class: 'cg-hold-in-wrap' }, inp, el('span', { class: 'cg-hold-unit' }, u)),
+      grid,
+      el('div', { class: 'btnrow', style: 'margin-top:12px' },
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => close(null) }, 'Cancel'),
+        el('button', {
+          class: 'btn primary', type: 'button',
+          onclick: () => {
+            const n = Math.round(parseFloat(inp.value) || 0);
+            if (n >= min && n <= max) close(n);
+            else toast(`Enter ${min}–${max}${u}`, true);
+          },
+        }, 'Set Hold')));
+  });
   if (!v) return;
-  if (change) cmd({ cmd: 'setpoint', setpoint: v }); else cmd({ cmd: 'mode', mode: 'Hold', setpoint: v, force });
+  commit(v);
 };
 
 async function startGrill() {
@@ -41,12 +135,47 @@ async function startGrill() {
   if (v) cmd({ cmd: 'mode', mode: 'Hold', setpoint: v });
 }
 
-function primeMenu() {
+function primeMenu(anchor = null) {
+  const go = (g, next) => {
+    closeHoldPop();
+    cmd({ cmd: 'prime', amount: g, next });
+  };
+  const amounts = [10, 15, 25, 50];
+  if (anchor && anchor.getBoundingClientRect) {
+    if (activeHoldPop?.anchor === anchor) { closeHoldPop(); return; }
+    closeHoldPop();
+    const scrim = el('div', { class: 'cg-pop-scrim', onclick: closeHoldPop });
+    const arrow = el('span', { class: 'cg-pop-arrow', 'aria-hidden': 'true' });
+    const pop = el('div', { class: 'cg-hold-pop cg-prime-pop', role: 'dialog', 'aria-label': 'Prime Auger' },
+      el('div', { class: 'cg-pop-lbl' }, 'Prime Auger'),
+      el('div', { class: 'cg-prime-grid' }, ...amounts.map((g) => el('button', {
+        type: 'button', class: 'btn cg-temp-cell', onclick: () => go(g, ''),
+      }, `${g}g`))),
+      el('div', { class: 'cg-pop-lbl' }, 'Prime & Startup'),
+      el('div', { class: 'cg-prime-grid' }, ...amounts.map((g) => el('button', {
+        type: 'button', class: 'btn cg-temp-cell prime-start', onclick: () => go(g, 'Startup'),
+      }, `${g}g`))),
+      arrow);
+    const onKey = (e) => { if (e.key === 'Escape') closeHoldPop(); };
+    document.addEventListener('keydown', onKey);
+    document.body.append(scrim, pop);
+    const r = anchor.getBoundingClientRect();
+    const popW = Math.min(276, window.innerWidth - 24);
+    pop.style.width = `${popW}px`;
+    const cx = r.left + r.width / 2;
+    const left = Math.max(12, Math.min(window.innerWidth - popW - 12, Math.round(cx - popW / 2)));
+    pop.style.left = `${left}px`;
+    pop.style.bottom = `${Math.round(window.innerHeight - r.top + 10)}px`;
+    arrow.style.left = `${Math.max(18, Math.min(popW - 18, Math.round(cx - left)))}px`;
+    requestAnimationFrame(() => pop.classList.add('in'));
+    activeHoldPop = { anchor, scrim, pop, onKey };
+    return;
+  }
   return dialog((close) => el('div', {}, el('h3', {}, 'Prime Auger'),
     el('p', { class: 'help' }, 'Refills the auger after the hopper runs empty.'),
     el('div', { class: 'opts' },
-      ...[10, 15, 20, 25].map((g) => el('button', { class: 'btn', type: 'button', onclick: () => { close(); cmd({ cmd: 'prime', amount: g, next: '' }); } }, `Prime ${g} g`)),
-      el('button', { class: 'btn primary', type: 'button', onclick: async () => { close(); const g = await numberDialog('Prime Amount', 10, { min: 1, max: 100, step: 5, unit: ' g', presets: [5, 10, 20, 30] }); if (g) cmd({ cmd: 'prime', amount: g, next: 'Startup' }); } }, 'Prime & Start')),
+      ...amounts.map((g) => el('button', { class: 'btn', type: 'button', onclick: () => { close(); cmd({ cmd: 'prime', amount: g, next: '' }); } }, `Prime ${g} g`)),
+      el('button', { class: 'btn primary', type: 'button', onclick: async () => { close(); const g = await numberDialog('Prime Amount', 15, { min: 1, max: 100, step: 5, unit: ' g', presets: [10, 15, 25, 50] }); if (g) cmd({ cmd: 'prime', amount: g, next: 'Startup' }); } }, 'Prime & Start')),
     el('button', { class: 'btn ghost block', type: 'button', onclick: () => close() }, 'Cancel')));
 }
 
@@ -282,67 +411,69 @@ async function openTimerControl(s) {
 }
 
 export function buildDock(s) {
-  const u = degUnit();
   const pm = PF.settings?.cycle_data?.PMode ?? 2;
-  const tm = s.timer || {};
-  const tRun = !!tm.running;
-  const tRem = Math.max(0, Math.round(tm.remaining || 0));
-  const btn = (cls, ic, label, onclick, opts = {}) => el('button', {
-    class: `btn ${cls}`, type: 'button', disabled: !!opts.disabled, 'aria-label': opts.aria || label, onclick,
-  }, ic ? lucide(ic, 'ic btn-ic') : null, label ? el('span', {}, label) : null);
-  const timerBtn = btn(`cg-sec-btn${tRun ? ' cg-timer-on' : ''}`, 'timer', tRun ? fmtDur(tRem) : '', () => openTimerControl(s), { aria: tRun ? 'Running Timer' : 'Timer' });
+  const key = (cls, ic, label, sub, onclick, opts = {}) => el('button', {
+    class: `cg-rm-key ${cls}`.trim(), type: 'button', disabled: !!opts.disabled,
+    'aria-label': opts.aria || label, 'aria-pressed': opts.active ? 'true' : undefined, onclick,
+  },
+    ic ? lucide(ic, 'ic') : null,
+    el('span', { class: 'cg-rm-lbl' }, label),
+    sub ? el('span', { class: 'cg-rm-sub' }, sub) : null,
+    opts.caret ? lucide('chevron-up', 'ic cg-rm-caret') : null);
 
   switch (s.mode) {
     case 'Stop':
     case 'Monitor':
-      return [
-        btn('cg-sec-btn', 'chevrons-right', '', primeMenu, { aria: 'Prime Auger' }),
-        btn(`cg-sec-btn ${s.mode === 'Monitor' ? 'primary' : ''}`, 'glasses', '', () => cmd({ cmd: 'mode', mode: s.mode === 'Monitor' ? 'Stop' : 'Monitor' }), { aria: 'Monitor Mode' }),
-        timerBtn,
-        btn('primary cg-main-cta', 'play', 'Start Cooking', startGrill),
-      ];
+    case 'Prime': {
+      const isStop = s.mode === 'Stop';
+      const isMon = s.mode === 'Monitor';
+      const isPrime = s.mode === 'Prime';
+      return [el('div', { class: 'cg-remote cols-4', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key(isStop ? 'active' : '', null, 'Stop', null,
+          () => (!isStop ? cmd({ cmd: 'stop' }) : null), { active: isStop }),
+        key(isMon ? 'active' : '', null, 'Monitor', null,
+          () => (!isMon ? cmd({ cmd: 'mode', mode: 'Monitor' }) : null), { active: isMon }),
+        key(isPrime ? 'active' : '', null, isPrime ? `Prime ${s.timers?.prime_amount || ''}g` : 'Prime', null,
+          (e) => primeMenu(e.currentTarget), { active: isPrime, caret: true }),
+        key('cta', null, 'Startup', null, () => cmd({ cmd: 'mode', mode: 'Startup' })))];
+    }
     case 'Startup':
-    case 'Relight':
-      return [
-        btn('danger cg-sec-btn', MODE_ICON.Shutdown, '', () => shutdown(s), { aria: 'End Cook' }),
-        timerBtn,
-        btn('cg-sec-btn', MODE_ICON.Smoke, 'Smoke', () => confirmDialog('Skip to Smoke?', 'Ends startup. Confirm the fire is lit.', 'Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true }))),
-        btn('primary cg-main-cta', MODE_ICON.Hold, s.next_mode === 'Hold' && s.setpoint > 0 ? `Hold ${fmtTemp(s.setpoint)}` : 'Skip to Hold',
-          () => s.next_mode === 'Hold' ? holdAt(s, true) : confirmDialog('Skip to Hold?', 'Ends startup. Confirm the fire is lit.', 'Hold').then((ok) => ok && holdAt(s, false, true))),
-      ];
-    case 'Prime':
-      return [
-        btn('danger cg-sec-btn', MODE_ICON.Shutdown, 'Stop', () => shutdown(s)),
-        btn('primary cg-main-cta', 'chevrons-right', `Priming ${s.timers.prime_amount} g…`, null, { disabled: true }),
-      ];
+    case 'Relight': {
+      const toHold = s.next_mode === 'Hold' && s.setpoint > 0;
+      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('', MODE_ICON.Smoke, 'Smoke', null,
+          () => confirmDialog('Skip to Smoke?', 'Ends startup. Confirm the fire is lit.', 'Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true }))),
+        key(toHold ? 'active' : '', MODE_ICON.Hold, toHold ? `Hold ${fmtTemp(s.setpoint)}°` : 'Hold', null,
+          (e) => {
+            const btn = e.currentTarget;
+            if (toHold) holdAt(s, true, false, null, btn);
+            else confirmDialog('Skip to Hold?', 'Ends startup. Confirm the fire is lit.', 'Hold').then((ok) => ok && holdAt(s, false, true, null, btn));
+          }, { active: toHold, caret: true }),
+        key('danger', MODE_ICON.Shutdown, 'Finish', null, () => shutdown(s)))];
+    }
     case 'Smoke':
-      return [
-        btn('danger cg-sec-btn', MODE_ICON.Shutdown, '', () => shutdown(s), { aria: 'End Cook' }),
-        timerBtn,
-        btn('cg-sec-btn', MODE_ICON.Smoke, s.s_plus ? 'Smoke+' : `P${pm}`, () => smokeMenu(s)),
-        btn('primary cg-main-cta', MODE_ICON.Hold, 'Set Hold Temp', () => holdAt(s, false)),
-      ];
+      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('active', MODE_ICON.Smoke, s.s_plus ? 'Smoke+' : 'Smoke', `P${pm}`, () => smokeMenu(s), { active: true }),
+        key('', MODE_ICON.Hold, 'Hold', null, (e) => holdAt(s, false, false, null, e.currentTarget), { caret: true }),
+        key('danger', MODE_ICON.Shutdown, 'Finish', null, () => shutdown(s)))];
     case 'Hold':
-      return [
-        btn('danger cg-sec-btn', MODE_ICON.Shutdown, '', () => shutdown(s), { aria: 'End Cook' }),
-        timerBtn,
-        btn('cg-sec-btn', MODE_ICON.Smoke, 'Smoke', () => cmd({ cmd: 'mode', mode: 'Smoke' })),
-        btn('primary cg-main-cta', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}`, () => holdAt(s, true)),
-      ];
+      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('', MODE_ICON.Smoke, 'Smoke', null, () => cmd({ cmd: 'mode', mode: 'Smoke' })),
+        key('active', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}°`, null, (e) => holdAt(s, true, false, null, e.currentTarget), { active: true, caret: true }),
+        key('danger', MODE_ICON.Shutdown, 'Finish', null, () => shutdown(s)))];
     case 'Shutdown': {
       const rem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
-      return [
-        btn('danger cg-sec-btn', MODE_ICON.Stop, 'Stop Now', () => stopGrill(s)),
-        btn('cg-main-cta', MODE_ICON.Shutdown, rem > 0 ? `Cooling Down · ${fmtDur(rem)}` : 'Cooling Down…', null, { disabled: true }),
-      ];
+      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('active', MODE_ICON.Shutdown, rem > 0 ? `Finishing · ${fmtDur(rem)}` : 'Finishing…', null, null, { disabled: true }),
+        key('danger', MODE_ICON.Stop, 'Stop Now', null, () => stopGrill(s)))];
     }
     case 'Manual':
-      return [
-        btn('danger cg-sec-btn', MODE_ICON.Stop, 'Stop', () => stopGrill(s)),
-        btn('primary cg-main-cta', 'wrench', 'Manual Outputs', () => { location.hash = '#/more/manual'; }),
-      ];
+      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('active', 'wrench', 'Manual Outputs', null, () => { location.hash = '#/more/manual'; }),
+        key('danger', MODE_ICON.Stop, 'Stop', null, () => stopGrill(s)))];
     case 'Error':
-      return [btn('danger cg-main-cta', MODE_ICON.Stop, 'Clear Error & Stop', () => stopGrill(s))];
+      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('danger', MODE_ICON.Stop, 'Clear Error & Stop', null, () => stopGrill(s)))];
     default:
       return [];
   }
@@ -755,14 +886,55 @@ export function renderHome(view) {
       }
     } else lastFanSliderKey = '';
 
-    // Active Recipe / Auto-Tuning Strip
+    // Active Recipe Tracker Card / Auto-Tuning Strip
     const rc = s.recipe;
     const tn = s.tuning;
+    statusStrip.classList.toggle('is-recipe', !!rc?.active);
     if (rc?.active) {
       statusStrip.hidden = false;
+      const stepIx = rc.step ?? 0;
+      const total = Math.max(1, rc.nsteps || 1);
+      const pct = Math.max(4, Math.min(100, Math.round(((stepIx + 1) / total) * 100)));
+      const subParts = [];
+      if (rc.waiting) {
+        subParts.push(rc.needs_lid ? 'Open lid to continue' : (rc.message || 'Ready to proceed to next step'));
+      } else {
+        if (rc.step_mode) subParts.push(rc.step_mode);
+        if (rc.remaining_s > 0) subParts.push(`${fmtDur(rc.remaining_s)} left`);
+        if (rc.message) subParts.push(rc.message);
+      }
+      const backBtn = el('button', {
+        type: 'button', class: 'cg-rc-btn', disabled: stepIx === 0,
+        onclick: async () => {
+          if (await confirmDialog('Previous Step?', `Restart step ${stepIx}?`, 'Back')) cmd({ cmd: 'recipe', op: 'back' });
+        },
+      }, lucide('chevron-left', 'ic'), el('span', {}, 'Back'));
+      const nextBtn = el('button', {
+        type: 'button', class: `cg-rc-btn${rc.waiting ? ' primary' : ''}`,
+        onclick: async () => {
+          if (rc.waiting) {
+            if (rc.needs_lid) { toast('Open Lid to Continue'); return; }
+            if (await confirmDialog('Continue Recipe?', rc.message || 'Proceed to next step.', 'Continue')) cmd({ cmd: 'recipe', op: 'next' });
+          } else if (await confirmDialog('Skip Step?', `End step ${stepIx + 1} and move to step ${stepIx + 2}?`, 'Skip')) {
+            cmd({ cmd: 'recipe', op: 'skip' });
+          }
+        },
+      }, el('span', {}, rc.waiting ? 'Continue' : 'Skip Step'), lucide('chevron-right', 'ic'));
+      const stopBtn = el('button', {
+        type: 'button', class: 'cg-rc-btn danger icon-only', 'aria-label': 'Stop Recipe', title: 'Stop Recipe',
+        onclick: async () => {
+          if (await confirmDialog('Stop Recipe?', `End "${rc.name || 'Recipe'}"? The grill will keep its current mode.`, 'Stop', true)) {
+            cmd({ cmd: 'recipe', op: 'stop' });
+          }
+        },
+      }, lucide('x', 'ic'));
       statusStrip.replaceChildren(
-        el('div', { class: 'cg-st-l' }, lucide('book-open', 'ic'), el('span', {}, `${rc.name} · Step ${(rc.step ?? 0) + 1}/${rc.nsteps}${rc.waiting ? ' · Continue?' : ''}`)),
-        stepControls(rc).firstChild);
+        el('div', { class: 'cg-rc-head' },
+          el('div', { class: 'cg-rc-title' }, lucide('book-open', 'ic'), el('span', {}, rc.name || 'Active Recipe')),
+          el('span', { class: 'cg-rc-pill' }, `Step ${stepIx + 1} of ${total}`)),
+        el('div', { class: 'cg-rc-prog' }, el('div', { class: 'cg-rc-fill', style: `width:${pct}%` })),
+        subParts.length ? el('div', { class: `cg-rc-msg${rc.waiting ? ' waiting' : ''}` }, subParts.join(' · ')) : null,
+        el('div', { class: 'cg-rc-actions' }, backBtn, nextBtn, stopBtn));
     } else if (tn?.running) {
       statusStrip.hidden = false;
       const [phase, det] = tuneLive(tn);

@@ -4,7 +4,7 @@ import { icon as lucide, MODE_ICON } from '../icons.js';
 /* The same condition cards, rows and picker the notification editor is made of. A step ending is
    the same kind of question -- "when is this true" -- and has to be asked in the same shapes.
    See web/conditions.js and docs/design-language.md. */
-import { catalogue, condNode, describeNode, condIcon, OP_SYM, fmtSecs } from '../conditions.js';
+import { catalogue, condNode, describeNode, condIcon, OP_SYM, fmtSecs, forDurationField, fmtForDuration } from '../conditions.js';
 import { pickFoodProbes } from './probes.js';
 import { buildDock } from './home.js';
 
@@ -188,6 +188,7 @@ function sanitizeFoodItem(it, cv) {
       const t = st.temp > 0 ? (cv ? cv(st.temp) : Math.round(st.temp)) : 0;
       if (t > 0) o.temp = t;
       if (st.duration_s > 0) o.duration_s = Math.round(st.duration_s);
+      if (st.for_s > 0) o.for_s = Math.round(st.for_s);
       if (st.match_all) o.match_all = true;
       return o;
     }),
@@ -871,6 +872,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         trig,
         temp: hasT ? Math.round(st.temp) : toUser(100),
         mins: hasD ? Math.max(1, Math.round(st.duration_s / 60)) : 2,
+        for_s: Math.max(0, Math.round(Number(st.for_s) || 0)),
         _open: false,
       };
     };
@@ -1301,7 +1303,8 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
               : st.trig === 'or' ? `${st.mins} min or ${st.temp}${u}`
               : st.trig === 'and' ? `${st.mins} min and ${st.temp}${u}`
               : `at ${st.temp}${u}`;
-            return `${st.name || 'Step'} · ${cond}`;
+            const hold = st.for_s > 0 ? ` · ${fmtForDuration(st.for_s)}` : '';
+            return `${st.name || 'Step'} · ${cond}${hold}`;
           };
           const seqList = el('div', { class: 'ha-nested-list' });
           formSteps.forEach((st, si) => {
@@ -1335,6 +1338,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
               el('div', { class: 'field' }, el('label', {}, 'Trigger'), selectBox([['or', 'Timer OR Internal Temp'], ['and', 'Timer AND Internal Temp'], ['temp', 'Internal Temp'], ['timer', 'Timer']], st.trig, (v) => { st.trig = v; drawBody(); })));
             if (st.trig !== 'timer') sBody.append(el('div', { class: 'field' }, el('label', {}, `Internal Temperature (${u})`), el('input', { type: 'text', inputmode: 'decimal', value: String(st.temp), onchange: (e) => { st.temp = Math.max(32, Math.round(parseFloat(e.target.value) || st.temp)); sTitleEl.textContent = stepTitle(st); } })));
             if (st.trig !== 'temp') sBody.append(el('div', { class: 'field' }, el('label', {}, 'Duration (min)'), el('input', { type: 'text', inputmode: 'numeric', value: String(st.mins), onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); } })));
+            sBody.append(forDurationField(st, 'for_s', () => { sTitleEl.textContent = stepTitle(st); }, { label: 'Hold For' }));
             sDet.append(sHead, sBody);
             seqList.append(sDet);
           });
@@ -1379,6 +1383,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
               const out = { name: st.name || 'Step' };
               if (st.trig === 'temp' || st.trig === 'or' || st.trig === 'and') out.temp = Math.round(st.temp || 0);
               if (st.trig === 'timer' || st.trig === 'or' || st.trig === 'and') out.duration_s = Math.max(60, Math.round((st.mins || 1) * 60));
+              if (st.for_s > 0) out.for_s = Math.round(st.for_s);
               if (st.trig === 'and') out.match_all = true;
               return out;
             }).filter((x) => (x.temp || 0) > 0 || (x.duration_s || 0) > 0);
@@ -1715,36 +1720,47 @@ const defaultLeaf = (group = 'probe') => {
 /* Recursively parse a daemon condition tree into a composable AND/OR UI tree. */
 function parseCondTree(n) {
   const isC = PF.units === 'C';
-  if (!n) return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
+  if (!n) return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: 0 };
+  const fs = Math.max(0, Math.round(Number(n.for_s) || 0));
   if (Array.isArray(n.conditions)) {
     const kids = n.conditions.map(parseCondTree);
-    if (!kids.length) return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
-    if (kids.length === 1) return kids[0];
-    return { kind: n.op === 'any' ? 'or' : 'and', children: kids };
+    if (!kids.length) return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
+    if (kids.length === 1) {
+      if (fs > 0 && !kids[0].for_s) kids[0].for_s = fs;
+      return kids[0];
+    }
+    return { kind: n.op === 'any' ? 'or' : 'and', children: kids, for_s: fs };
   }
-  if (n.trait === 'prompt') return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
-  if (n.trait === 'all_probes_done') return { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125 };
-  if (n.trait === 'any_probe_done') return { kind: 'probe', scope: 'first', metric: 'target', mins: 15, temp: isC ? 52 : 125 };
-  if (n.trait === 'pit_temp' && n.op === '>=') return { kind: 'pit', pitMode: 'custom', offset: isC ? 5 : 10, scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
-  if (n.trait === 'pit_within' && n.op === '<=') return { kind: 'pit', pitMode: 'within', offset: Math.max(1, Math.round(Math.abs(n.value || (isC ? 5 : 10)))), scope: 'all', metric: 'temp', mins: 15, temp: isC ? 205 : 400 };
+  if (n.trait === 'prompt') return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
+  if (n.trait === 'all_probes_done') return { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125, for_s: fs };
+  if (n.trait === 'any_probe_done') return { kind: 'probe', scope: 'first', metric: 'target', mins: 15, temp: isC ? 52 : 125, for_s: fs };
+  if (n.trait === 'pit_temp' && n.op === '>=') return { kind: 'pit', pitMode: 'custom', offset: isC ? 5 : 10, scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
+  if (n.trait === 'pit_within' && n.op === '<=') return { kind: 'pit', pitMode: 'within', offset: Math.max(1, Math.round(Math.abs(n.value || (isC ? 5 : 10)))), scope: 'all', metric: 'temp', mins: 15, temp: isC ? 205 : 400, for_s: fs };
   if (n.trait === 'pit_diff' && n.op === '>=') {
     const v = Math.round(n.value || 0);
-    return { kind: 'pit', pitMode: v < 0 ? 'below' : 'above', offset: Math.max(0, Math.abs(v)), scope: 'all', metric: 'temp', mins: 15, temp: isC ? 205 : 400 };
+    return { kind: 'pit', pitMode: v < 0 ? 'below' : 'above', offset: Math.max(0, Math.abs(v)), scope: 'all', metric: 'temp', mins: 15, temp: isC ? 205 : 400, for_s: fs };
   }
-  if (n.trait === 'elapsed' && n.op === '>=') return { kind: 'timer', scope: 'all', metric: 'temp', mins: Math.max(1, Math.round((n.value || 60) / 60)), temp: isC ? 74 : 165 };
-  if (n.trait === 'food_max' && n.op === '>=') return { kind: 'probe', scope: 'first', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
-  if (n.trait === 'food_min' && n.op === '>=') return { kind: 'probe', scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
-  if (n.trait === 'food_avg' && n.op === '>=') return { kind: 'probe', scope: 'avg', metric: 'temp', mins: 15, temp: Math.round(n.value || 0) };
-  if (n.trait === 'food_rested' && n.op === '>=') return { kind: 'probe', scope: 'first', metric: 'rested', mins: 15, temp: Math.round(n.value || 0) };
-  return { kind: 'raw', raw: n };
+  if (n.trait === 'elapsed' && n.op === '>=') return { kind: 'timer', scope: 'all', metric: 'temp', duration_s: Math.max(1, Math.round(n.value || 60)), mins: Math.max(1, Math.round((n.value || 60) / 60)), temp: isC ? 74 : 165, for_s: fs };
+  if (n.trait === 'food_max' && n.op === '>=') return { kind: 'probe', scope: 'first', metric: 'temp', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
+  if (n.trait === 'food_min' && n.op === '>=') return { kind: 'probe', scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
+  if (n.trait === 'food_avg' && n.op === '>=') return { kind: 'probe', scope: 'avg', metric: 'temp', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
+  if (n.trait === 'food_rested' && n.op === '>=') return { kind: 'probe', scope: 'first', metric: 'rested', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
+  return { kind: 'raw', raw: n, for_s: fs };
 }
 
 function buildCondTree(node, isRoot = true) {
   if (!node) return isRoot ? { op: 'all', conditions: [] } : null;
-  if (node.kind === 'raw') return isRoot ? { op: 'all', conditions: [node.raw] } : node.raw;
+  if (node.kind === 'raw') {
+    const raw = { ...node.raw };
+    if (node.for_s > 0) raw.for_s = Math.round(node.for_s);
+    else delete raw.for_s;
+    return isRoot ? { op: 'all', conditions: [raw] } : raw;
+  }
   if (node.kind === 'and' || node.kind === 'or') {
     const kids = (node.children || []).map((k) => buildCondTree(k, false)).filter(Boolean);
-    return { op: node.kind === 'or' ? 'any' : 'all', conditions: kids };
+    const grp = { op: node.kind === 'or' ? 'any' : 'all', conditions: kids };
+    if (node.for_s > 0) grp.for_s = Math.round(node.for_s);
+    return grp;
   }
   if (node.kind === 'manual') {
     return isRoot ? { op: 'all', conditions: [] } : { trait: 'prompt', op: 'is_on' };
@@ -1757,47 +1773,53 @@ function buildCondTree(node, isRoot = true) {
     else if (pm === 'below') leaf = { trait: 'pit_diff', op: '>=', value: -off };
     else if (pm === 'above') leaf = { trait: 'pit_diff', op: '>=', value: off };
     else leaf = { trait: 'pit_temp', op: '>=', value: node.temp || 0 };
-  }
-  else if (node.kind === 'timer') leaf = { trait: 'elapsed', op: '>=', value: Math.max(1, node.mins || 1) * 60 };
-  else if (node.kind === 'probe') {
+  } else if (node.kind === 'timer') {
+    const secs = node.duration_s > 0 ? Math.round(node.duration_s) : Math.max(1, node.mins || 1) * 60;
+    leaf = { trait: 'elapsed', op: '>=', value: secs };
+  } else if (node.kind === 'probe') {
     if (node.metric === 'target') leaf = { trait: node.scope === 'first' ? 'any_probe_done' : 'all_probes_done', op: 'is_on' };
     else if (node.metric === 'rested') leaf = { trait: 'food_rested', op: '>=', value: node.temp || 0 };
     else leaf = { trait: node.scope === 'first' ? 'food_max' : node.scope === 'avg' ? 'food_avg' : 'food_min', op: '>=', value: node.temp || 0 };
   }
   if (!leaf) return isRoot ? { op: 'all', conditions: [] } : null;
+  if (node.for_s > 0) leaf.for_s = Math.round(node.for_s);
   return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
 }
 
 function describeCondTree(node, nested = false) {
   const u = degUnit();
   if (!node) return 'Manual confirmation';
-  if (node.kind === 'raw') return endingTerm(node.raw)[1];
+  const hold = node.for_s > 0 ? ` ${fmtForDuration(node.for_s)}` : '';
+  if (node.kind === 'raw') return `${endingTerm(node.raw)[1]}${hold}`;
   if (node.kind === 'and' || node.kind === 'or') {
     const parts = (node.children || []).map((k) => describeCondTree(k, true)).filter(Boolean);
-    if (!parts.length) return node.kind.toUpperCase();
+    if (!parts.length) return `${node.kind.toUpperCase()}${hold}`;
     const s = parts.join(node.kind === 'or' ? ' or ' : ' and ');
-    return nested && parts.length > 1 ? `(${s})` : s;
+    return `${nested && parts.length > 1 ? `(${s})` : s}${hold}`;
   }
   if (node.kind === 'manual') return 'Manual confirmation';
   if (node.kind === 'pit') {
     const pm = node.pitMode || 'custom';
     const off = Math.max(0, Math.round(Math.abs(node.offset ?? (PF.units === 'C' ? 5 : 10))));
-    if (pm === 'within') return `Pit within ±${off}${u} of setpoint`;
-    if (pm === 'below') return `Pit within −${off}${u} of setpoint`;
-    if (pm === 'above') return `Pit +${off}${u} above setpoint`;
-    return `Pit reaches ${node.temp || 0}${u}`;
+    if (pm === 'within') return `Pit within ±${off}${u} of setpoint${hold}`;
+    if (pm === 'below') return `Pit within −${off}${u} of setpoint${hold}`;
+    if (pm === 'above') return `Pit +${off}${u} above setpoint${hold}`;
+    return `Pit reaches ${node.temp || 0}${u}${hold}`;
   }
-  if (node.kind === 'timer') return `Wait ${fmtSecs(Math.max(1, node.mins || 1) * 60)}`;
+  if (node.kind === 'timer') {
+    const secs = node.duration_s > 0 ? node.duration_s : Math.max(1, node.mins || 1) * 60;
+    return `Wait ${fmtForDuration(secs).replace(/^for /, '')}`;
+  }
   if (node.kind === 'probe') {
     const isAll = node.scope === 'all';
     const isAvg = node.scope === 'avg';
     const who = isAll ? 'All probes' : isAvg ? 'Average probe' : 'Any probe';
     const verb = isAll ? 'reach' : 'reaches';
-    if (node.metric === 'target') return `${who} ${verb} target`;
-    if (node.metric === 'rested') return `${who} ${isAll ? 'rest' : 'rests'} to ${node.temp || 0}${u}`;
-    return `${who} ${verb} ${node.temp || 0}${u}`;
+    if (node.metric === 'target') return `${who} ${verb} target${hold}`;
+    if (node.metric === 'rested') return `${who} ${isAll ? 'rest' : 'rests'} to ${node.temp || 0}${u}${hold}`;
+    return `${who} ${verb} ${node.temp || 0}${u}${hold}`;
   }
-  return 'Condition';
+  return `Condition${hold}`;
 }
 
 function describeTriggerPills(tr, carry) {
@@ -2344,13 +2366,21 @@ function recipeEditor(rec0, isNew) {
                 container.append(el('p', { class: 'help', style: 'margin:0' }, helpTxt));
               }
             } else if (node.kind === 'timer') {
-              container.append(field('Duration (minutes)',
-                num(() => node.mins, (v) => { node.mins = Math.max(1, Math.round(v)); }, { placeholder: 'e.g. 15' })));
+              if (!node.duration_s) node.duration_s = Math.max(1, node.mins || 15) * 60;
+              container.append(forDurationField(node, 'duration_s', () => {
+                node.mins = Math.max(1, Math.round((node.duration_s || 60) / 60));
+                changed(); drawInner();
+              }, { label: 'Duration' }));
             } else if (node.kind === 'manual') {
               container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers on user confirmation.'));
             } else if (node.kind === 'raw') {
               container.append(el('div', { class: 'field' }, el('label', {}, 'Custom Condition'),
                 condNode(node.raw, 'step', changed, null, 0, { flat: true, exclude: ['prompt', 'lid'] })));
+            }
+            if (node.kind !== 'timer' && node.kind !== 'manual') {
+              container.append(forDurationField(node, 'for_s', () => { changed(); drawInner(); }, {
+                label: node.kind === 'and' || node.kind === 'or' ? 'Group Held For' : 'For',
+              }));
             }
           };
 
@@ -2718,6 +2748,7 @@ export function renderCook(view) {
           trig: hasT && hasD ? (st.match_all ? 'and' : 'or') : hasD ? 'timer' : 'temp',
           temp: hasT ? Math.round(st.temp) : toUser(100),
           mins: hasD ? Math.max(1, Math.round(st.duration_s / 60)) : 2,
+          for_s: Math.max(0, Math.round(Number(st.for_s) || 0)),
           _open: false,
         };
       }),
@@ -2811,7 +2842,8 @@ export function renderCook(view) {
             : st.trig === 'or' ? `${st.mins} min or ${st.temp}${u}`
             : st.trig === 'and' ? `${st.mins} min and ${st.temp}${u}`
             : `at ${st.temp}${u}`;
-          return `${st.name || 'Step'} · ${cond}`;
+          const hold = st.for_s > 0 ? ` · ${fmtForDuration(st.for_s)}` : '';
+          return `${st.name || 'Step'} · ${cond}${hold}`;
         };
         const seqList = el('div', { class: 'ha-nested-list' });
         draft.steps.forEach((st, si) => {
@@ -2863,6 +2895,7 @@ export function renderCook(view) {
               onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); },
             })));
           }
+          sBody.append(forDurationField(st, 'for_s', () => { sTitleEl.textContent = stepTitle(st); }, { label: 'Hold For' }));
           sDet.append(sHead, sBody);
           seqList.append(sDet);
         });
@@ -2932,6 +2965,7 @@ export function renderCook(view) {
                 const o = { name: st.name || 'Step' };
                 if (st.trig !== 'timer') o.temp = Math.round(st.temp || 0);
                 if (st.trig !== 'temp') o.duration_s = Math.max(60, Math.round((st.mins || 1) * 60));
+                if (st.for_s > 0) o.for_s = Math.round(st.for_s);
                 if (st.trig === 'and') o.match_all = true;
                 return o;
               }).filter((x) => (x.temp || 0) > 0 || (x.duration_s || 0) > 0),

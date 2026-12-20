@@ -67,7 +67,7 @@ typedef struct {
 		double rest_remaining_s;   /* seconds remaining in rest timer (-1 if untimed) */
 		double rest_peak_c;
 		/* the named temperatures on the way to the target, and what each has already said */
-		int nsteps; struct { char name[24]; double temp_c; int duration_s; bool match_all; bool fired; } steps[PF_MAX_STEPS];
+		int nsteps; struct { char name[24]; double temp_c; int duration_s; int for_s; bool match_all; bool fired; } steps[PF_MAX_STEPS];
 	} notify[PF_MAX_PROBES]; /* parallel to sensors.p */
 	struct { bool running, paused; double remaining, duration; int after; } timer;
 	struct { bool active, waiting, needs_lid; char name[64]; int step, nsteps, stage, stages; pf_mode step_mode; double remaining_s; double clock_s; bool at_temp; int id; unsigned char flags[16]; char message[128]; } recipe;

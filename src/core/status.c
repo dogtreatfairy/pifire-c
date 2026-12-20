@@ -348,6 +348,7 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 				cJSON_AddStringToObject(st, "name", s->notify[i].steps[k].name);
 				if (s->notify[i].steps[k].temp_c > 0) cJSON_AddNumberToObject(st, "temp", r1(conv(s->notify[i].steps[k].temp_c, units)));
 				if (s->notify[i].steps[k].duration_s > 0) cJSON_AddNumberToObject(st, "duration_s", s->notify[i].steps[k].duration_s);
+				if (s->notify[i].steps[k].for_s > 0) cJSON_AddNumberToObject(st, "for_s", s->notify[i].steps[k].for_s);
 				if (s->notify[i].steps[k].match_all) cJSON_AddBoolToObject(st, "match_all", true);
 				cJSON_AddBoolToObject(st, "done", s->notify[i].steps[k].fired);
 				cJSON_AddItemToArray(steps, st);

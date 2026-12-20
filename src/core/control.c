@@ -3261,6 +3261,7 @@ static void publish(pf_control *c, double now)
 			pf_strlcpy(s.notify[i].steps[k].name, p->steps[k].name, sizeof s.notify[i].steps[k].name);
 			s.notify[i].steps[k].temp_c = p->steps[k].temp_c;
 			s.notify[i].steps[k].duration_s = p->steps[k].duration_s;
+			s.notify[i].steps[k].for_s = p->steps[k].for_s;
 			s.notify[i].steps[k].match_all = p->steps[k].match_all;
 			s.notify[i].steps[k].fired = p->steps[k].fired;
 		}

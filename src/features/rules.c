@@ -11,6 +11,7 @@
  * cooking so a probe charging on the bench cannot page anyone. */
 #include "features/rules.h"
 #include "features/alarms.h"
+#include "core/cmdq.h"
 #include "core/events.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -48,12 +49,36 @@ typedef struct {
 
 static const cJSON *jget(const cJSON *o, const char *k) { return cJSON_GetObjectItemCaseSensitive((cJSON *)o, k); }
 
-/* A trait of one instance, or of the grill when the condition names another entity. */
+/* A trait of one instance, or of the grill / a named probe or output when the condition names another entity. */
 static val trait_of(const cJSON *status, const inst *in, const char *entity, const char *trait)
 {
 	const cJSON *o = in ? in->obj : NULL;
 	const char *domain = in ? in->domain : "grill";
-	if (entity && *entity && strcmp(entity, "this")) { domain = entity; o = NULL; }
+	const char *out_name = (in && in->label) ? in->label : "auger";
+	if (entity && *entity && strcmp(entity, "this")) {
+		if (!strncmp(entity, "probe:", 6)) {
+			const char *want = entity + 6;
+			domain = "probe";
+			o = NULL;
+			const cJSON *p;
+			cJSON_ArrayForEach(p, jget(status, "probes")) {
+				const char *lbl = pf_json_str((cJSON *)p, "label", "");
+				const char *nm = pf_json_str((cJSON *)p, "name", "");
+				if (!strcasecmp(lbl, want) || !strcasecmp(nm, want)) { o = p; break; }
+			}
+		} else if (!strncmp(entity, "output:", 7)) {
+			domain = "output";
+			out_name = entity + 7;
+			o = NULL;
+		} else if (!strcmp(entity, "probe") && in && in->domain && !strcmp(in->domain, "probe") && in->obj) {
+			/* Keep inline per-probe reference! Probe 1's conditions strictly inspect Probe 1. */
+			domain = "probe";
+			o = in->obj;
+		} else {
+			domain = entity;
+			o = NULL;
+		}
+	}
 
 	if (!strcmp(domain, "probe") && o) {
 		const cJSON *t = jget(o, trait);
@@ -114,7 +139,7 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 
 	if (!strcmp(domain, "output")) {
 		char key[48];
-		snprintf(key, sizeof key, "outputs.%.24s", in && in->label ? in->label : "auger");
+		snprintf(key, sizeof key, "outputs.%.24s", out_name);
 		if (!strcmp(trait, "state")) return v_bool(pf_json_bool((cJSON *)status, key, false));
 		if (!strcmp(trait, "percent")) return v_num(pf_json_num((cJSON *)status, "outputs.fan_pct", 0));
 		return v_none();
@@ -237,7 +262,10 @@ static int select_instances(const cJSON *status, const cJSON *rule, inst *out, i
 			if (!cJSON_IsTrue(jget(p, "enabled"))) continue;
 			if (cJSON_IsTrue(jget(p, "companion"))) continue;   /* shown inside its sibling's card */
 			const char *prole = pf_json_str((cJSON *)p, "role", "");
-			if (strcmp(role, "any") && strcasecmp(role, prole)) continue;
+			if (!strcasecmp(role, "Ambient")) {
+				bool has_amb = cJSON_IsNumber(jget(p, "ambient"));
+				if (strcasecmp(prole, "Aux") && !has_amb) continue;
+			} else if (strcmp(role, "any") && strcasecmp(role, prole)) continue;
 			bool wireless = cJSON_IsTrue(jget(p, "wireless"));
 			if (!strcmp(link, "bluetooth") && !wireless) continue;
 			if (!strcmp(link, "wired") && wireless) continue;
@@ -565,6 +593,57 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static rstate g_state[MAX_STATE];
 static unsigned g_fired_total;
 
+/* Non-blocking queue for delayed automation actions (e.g. Emergency Stop -> Run Fan for 5 min -> Fan Off). */
+#define MAX_PENDING_ACTIONS 32
+typedef struct {
+	bool used;
+	double run_at;
+	char rule_id[40];
+	char inst_label[40];
+	char inst_name[40];
+	cJSON *actions;   /* array of remaining actions to run starting at idx */
+	int idx;
+} pending_act;
+static pending_act g_pending[MAX_PENDING_ACTIONS];
+
+static void clear_pending_actions(void)
+{
+	for (int i = 0; i < MAX_PENDING_ACTIONS; i++) {
+		if (g_pending[i].used) {
+			cJSON_Delete(g_pending[i].actions);
+			memset(&g_pending[i], 0, sizeof g_pending[i]);
+		}
+	}
+}
+
+static void queue_action_chain(double run_at, const char *rule_id, const inst *in, const cJSON *arr, int start_idx)
+{
+	if (!cJSON_IsArray(arr) || start_idx >= cJSON_GetArraySize((cJSON *)arr)) return;
+	pthread_mutex_lock(&g_mu);
+	for (int i = 0; i < MAX_PENDING_ACTIONS; i++) {
+		if (!g_pending[i].used) {
+			g_pending[i].used = true;
+			g_pending[i].run_at = run_at;
+			pf_strlcpy(g_pending[i].rule_id, rule_id ? rule_id : "", sizeof g_pending[i].rule_id);
+			pf_strlcpy(g_pending[i].inst_label, (in && in->label) ? in->label : "", sizeof g_pending[i].inst_label);
+			pf_strlcpy(g_pending[i].inst_name, (in && in->name) ? in->name : "", sizeof g_pending[i].inst_name);
+			g_pending[i].actions = cJSON_Duplicate((cJSON *)arr, 1);
+			g_pending[i].idx = start_idx;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&g_mu);
+}
+
+static void queue_single_action(double run_at, const char *rule_id, const inst *in, cJSON *act)
+{
+	if (!act) return;
+	cJSON *arr = cJSON_CreateArray();
+	cJSON_AddItemToArray(arr, act);
+	queue_action_chain(run_at, rule_id, in, arr, 0);
+	cJSON_Delete(arr);
+}
+
 static rstate *state_for(const char *rule, const char *instance)
 {
 	rstate *free_slot = NULL;
@@ -678,8 +757,191 @@ static bool is_ephemeral_rule(const cJSON *rule, int crit)
 	return crit <= PF_CRIT_INFO;
 }
 
-static void fire(const cJSON *rule, const cJSON *status, const inst *in, const val *matched, bool renotify)
+static void exec_action_item(const cJSON *act, const cJSON *rule, const cJSON *status, const inst *in,
+                             const val *matched, bool renotify, bool is_test, double now)
 {
+	const char *type = pf_json_str((cJSON *)act, "type", "notify");
+	const char *rid = pf_json_str((cJSON *)rule, "id", "custom");
+
+	if (!strcmp(type, "notify")) {
+		char title[160], body[320];
+		const char *tpl_t = pf_json_str((cJSON *)act, "title", pf_json_str((cJSON *)rule, "title", "{grill}"));
+		const char *tpl_b = pf_json_str((cJSON *)act, "body", pf_json_str((cJSON *)rule, "body", ""));
+		render(title, sizeof title, tpl_t, status, in, matched);
+		render(body, sizeof body, tpl_b, status, in, matched);
+		char code[40], key[96];
+		snprintf(code, sizeof code, "RULE_%.32s", rid);
+		rule_key(key, sizeof key, rule, in);
+		int crit = jget(act, "level") ? crit_of(act) : crit_of(rule);
+		unsigned sinks = jget(act, "sinks") ? sink_mask(act) : sink_mask(rule);
+		if (is_ephemeral_rule(rule, crit) || is_test) {
+			pf_events_emit_ex(code, crit, sinks, title, "%s", body);
+			g_fired_total++;
+			return;
+		}
+		const char *name = pf_json_str((cJSON *)rule, "name", code);
+		bool fresh = pf_alarms_raise(key, code, name, crit, sinks, title, body);
+		if (!fresh && !renotify) return;
+		pf_events_emit_ex(code, crit, sinks, title, "%s", body);
+		g_fired_total++;
+		return;
+	}
+
+	if (!strcmp(type, "display")) {
+		char text[160];
+		const char *tpl = pf_json_str((cJSON *)act, "text", pf_json_str((cJSON *)rule, "title", "Alert"));
+		render(text, sizeof text, tpl, status, in, matched);
+		char key[96];
+		rule_key(key, sizeof key, rule, in);
+		if (in && in->name && in->domain && !strcmp(in->domain, "probe"))
+			pf_alarms_flash_probe(key, in->label ? in->label : in->name, in->name, text);
+		else
+			pf_alarms_flash_probe(key, "", "", text);
+		return;
+	}
+
+	if (is_test) return; /* Never trigger hardware/control actions during a notification test */
+
+	if (!strcmp(type, "mode")) {
+		const char *mstr = pf_json_str((cJSON *)act, "mode", "Stop");
+		double sp = pf_json_num((cJSON *)act, "setpoint", 0);
+		if (!strcasecmp(mstr, "Stop")) {
+			pf_cmd_simple(PF_CMD_STOP);
+			LOGI(TAG, "rule '%s' action: Emergency Stop", rid);
+		} else {
+			int m = pf_mode_from_name(mstr);
+			if (m >= 0) {
+				pf_cmd_mode((pf_mode)m, sp);
+				LOGI(TAG, "rule '%s' action: mode %s (sp=%.0f)", rid, mstr, sp);
+			}
+		}
+		return;
+	}
+
+	if (!strcmp(type, "set_target")) {
+		const char *kind = pf_json_str((cJSON *)act, "target_kind", "pit");
+		double temp = pf_json_num((cJSON *)act, "temp", 0);
+		if (!strcmp(kind, "pit")) {
+			if (temp > 0) {
+				pf_cmd c = { .type = PF_CMD_SETPOINT, .num = temp };
+				pf_cmdq_push(&c);
+				LOGI(TAG, "rule '%s' action: pit setpoint %.0f", rid, temp);
+			}
+		} else {
+			const char *lbl = pf_json_str((cJSON *)act, "label", "");
+			if ((!lbl[0] || !strcmp(lbl, "this")) && in && in->label) lbl = in->label;
+			if (lbl[0]) {
+				pf_cmd c = { .type = PF_CMD_NOTIFY_TARGET, .num = temp };
+				pf_strlcpy(c.str, lbl, sizeof c.str);
+				pf_cmdq_push(&c);
+				LOGI(TAG, "rule '%s' action: probe '%s' target %.0f", rid, lbl, temp);
+			}
+		}
+		return;
+	}
+
+	if (!strcmp(type, "output")) {
+		const char *out = pf_json_str((cJSON *)act, "output", "fan");
+		bool on = pf_json_bool((cJSON *)act, "state", true);
+		double pct = pf_json_num((cJSON *)act, "fan_pct", 100);
+		double dur = pf_json_num((cJSON *)act, "duration_s", 0);
+		if (on) {
+			/* Ensure grill is in Manual mode so manual output control takes effect even right after Stop */
+			const char *cur_m = status ? pf_json_str((cJSON *)status, "mode", "") : "";
+			if (strcmp(cur_m, "Manual")) pf_cmd_mode(PF_MODE_MANUAL, 0);
+		}
+		pf_cmd c = { .type = PF_CMD_MANUAL_OUTPUT, .flag = on, .num = pct };
+		pf_strlcpy(c.str, out, sizeof c.str);
+		pf_cmdq_push(&c);
+		LOGI(TAG, "rule '%s' action: output %s %s (dur=%.0fs)", rid, out, on ? "ON" : "OFF", dur);
+		if (on && dur > 0) {
+			cJSON *off = cJSON_CreateObject();
+			cJSON_AddStringToObject(off, "type", "output");
+			cJSON_AddStringToObject(off, "output", out);
+			cJSON_AddBoolToObject(off, "state", false);
+			queue_single_action(now + dur, rid, in, off);
+		}
+		return;
+	}
+
+	if (!strcmp(type, "timer")) {
+		double secs = pf_json_num((cJSON *)act, "seconds", 600);
+		int after = (int)pf_json_num((cJSON *)act, "after", 0);
+		if (secs > 0) {
+			pf_cmd c = { .type = PF_CMD_TIMER_START, .num = secs, .aux = after };
+			pf_cmdq_push(&c);
+			LOGI(TAG, "rule '%s' action: start timer %.0fs", rid, secs);
+		}
+		return;
+	}
+
+	if (!strcmp(type, "recipe")) {
+		int rec_id = (int)pf_json_num((cJSON *)act, "recipe_id", 0);
+		if (rec_id > 0) {
+			pf_cmd c = { .type = PF_CMD_RECIPE_START, .num = rec_id };
+			pf_cmdq_push(&c);
+			LOGI(TAG, "rule '%s' action: start recipe %d", rid, rec_id);
+		}
+		return;
+	}
+}
+
+static void run_action_chain(const cJSON *actions, int start_idx, const cJSON *rule, const cJSON *status,
+                             const inst *in, const val *matched, bool renotify, bool is_test, double now)
+{
+	int n = cJSON_GetArraySize((cJSON *)actions);
+	const char *rid = pf_json_str((cJSON *)rule, "id", "custom");
+	for (int i = start_idx; i < n; i++) {
+		const cJSON *act = cJSON_GetArrayItem((cJSON *)actions, i);
+		if (!cJSON_IsObject(act)) continue;
+		const char *type = pf_json_str((cJSON *)act, "type", "notify");
+		if (!strcmp(type, "delay")) {
+			double dur = pf_json_num((cJSON *)act, "duration_s", 0);
+			if (!is_test && dur > 0 && i + 1 < n) {
+				queue_action_chain(now + dur, rid, in, actions, i + 1);
+				return;
+			}
+			continue;
+		}
+		exec_action_item(act, rule, status, in, matched, renotify, is_test, now);
+	}
+}
+
+static void drain_pending_actions(const cJSON *status, double now)
+{
+	for (;;) {
+		pending_act item = { 0 };
+		bool found = false;
+		pthread_mutex_lock(&g_mu);
+		for (int i = 0; i < MAX_PENDING_ACTIONS; i++) {
+			if (g_pending[i].used && g_pending[i].run_at <= now) {
+				item = g_pending[i];
+				memset(&g_pending[i], 0, sizeof g_pending[i]);
+				found = true;
+				break;
+			}
+		}
+		pthread_mutex_unlock(&g_mu);
+		if (!found) break;
+
+		inst in = { .domain = "grill", .name = item.inst_name, .label = item.inst_label, .obj = NULL };
+		cJSON *dummy_rule = cJSON_CreateObject();
+		cJSON_AddStringToObject(dummy_rule, "id", item.rule_id);
+		val none = v_none();
+		run_action_chain(item.actions, item.idx, dummy_rule, status, &in, &none, true, false, now);
+		cJSON_Delete(dummy_rule);
+		cJSON_Delete(item.actions);
+	}
+}
+
+static void fire_ex(const cJSON *rule, const cJSON *status, const inst *in, const val *matched, bool renotify, bool is_test, double now)
+{
+	const cJSON *actions = jget(rule, "actions");
+	if (cJSON_IsArray(actions) && cJSON_GetArraySize((cJSON *)actions) > 0) {
+		run_action_chain(actions, 0, rule, status, in, matched, renotify, is_test, now);
+		return;
+	}
+
 	char title[160], body[320];
 	render(title, sizeof title, pf_json_str((cJSON *)rule, "title", "{grill}"), status, in, matched);
 	render(body, sizeof body, pf_json_str((cJSON *)rule, "body", ""), status, in, matched);
@@ -689,24 +951,14 @@ static void fire(const cJSON *rule, const cJSON *status, const inst *in, const v
 
 	int crit = crit_of(rule);
 	unsigned sinks = sink_mask(rule);
-	if (is_ephemeral_rule(rule, crit)) {
+	if (is_ephemeral_rule(rule, crit) || is_test) {
 		pf_events_emit_ex(code, crit, sinks, title, "%s", body);
 		g_fired_total++;
 		return;
 	}
 
-	/* A rule describes a condition, so it gets a standing entry rather than a fresh line every
-	 * time it is still true. The table answers whether this is a new activation; only a new one is
-	 * worth a phone buzzing, and only a new one counts as something to announce. */
 	const char *name = pf_json_str((cJSON *)rule, "name", code);
 	bool fresh = pf_alarms_raise(key, code, name, crit, sinks, title, body);
-	/* a probe arriving at its target is the moment the cook is waiting for: the panel flashes the
-	 * probe's name until somebody acknowledges it, on the panel or the phone */
-	/* The probe is named, not its reading: what flashes is the temperature it is at while it
-	 * flashes, not the one it had when the alert fired, which went stale within the minute. */
-	/* Only the arrival flashes, not a warning that looks ahead to it: a rule about the time to the
-	 * target ("Almost There") is a heads-up for the phone, and flashing "Remove from Heat" fifteen
-	 * minutes early would be an instruction to do the wrong thing. A rule may name its own action. */
 	const cJSON *when = jget(rule, "when");
 	bool arrival = when_has_trait(when, "target") && !when_has_trait(when, "eta");
 	const cJSON *fl = jget(rule, "flash");
@@ -723,6 +975,11 @@ static void fire(const cJSON *rule, const cJSON *status, const inst *in, const v
 	g_fired_total++;
 }
 
+static void fire(const cJSON *rule, const cJSON *status, const inst *in, const val *matched, bool renotify, double now)
+{
+	fire_ex(rule, status, in, matched, renotify, false, now);
+}
+
 /* ------------------------------------------------------------------ tick */
 
 static void convert_rules_units(void);
@@ -730,6 +987,7 @@ static void convert_rules_units(void);
 void pf_rules_tick(const cJSON *status, double now)
 {
 	if (!status) return;
+	drain_pending_actions(status, now);
 	/* The rules' numbers are in the user's unit, and were only brought across to a new one when the
 	 * daemon next started: switch to Celsius and, until then, "flame-out at 50 below" meant 50 C
 	 * below and "at temperature between 180 and 230" could not be true. Looked at whenever the
@@ -785,6 +1043,9 @@ void pf_rules_tick(const cJSON *status, double now)
 		double hold = pf_json_num((cJSON *)rule, "for_s", 0);
 		double cooldown = pf_json_num((cJSON *)rule, "cooldown_s", 300);
 		double repeat = pf_json_num((cJSON *)rule, "repeat_s", 0);
+		const char *tmode = pf_json_str((cJSON *)rule, "trigger_mode", "edge");
+		bool monitor_mode = !strcasecmp(tmode, "monitor");
+		bool ignore_unavail = pf_json_bool((cJSON *)rule, "ignore_unavailable", false);
 		bool rearm_sp = pf_json_bool((cJSON *)rule, "rearm_on_setpoint", false);
 		bool rearm_mode = pf_json_bool((cJSON *)rule, "rearm_on_mode", false);
 		double cur_sp = pf_json_num((cJSON *)status, "setpoint", 0);
@@ -793,6 +1054,10 @@ void pf_rules_tick(const cJSON *status, double now)
 
 		int matches = 0;
 		for (int i = 0; i < ni; i++) {
+			if (ignore_unavail && instances[i].domain && !strcmp(instances[i].domain, "probe") &&
+			    instances[i].obj && !cJSON_IsTrue(jget(instances[i].obj, "valid"))) {
+				continue;
+			}
 			val matched = v_none();
 			/* The deadband only applies to a rule that is already reporting: it decides when the
 			 * report ends, never when it starts. */
@@ -844,15 +1109,16 @@ void pf_rules_tick(const cJSON *status, double now)
 			st->false_since = 0;
 			if (st->held_since == 0) st->held_since = now;
 			if (now - st->held_since < hold) continue;
-			bool due = st->armed || (repeat > 0 && now - st->last_fired >= repeat);
+			double eff_cd = monitor_mode ? (cooldown > 0 ? cooldown : 60) : cooldown;
+			bool due = st->armed || monitor_mode || (repeat > 0 && now - st->last_fired >= repeat);
 			if (!due) continue;
-			if (st->last_fired > 0 && now - st->last_fired < cooldown) continue;
+			if (st->last_fired > 0 && now - st->last_fired < eff_cd) continue;
 			bool renotify = !st->armed;   /* already reported; this is the repeat interval */
 			st->armed = false;
 			st->last_fired = now;
 			st->raised = true;
 			pthread_mutex_unlock(&g_mu);
-			fire(rule, status, &instances[i], &matched, renotify);
+			fire(rule, status, &instances[i], &matched, renotify, now);
 			pthread_mutex_lock(&g_mu);
 		}
 
@@ -871,15 +1137,16 @@ void pf_rules_tick(const cJSON *status, double now)
 					}
 				} else {
 					if (st->held_since == 0) st->held_since = now;
-					bool due = st->armed || (repeat > 0 && now - st->last_fired >= repeat);
-					if (now - st->held_since >= hold && due && !(st->last_fired > 0 && now - st->last_fired < cooldown)) {
+					double eff_cd = monitor_mode ? (cooldown > 0 ? cooldown : 60) : cooldown;
+					bool due = st->armed || monitor_mode || (repeat > 0 && now - st->last_fired >= repeat);
+					if (now - st->held_since >= hold && due && !(st->last_fired > 0 && now - st->last_fired < eff_cd)) {
 						bool renotify = !st->armed;
 						st->armed = false;
 						st->last_fired = now;
 						st->raised = true;
 						val none = v_none();
 						pthread_mutex_unlock(&g_mu);
-						fire(rule, status, ni > 0 ? &instances[0] : NULL, &none, renotify);
+						fire(rule, status, ni > 0 ? &instances[0] : NULL, &none, renotify, now);
 						pthread_mutex_lock(&g_mu);
 					}
 				}
@@ -934,7 +1201,7 @@ int pf_rules_test(const cJSON *rule, const cJSON *status, char *err, size_t n)
 	inst instances[MAX_INST];
 	int ni = select_instances(status, rule, instances, MAX_INST);
 	val none = v_none();
-	fire(rule, status, ni > 0 ? &instances[0] : NULL, &none, true);   /* a test always speaks */
+	fire_ex(rule, status, ni > 0 ? &instances[0] : NULL, &none, true, true, pf_now());   /* a test always speaks, never fires hardware */
 	return 0;
 }
 
@@ -948,6 +1215,7 @@ int pf_rules_test(const cJSON *rule, const cJSON *status, char *err, size_t n)
 struct trait_def { const char *domain, *trait, *type, *unit, *label; bool delta; };
 static const struct trait_def TRAIT_TABLE[] = {
 		{ "probe", "temp", "temperature", "deg", "Temperature", false }, { "probe", "target", "temperature", "deg", "Target", false },
+		{ "probe", "ambient", "temperature", "deg", "Ambient Temperature", false },
 		{ "probe", "over", "temperature", "deg", "Degrees Past Target", true }, { "probe", "eta", "duration", "s", "Time To Target", false },
 		{ "probe", "battery", "percent", "%", "Battery", false }, { "probe", "signal", "number", "bars", "Signal Bars", false },
 		{ "probe", "rssi", "number", "dBm", "Signal Strength", false }, { "probe", "connected", "bool", "", "Connected", false },
@@ -1130,6 +1398,15 @@ static void convert_node_units(cJSON *node, const char *domain, bool to_c)
 	const cJSON *tr = jget(node, "trait");
 	if (!cJSON_IsString(tr)) return;
 	const char *dom = pf_json_str((cJSON *)node, "entity", "this");
+	char dom_base[32];
+	const char *colon = strchr(dom, ':');
+	if (colon) {
+		size_t n = (size_t)(colon - dom);
+		if (n >= sizeof dom_base) n = sizeof dom_base - 1;
+		memcpy(dom_base, dom, n);
+		dom_base[n] = 0;
+		dom = dom_base;
+	}
 	const struct trait_def *d = trait_def_of(!strcmp(dom, "this") ? domain : dom, tr->valuestring);
 	if (!d || strcmp(d->type, "temperature")) return;
 
@@ -1205,6 +1482,7 @@ void pf_rules_init(void)
 {
 	pthread_mutex_lock(&g_mu);
 	memset(g_state, 0, sizeof g_state);
+	clear_pending_actions();
 	pthread_mutex_unlock(&g_mu);
 	/* Rules are being reloaded, so nothing in the table is being tracked any more. Whatever is
 	 * still true will raise itself again on the next tick. */
@@ -1215,4 +1493,9 @@ void pf_rules_init(void)
 	cJSON_Delete(rules);
 }
 
-void pf_rules_shutdown(void) {}
+void pf_rules_shutdown(void)
+{
+	pthread_mutex_lock(&g_mu);
+	clear_pending_actions();
+	pthread_mutex_unlock(&g_mu);
+}

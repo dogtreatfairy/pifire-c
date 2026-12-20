@@ -10,7 +10,7 @@
  *
  * Nothing here hardcodes what can be asked about: the daemon publishes the entity catalogue and
  * these dropdowns are built from it, so a trait added in C shows up on the next load. */
-import { el, api, degUnit, dialog, actionBtn, iconBtn, segmented } from './app.js';
+import { PF, el, api, degUnit, dialog, actionBtn, iconBtn, segmented, selectBox } from './app.js';
 import { icon } from './icons.js';
 
 /* How an operator reads in a card's header, where there is one line and the rest of the row is
@@ -434,6 +434,175 @@ export function hoistFor(node) {
     else if (secs && !k.for_s) k.for_s = secs;
   }
 }
+/* Node-RED-style duration formatter & input with Seconds / Minutes / Hours / Days. */
+const DUR_MULT = { s: 1, min: 60, hr: 3600, d: 86400 };
+const DUR_OPTS = [['s', 'Seconds'], ['min', 'Minutes'], ['hr', 'Hours'], ['d', 'Days']];
+
+export function bestDurUnit(secs) {
+  const n = Math.round(Number(secs) || 0);
+  if (n <= 0) return 'min';
+  if (n >= 86400 && n % 86400 === 0) return 'd';
+  if (n >= 3600 && n % 3600 === 0) return 'hr';
+  if (n >= 60 && n % 60 === 0) return 'min';
+  return 's';
+}
+
+export function fmtForDuration(secs) {
+  const n = Math.round(Number(secs) || 0);
+  if (n <= 0) return '';
+  if (n >= 86400 && n % 86400 === 0) { const d = n / 86400; return `for ${d} ${d === 1 ? 'day' : 'days'}`; }
+  if (n >= 3600 && n % 3600 === 0) { const h = n / 3600; return `for ${h} hr`; }
+  if (n >= 60 && n % 60 === 0) return `for ${n / 60} min`;
+  return `for ${n} sec`;
+}
+
+export function forDurationField(obj, key, onChange, { label = 'For', help = '' } = {}) {
+  const uk = `_unit_${key}`;
+  let unit = obj[uk] || bestDurUnit(obj[key]);
+  const curSecs = Math.max(0, Math.round(Number(obj[key]) || 0));
+  const initVal = curSecs > 0 ? curSecs / DUR_MULT[unit] : 0;
+
+  const numIn = el('input', {
+    type: 'text', inputmode: 'decimal', class: 'nr-dur-val',
+    value: String(initVal), placeholder: '0', 'aria-label': label,
+    onchange: (e) => {
+      const v = Math.max(0, parseFloat(e.target.value) || 0);
+      obj[key] = Math.round(v * DUR_MULT[unit]);
+      e.target.value = String(v);
+      onChange?.();
+    },
+  });
+
+  const unitSel = selectBox(DUR_OPTS, unit, (u) => {
+    unit = u;
+    obj[uk] = u;
+    const v = Math.max(0, parseFloat(numIn.value) || 0);
+    obj[key] = Math.round(v * DUR_MULT[unit]);
+    onChange?.();
+  });
+  unitSel.classList.add('nr-dur-unit');
+
+  return el('div', { class: 'field' },
+    label ? el('label', {}, label) : null,
+    el('div', { class: 'nr-for-row' }, numIn, unitSel),
+    help ? el('div', { class: 'help' }, help) : null);
+}
+
+/* Canonical Home Assistant-style vertical menu dialog (uniform across Conditions, Actions, and Pickers). */
+export function haMenuDialog(title, items) {
+  return dialog((dc) => {
+    const rows = [];
+    for (const it of items.filter(Boolean)) {
+      if (it.sep) {
+        rows.push(el('div', { class: 'ha-menu-sep' }));
+        continue;
+      }
+      rows.push(el('button', {
+        type: 'button',
+        class: `ha-menu-item${it.danger ? ' danger' : ''}${it.active ? ' active' : ''}`,
+        disabled: !!it.disabled,
+        onclick: () => { dc(); it.action?.(); },
+      },
+        it.icon ? icon(it.icon, 'ic ha-menu-ic') : null,
+        el('span', { class: 'ha-menu-lbl' },
+          el('span', { class: 'ha-menu-main' }, it.label),
+          it.sub ? el('span', { class: 'ha-menu-sub' }, it.sub) : null),
+        it.active ? icon('check', 'ic nr-ent-chk') : null));
+    }
+    return el('div', { class: 'ha-menu-sheet' },
+      title ? el('div', { class: 'ha-menu-title' }, title) : null,
+      el('div', { class: 'ha-menu-list' }, ...rows),
+      el('button', { class: 'btn ghost block', type: 'button', onclick: () => dc() }, 'Cancel'));
+  });
+}
+
+/* Node-RED-style searchable Entity Picker: one unified list (Categories A-Z -> divider -> Individual Entities A-Z). */
+export function entityPickerField(currentId, items, onSelect, { label = 'Entity', placeholder = 'Select entity…' } = {}) {
+  const cur = items.find((x) => x.id === currentId) || items[0];
+  const byName = (a, b) => String(a.label || '').localeCompare(String(b.label || ''), undefined, { sensitivity: 'base', numeric: true });
+  const openPicker = () => dialog((dc) => {
+    let q = '';
+    const listBox = el('div', { class: 'ha-menu-list nr-ent-list' });
+    const searchIn = el('input', {
+      type: 'search', class: 'nr-ent-search', placeholder: 'Search categories, probes, grill, outputs…',
+      oninput: (e) => { q = e.target.value.trim().toLowerCase(); drawList(); },
+    });
+
+    const drawList = () => {
+      listBox.innerHTML = '';
+      const filtered = items.filter((it) => {
+        if (!q) return true;
+        return `${it.label} ${it.sub || ''} ${it.pill || ''} ${it.section || ''}`.toLowerCase().includes(q);
+      });
+      const cats = filtered.filter((x) => x.section === 'category').sort(byName);
+      const inds = filtered.filter((x) => x.section !== 'category').sort(byName);
+
+      const appendRows = (arr) => {
+        for (const it of arr) {
+          const active = it.id === currentId;
+          listBox.append(el('button', {
+            type: 'button',
+            class: `ha-menu-item nr-ent-item${active ? ' active' : ''}`,
+            onclick: () => { dc(); onSelect(it); },
+          },
+            icon(it.icon || 'activity', 'ic ha-menu-ic'),
+            el('span', { class: 'ha-menu-lbl' },
+              el('span', { class: 'ha-menu-main' }, it.label),
+              it.sub ? el('span', { class: 'ha-menu-sub' }, it.sub) : null),
+            active ? icon('check', 'ic nr-ent-chk') : null));
+        }
+      };
+
+      appendRows(cats);
+      if (cats.length && inds.length) listBox.append(el('div', { class: 'ha-menu-sep' }));
+      appendRows(inds);
+      if (!filtered.length) {
+        listBox.append(el('p', { class: 'help', style: 'padding:14px 12px;text-align:center;margin:0' }, 'No matching entities.'));
+      }
+    };
+    drawList();
+    setTimeout(() => searchIn.focus(), 40);
+
+    return el('div', { class: 'ha-menu-sheet nr-ent-sheet' },
+      el('div', { class: 'ha-menu-title' }, 'Select Entity'),
+      el('div', { class: 'nr-ent-search-wrap' }, icon('search', 'ic nr-search-ic'), searchIn),
+      listBox,
+      el('button', { class: 'btn ghost block', type: 'button', onclick: () => dc() }, 'Cancel'));
+  });
+
+  const btn = el('button', {
+    type: 'button', class: 'nr-ent-btn', onclick: openPicker,
+  },
+    icon(cur?.icon || 'activity', 'ic nr-ent-btn-ic'),
+    el('span', { class: 'nr-ent-btn-txt' },
+      el('span', { class: 'nr-ent-btn-lbl' }, cur?.label || placeholder),
+      cur?.section === 'individual' ? el('span', { class: 'ha-entity-pill' }, 'Entity') : null),
+    icon('chevron-down', 'ic nr-ent-btn-chev'));
+
+  return el('div', { class: 'field' },
+    label ? el('label', {}, label) : null,
+    btn);
+}
+
+/* Build live list of probes + outputs from status or entity catalogue. */
+export function liveProbes() {
+  const fromStatus = (PF.status?.probes || []).filter((p) => !p.companion);
+  if (fromStatus.length) {
+    return fromStatus.map((p) => ({
+      label: p.label || p.name,
+      name: p.name || p.label,
+      role: p.role || 'Food',
+      wireless: !!p.wireless,
+    }));
+  }
+  return (domainOf('probe')?.instances || []).map((p) => ({
+    label: p.label || p.name,
+    name: p.name || p.label,
+    role: p.role || 'Food',
+    wireless: !!p.wireless,
+  }));
+}
+
 export { traitIcon, condIcon, OP_LABEL, OP_SYM, fmtSecs, GROUP_OPS, titleCase, isGroup, listOp, forLabel, describeNode,
          catalogue, domainOf, traitsOf, traitDef, traitLabel, conditionRow, forField, addKind, condNode };
 /* The raw catalogue, for the few places that need more of it than the helpers expose. */

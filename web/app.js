@@ -1193,16 +1193,36 @@ function paintNet() {
     wifi.replaceChildren(el('span', { class: 'sig-off', 'aria-label': 'Disconnected' },
       bars(4, 'wifi'),
       el('span', { class: 'sig-x', 'aria-hidden': 'true' }, '×')));
-  } else if (net.hotspot) {
-    wifi.className = 'tb-ind warn'; wifi.title = `Setup hotspot: ${net.ssid || ''}`;
-    wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'AP'));
+    return;
+  }
+  const ts = overTailscale(net);
+  const cf = !ts && overCloudflare(net);
+  const routeBadge = ts
+    ? el('span', { class: 'sig-ts-ic', title: 'Tailscale' }, brandIcon('tailscale'))
+    : cf
+      ? el('span', { class: 'sig-ts-ic', title: 'Cloudflare' }, brandIcon('cloudflare-mono'))
+      : null;
+  const routePrefix = ts ? 'Tailscale · ' : cf ? 'Cloudflare · ' : '';
+
+  if (net.hotspot) {
+    wifi.className = `tb-ind warn${routeBadge ? ' has-route' : ''}`;
+    wifi.title = `${routePrefix}Setup hotspot: ${net.ssid || ''}`;
+    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge, el('span', { class: 'tb-tag' }, 'AP')));
   } else if (net.signal > 0) {
-    wifi.className = 'tb-ind'; wifi.title = `${net.ssid || 'Wi-Fi'} · ${net.signal}%`;
-    wifi.replaceChildren(bars(wifiBars(net.signal), 'wifi'));
+    wifi.className = `tb-ind${routeBadge ? ' has-route' : ''}`;
+    wifi.title = `${routePrefix}${net.ssid || 'Wi-Fi'} · ${net.signal}%`;
+    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge, bars(wifiBars(net.signal), 'wifi')));
   } else if (net.ip) {
-    wifi.className = 'tb-ind'; wifi.title = `Wired · ${net.ip}`;
-    wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'LAN'));
-  } else wifi.hidden = true;
+    wifi.className = `tb-ind${routeBadge ? ' has-route' : ''}`;
+    wifi.title = `${routePrefix}Wired · ${net.ip}`;
+    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge, el('span', { class: 'tb-tag' }, 'LAN')));
+  } else if (routeBadge) {
+    wifi.className = 'tb-ind has-route';
+    wifi.title = ts ? 'Connected via Tailscale' : 'Connected via Cloudflare';
+    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge));
+  } else {
+    wifi.hidden = true;
+  }
 }
 
 /* A drop-down hung under the header, anchored to one of the indicators beside it.
@@ -1277,7 +1297,17 @@ function timerPanel() {
         el('div', { class: 'tp-name' }, `${r.name} \u00b7 step ${(r.step ?? 0) + 1} of ${r.nsteps || 0}`),
         el('div', { class: 'tp-time' }, fmtDur(r.remaining_s)))));
   }
-  if (!rows.length) rows.push(el('div', { class: 'muted', style: 'padding:6px 2px' }, 'No Active Timers'));
+  if (!t.running) {
+    rows.push(el('button', {
+      class: 'btn primary block', type: 'button', style: 'margin-top:4px',
+      onclick: async () => {
+        closePanel();
+        const { timerDialog } = await import('./pages/cook.js');
+        const res = await timerDialog();
+        if (res) { cmd({ cmd: 'timer', op: 'start', ...res }); toast('Timer started'); }
+      },
+    }, iconEl('timer'), 'Start Timer'));
+  }
   return el('div', { class: 'tp' }, ...rows);
 }
 const iconEl = (name) => { const w = el('span', { class: 'ic' }); import('./icons.js').then((m) => w.append(m.icon(name))); return w; };
@@ -1288,14 +1318,26 @@ function paintTimer(s) {
   lastTimer = s.timer || null;
   lastRecipe = s.recipe || null;
   const running = !!(lastTimer?.running) || !!(lastRecipe?.active && lastRecipe.remaining_s > 0);
-  btn.hidden = !running;
-  if (!running) { if (openPanel?.btn === btn) closePanel(); return; }
+  btn.hidden = false;
+  if (!running) {
+    if (openPanel?.btn === btn) closePanel();
+    btn.className = 'tb-ind tb-timer idle';
+    btn.title = 'Start Timer';
+    btn.setAttribute('aria-label', 'Start Timer');
+    if (btn.dataset.txt !== '') {
+      btn.dataset.txt = '';
+      btn.replaceChildren(iconEl('timer'));
+    }
+    return;
+  }
   /* Whichever is closest to going off is what the header shows, because that is the one about to
      need an answer. */
   const cands = [lastTimer?.running ? lastTimer.remaining : null,
                  lastRecipe?.active && lastRecipe.remaining_s > 0 ? lastRecipe.remaining_s : null].filter((v) => v != null);
   const soonest = Math.min(...cands);
   btn.className = `tb-ind tb-timer${lastTimer?.running && lastTimer.paused && cands.length === 1 ? ' paused' : ''}`;
+  btn.title = 'Running Timer';
+  btn.setAttribute('aria-label', 'Running Timers');
   const txt = fmtDur(soonest);
   if (btn.dataset.txt !== txt) {
     btn.dataset.txt = txt;
@@ -1399,7 +1441,16 @@ setTimeout(fitViewport, 500);
   document.getElementById('bell')?.addEventListener('click', openNotifications);
   document.getElementById('ind-screen')?.addEventListener('click', openGrillScreen);
   document.getElementById('nav-brand')?.addEventListener('click', () => { location.hash = '#/home'; });
-  document.getElementById('ind-timer')?.addEventListener('click', (e) => headerPanel(e.currentTarget, timerPanel));
+  document.getElementById('ind-timer')?.addEventListener('click', async (e) => {
+    const running = !!(lastTimer?.running) || !!(lastRecipe?.active && lastRecipe.remaining_s > 0);
+    if (!running) {
+      const { timerDialog } = await import('./pages/cook.js');
+      const res = await timerDialog();
+      if (res) { cmd({ cmd: 'timer', op: 'start', ...res }); toast('Timer started'); }
+      return;
+    }
+    headerPanel(e.currentTarget, timerPanel);
+  });
   setTimeout(installHint, 2500);
   refreshAlarms();
   document.addEventListener('click', requestAlertPermission, { once: true });
