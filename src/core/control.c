@@ -734,9 +734,20 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 		break;
 	}
 	case PF_CMD_LID_TOGGLE:
-		if (c->mode == PF_MODE_HOLD) {
-			if (c->lid_open) { c->lid_open = false; fan_on(c, c->duty_cycle); }
-			else { c->lid_open = true; c->lid_open_until = now + c->cfg.lid_pause_s; c->lid_low_c = c->pit_c; pf_outputs_set(PF_OUT_AUGER, false); fan_on(c, c->duty_cycle); pf_cycle_stop(&c->cycle); c->target_reached = false; }
+		if (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE) {
+			bool want = cmd->aux > 0 ? true : cmd->aux < 0 ? false : !c->lid_open;
+			if (!want && c->lid_open) {
+				c->lid_open = false;
+				fan_on(c, c->duty_cycle);
+			} else if (want && !c->lid_open) {
+				c->lid_open = true;
+				c->lid_open_until = now + c->cfg.lid_pause_s;
+				c->lid_low_c = c->pit_c;
+				pf_outputs_set(PF_OUT_AUGER, false);
+				fan_on(c, c->duty_cycle);
+				pf_cycle_stop(&c->cycle);
+				c->target_reached = false;
+			}
 		}
 		break;
 	case PF_CMD_PRIME:
@@ -948,15 +959,35 @@ static cJSON *step_facts(pf_control *c, double now, bool as_if_answered)
 	cJSON_AddStringToObject(o, "mode", pf_mode_name(c->mode));
 	cJSON_AddNumberToObject(o, "setpoint", c->setpoint_c);
 	cJSON_AddBoolToObject(o, "lid_open", c->lid_open);
+	cJSON_AddBoolToObject(o, "lid_recovering", c->lid_recovering);
+	cJSON_AddBoolToObject(o, "target_reached", c->target_reached);
+	cJSON_AddBoolToObject(o, "s_plus", c->s_plus);
 	cJSON_AddNumberToObject(o, "cook_elapsed", c->cook_start_wall > 0 ? pf_wall() - c->cook_start_wall : 0);
 	cJSON_AddNumberToObject(o, "aiming_s", now - c->aim_since);
-	/* the pit, where the grill traits look for it */
+	{
+		cJSON *tmr = cJSON_AddObjectToObject(o, "timer");
+		cJSON_AddBoolToObject(tmr, "running", c->notify.timer.running);
+		cJSON_AddBoolToObject(tmr, "paused", c->notify.timer.paused);
+		double rem = c->notify.timer.running
+			? (c->notify.timer.paused ? c->notify.timer.remaining : fmax(0.0, c->notify.timer.end_t - now))
+			: 0;
+		cJSON_AddNumberToObject(tmr, "remaining", rem);
+	}
+	/* All active probes so recipes can evaluate individual probe or category states via rules.c */
 	cJSON *probes = cJSON_AddArrayToObject(o, "probes");
-	int pi = c->sensors.primary;
-	if (pi >= 0 && pi < c->sensors.n && c->sensors.p[pi].valid) {
+	for (int i = 0; i < c->sensors.n; i++) {
+		const pf_probe_reading *p = &c->sensors.p[i];
+		if (!p->enabled) continue;
 		cJSON *pp = cJSON_CreateObject();
-		cJSON_AddStringToObject(pp, "role", "Primary");
-		cJSON_AddNumberToObject(pp, "temp", c->sensors.p[pi].temp_c);
+		cJSON_AddStringToObject(pp, "label", p->label);
+		cJSON_AddStringToObject(pp, "name", p->name);
+		cJSON_AddStringToObject(pp, "role", p->role == PF_PROBE_PRIMARY ? "Primary" : p->role == PF_PROBE_AUX ? "Aux" : "Food");
+		cJSON_AddBoolToObject(pp, "enabled", p->enabled);
+		cJSON_AddBoolToObject(pp, "valid", p->valid);
+		cJSON_AddBoolToObject(pp, "in_use", p->in_use);
+		cJSON_AddBoolToObject(pp, "wireless", p->wireless);
+		if (p->valid) cJSON_AddNumberToObject(pp, "temp", p->temp_c);
+		if (p->target_c > 0) cJSON_AddNumberToObject(pp, "target", p->target_c);
 		cJSON_AddItemToArray(probes, pp);
 	}
 	food_stats f = food_numbers(c);

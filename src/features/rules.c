@@ -70,6 +70,10 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 			domain = "output";
 			out_name = entity + 7;
 			o = NULL;
+		} else if (!strncmp(entity, "sensor:", 7)) {
+			domain = "sensor";
+			out_name = entity + 7;
+			o = NULL;
 		} else if (!strcmp(entity, "probe") && in && in->domain && !strcmp(in->domain, "probe") && in->obj) {
 			/* Keep inline per-probe reference! Probe 1's conditions strictly inspect Probe 1. */
 			domain = "probe";
@@ -145,12 +149,28 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		return v_none();
 	}
 
+	if (!strcmp(domain, "sensor")) {
+		const char *sn = (out_name && *out_name && strcmp(out_name, "auger")) ? out_name : "lid";
+		char key[48];
+		snprintf(key, sizeof key, "sensors.%.24s", sn);
+		const cJSON *v = pf_json_path((cJSON *)status, key);
+		if (!v) {
+			snprintf(key, sizeof key, "inputs.%.24s", sn);
+			v = pf_json_path((cJSON *)status, key);
+		}
+		if (!v && !strcasecmp(sn, "lid")) v = jget(status, "lid_open");
+		if (cJSON_IsBool(v)) return v_bool(cJSON_IsTrue(v));
+		if (cJSON_IsNumber(v)) return v_bool(v->valuedouble != 0);
+		return v_none();
+	}
+
 	/* everything else lives at a fixed path in the status */
 	static const struct { const char *domain, *trait, *path; } MAP[] = {
 		{ "grill", "mode", "mode" }, { "grill", "temp", NULL }, { "grill", "over", NULL }, { "grill", "within", NULL }, { "grill", "setpoint", "setpoint" },
 		{ "grill", "target_reached", "target_reached" },
 		{ "grill", "error", "safety.error_code" }, { "grill", "cook_elapsed", "cook_elapsed" },
 		{ "grill", "mode_remaining", "timers.mode_remaining" }, { "grill", "lid_open", "lid_open" },
+		{ "grill", "lid_recovering", "lid_recovering" }, { "grill", "smoke_plus", "s_plus" },
 		{ "grill", "hopper", "hopper_pct" },
 		/* seconds since the grill was last given a new mode or set point: a pit short of its
 		 * target is ordinary while it climbs, and only worth reporting once it has had time */
@@ -169,6 +189,9 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		{ "system", "restarted", "restarted.active" }, { "system", "restart_reason", "restarted.reason" },
 		{ "system", "restart_resuming", "restarted.resuming" },
 		{ "timer", "remaining", "timer.remaining" }, { "timer", "running", "timer.running" },
+		{ "timer", "paused", "timer.paused" },
+		{ "recipe", "active", "recipe.active" }, { "recipe", "waiting", "recipe.waiting" },
+		{ "recipe", "step", "recipe.step" }, { "recipe", "remaining", "recipe.remaining_s" },
 		/* A recipe step, asked about while it is running. These only exist inside the facts a step
 		 * is evaluated against, which is why they are not in the status the UI receives. */
 		{ "step", "elapsed", "step.elapsed" },
@@ -385,10 +408,20 @@ static bool compare(const val *a, const char *op, const val *b, const val *b2, d
 #define MAX_NODE_TIMERS PF_RULES_NODE_TIMERS
 typedef pf_rules_node_timer node_timer;
 
+typedef struct {
+	uint32_t path;
+	uint8_t vt;
+	bool b;
+	double num;
+	char str[24];
+	bool init;
+} node_prev;
+
 typedef struct rstate_s {
 	bool used;
 	char rule[40], inst[40];
 	node_timer timers[MAX_NODE_TIMERS];
+	node_prev prev[MAX_NODE_TIMERS];
 	double held_since;    /* when the condition first became true, 0 = not true */
 	double false_since;   /* when it went false, for the delay before it is declared over */
 	double last_fired;
@@ -405,7 +438,54 @@ typedef struct {
 	double db;
 	double now;
 	node_timer *timers;    /* where the per-condition clocks live; NULL while previewing */
+	node_prev *prev;       /* previous values per node for edge/transition operators */
 } evalctx;
+
+static bool eval_transition(evalctx *cx, uint32_t path, const char *op, const val *a)
+{
+	if (!cx->prev) return false;
+	node_prev *p = NULL, *spare = NULL;
+	for (int i = 0; i < MAX_NODE_TIMERS; i++) {
+		if (cx->prev[i].path == path) { p = &cx->prev[i]; break; }
+		if (!spare && cx->prev[i].path == 0) spare = &cx->prev[i];
+	}
+	if (!p) p = spare;
+	if (!p) return false;
+	p->path = path;
+
+	bool result = false;
+	if (p->init) {
+		if (!strcmp(op, "changed")) {
+			if (p->vt != (uint8_t)a->t) result = true;
+			else if (a->t == VT_BOOL) result = (p->b != a->b);
+			else if (a->t == VT_NUM) result = fabs(p->num - a->num) > 0.05;
+			else if (a->t == VT_STR) result = strcasecmp(p->str, a->str ? a->str : "") != 0;
+		} else if (!strcmp(op, "became_on") || !strcmp(op, "connects")) {
+			bool was = (p->vt == VT_BOOL && p->b);
+			bool cur = (a->t == VT_BOOL && a->b);
+			result = !was && cur;
+		} else if (!strcmp(op, "became_off") || !strcmp(op, "disconnects")) {
+			bool was = (p->vt == VT_BOOL && p->b);
+			bool cur = (a->t == VT_BOOL && a->b);
+			result = was && !cur;
+		} else if (!strcmp(op, "new_target")) {
+			double prev_n = (p->vt == VT_NUM) ? p->num : 0;
+			double cur_n = (a->t == VT_NUM) ? a->num : 0;
+			result = cur_n > 0 && fabs(cur_n - prev_n) > 0.05;
+		} else if (!strcmp(op, "target_cleared")) {
+			double prev_n = (p->vt == VT_NUM) ? p->num : 0;
+			double cur_n = (a->t == VT_NUM) ? a->num : 0;
+			result = prev_n > 0 && cur_n <= 0;
+		}
+	}
+
+	p->init = true;
+	p->vt = (uint8_t)a->t;
+	p->b = a->b;
+	p->num = a->num;
+	pf_strlcpy(p->str, (a->t == VT_STR && a->str) ? a->str : "", sizeof p->str);
+	return result;
+}
 
 /* Has this node been true long enough? A node with no time of its own is answered at once.
  *
@@ -464,6 +544,14 @@ static bool eval_node_inner(evalctx *cx, const cJSON *node, val *matched, uint32
 	val a = trait_of(status, in, pf_json_str((cJSON *)node, "entity", "this"), tr->valuestring);
 	const char *op = pf_json_str((cJSON *)node, "op", "==");
 
+	if (!strcmp(op, "changed") || !strcmp(op, "became_on") || !strcmp(op, "connects") ||
+	    !strcmp(op, "became_off") || !strcmp(op, "disconnects") ||
+	    !strcmp(op, "new_target") || !strcmp(op, "target_cleared")) {
+		bool r = eval_transition(cx, path, op, &a);
+		if (r && matched && matched->t == VT_NONE) *matched = a;
+		return r;
+	}
+
 	/* Membership. "The mode is Hold or Smoke" is one thought and reads badly as a nested group of
 	 * two comparisons, so it is one row with a list on the right. */
 	if (!strcmp(op, "is_one_of") || !strcmp(op, "is_none_of")) {
@@ -499,7 +587,8 @@ static bool eval_path(evalctx *cx, const cJSON *node, val *matched, uint32_t pat
 static bool eval_node_at(const cJSON *status, const inst *in, const cJSON *node, val *matched,
                          double db, rstate *st, double now)
 {
-	evalctx cx = { .status = status, .in = in, .db = db, .now = now, .timers = st ? st->timers : NULL };
+	evalctx cx = { .status = status, .in = in, .db = db, .now = now,
+	               .timers = st ? st->timers : NULL, .prev = st ? st->prev : NULL };
 	return eval_path(&cx, node, matched, 1u);
 }
 
@@ -884,6 +973,32 @@ static void exec_action_item(const cJSON *act, const cJSON *rule, const cJSON *s
 		}
 		return;
 	}
+
+	if (!strcmp(type, "lid")) {
+		bool open = pf_json_bool((cJSON *)act, "state", true);
+		pf_cmd c = { .type = PF_CMD_LID_TOGGLE, .aux = open ? 1 : -1 };
+		pf_cmdq_push(&c);
+		LOGI(TAG, "rule '%s' action: lid %s", rid, open ? "OPEN" : "CANCEL");
+		return;
+	}
+
+	if (!strcmp(type, "recipe_step")) {
+		const char *op = pf_json_str((cJSON *)act, "op", "next");
+		pf_cmd_type ct = !strcmp(op, "skip") ? PF_CMD_RECIPE_SKIP
+		               : !strcmp(op, "back") ? PF_CMD_RECIPE_BACK
+		               : !strcmp(op, "stop") ? PF_CMD_RECIPE_STOP : PF_CMD_RECIPE_NEXT;
+		pf_cmd_simple(ct);
+		LOGI(TAG, "rule '%s' action: recipe_step %s", rid, op);
+		return;
+	}
+
+	if (!strcmp(type, "smoke_plus")) {
+		bool en = pf_json_bool((cJSON *)act, "enabled", true);
+		pf_cmd c = { .type = PF_CMD_SMOKE_PLUS, .flag = en };
+		pf_cmdq_push(&c);
+		LOGI(TAG, "rule '%s' action: smoke_plus %s", rid, en ? "ON" : "OFF");
+		return;
+	}
 }
 
 static void run_action_chain(const cJSON *actions, int start_idx, const cJSON *rule, const cJSON *status,
@@ -1051,6 +1166,10 @@ void pf_rules_tick(const cJSON *status, double now)
 		double cur_sp = pf_json_num((cJSON *)status, "setpoint", 0);
 		const char *cur_mode = pf_json_str((cJSON *)status, "mode", "");
 		const cJSON *when = jget(rule, "when");
+		const cJSON *trigger = jget(rule, "trigger");
+		const cJSON *triggers = jget(rule, "triggers");
+		bool has_triggers = cJSON_IsArray(triggers) && cJSON_GetArraySize((cJSON *)triggers) > 0;
+		bool has_when_conds = when && (!cJSON_IsArray(jget(when, "conditions")) || cJSON_GetArraySize((cJSON *)jget(when, "conditions")) > 0);
 
 		int matches = 0;
 		for (int i = 0; i < ni; i++) {
@@ -1062,6 +1181,25 @@ void pf_rules_tick(const cJSON *status, double now)
 			/* The deadband only applies to a rule that is already reporting: it decides when the
 			 * report ends, never when it starts. */
 			rstate *pre = state_for(id, instances[i].label);
+			if (pre && trigger) {
+				val tm = v_none();
+				evalctx tcx = { .status = status, .in = &instances[i], .db = 0, .now = now,
+				                .timers = pre->timers, .prev = pre->prev };
+				if (eval_path(&tcx, trigger, &tm, 0x55u)) {
+					if (pre->raised) {
+						char k[96];
+						rule_key(k, sizeof k, rule, &instances[i]);
+						pf_alarms_clear(k);
+						pre->raised = false;
+					}
+					pre->armed = true;
+					pre->held_since = 0;
+					pre->last_fired = 0;
+					/* Clear condition hold timers (paths starting from 1u) while keeping trigger history */
+					for (int ti = 0; ti < MAX_NODE_TIMERS; ti++)
+						if (pre->timers[ti].path != 0 && pre->timers[ti].path < 0x55u) pre->timers[ti].since = 0;
+				}
+			}
 			if (pre && rearm_sp && cur_sp > 0) {
 				if (pre->last_sp > 0 && fabs(cur_sp - pre->last_sp) > 0.5) {
 					pre->armed = true;
@@ -1081,7 +1219,23 @@ void pf_rules_tick(const cJSON *status, double now)
 				pf_strlcpy(pre->last_mode, cur_mode, sizeof pre->last_mode);
 			}
 			double db = (pre && pre->raised) ? pf_json_num((cJSON *)rule, "deadband", 0) : 0;
-			bool ok = when ? eval_node_at(status, &instances[i], when, &matched, db, pre, now) : false;
+			bool ok = false;
+			if (has_triggers) {
+				/* Home Assistant model: ANY trigger in triggers[] fires the automation,
+				 * guarded by optional when (And if) conditions. */
+				bool trig_ok = false;
+				evalctx tcx = { .status = status, .in = &instances[i], .db = db, .now = now,
+				                .timers = pre ? pre->timers : NULL, .prev = pre ? pre->prev : NULL };
+				const cJSON *tk;
+				int ti = 0;
+				cJSON_ArrayForEach(tk, triggers) {
+					if (eval_path(&tcx, tk, &matched, 0x100u + (uint32_t)(++ti))) trig_ok = true;
+				}
+				bool cond_ok = !has_when_conds || eval_node_at(status, &instances[i], when, &matched, db, pre, now);
+				ok = trig_ok && cond_ok;
+			} else {
+				ok = when ? eval_node_at(status, &instances[i], when, &matched, db, pre, now) : false;
+			}
 			if (every) { matches += ok ? 1 : 0; continue; }
 
 			rstate *st = pre;
@@ -1169,13 +1323,26 @@ void pf_rules_preview(const cJSON *rule, const cJSON *status, char *title, size_
 	int ni = select_instances(status, rule, instances, MAX_INST);
 	if (selected) *selected = ni;
 	const cJSON *when = jget(rule, "when");
+	const cJSON *triggers = jget(rule, "triggers");
+	bool has_triggers = cJSON_IsArray(triggers) && cJSON_GetArraySize((cJSON *)triggers) > 0;
+	bool has_when_conds = when && (!cJSON_IsArray(jget(when, "conditions")) || cJSON_GetArraySize((cJSON *)jget(when, "conditions")) > 0);
 
 	/* prefer an instance that actually matches, so the preview shows what would really be sent */
 	int show = ni > 0 ? 0 : -1;
 	val matched = v_none();
 	for (int i = 0; i < ni; i++) {
 		val m = v_none();
-		if (when && eval_node(status, &instances[i], when, &m, 0)) {
+		bool ok = false;
+		if (has_triggers) {
+			const cJSON *tk;
+			bool trig_ok = false;
+			cJSON_ArrayForEach(tk, triggers) if (eval_node(status, &instances[i], tk, &m, 0)) trig_ok = true;
+			bool cond_ok = !has_when_conds || eval_node(status, &instances[i], when, &m, 0);
+			ok = trig_ok && cond_ok;
+		} else {
+			ok = when && eval_node(status, &instances[i], when, &m, 0);
+		}
+		if (ok) {
 			if (matching) (*matching)++;
 			if (show <= 0 || matched.t == VT_NONE) { show = i; matched = m; }
 		}
@@ -1234,9 +1401,14 @@ static const struct trait_def TRAIT_TABLE[] = {
 		 * is ordinary while it climbs; this is what separates climbing from not getting there. */
 		{ "grill", "aiming_s", "duration", "s", "Time Since Mode Or Target Changed", false },
 		{ "grill", "lid_open", "bool", "", "Lid Open", false },
+		{ "grill", "lid_recovering", "bool", "", "Lid Recovering", false },
+		{ "grill", "smoke_plus", "bool", "", "Smoke+", false },
 		{ "grill", "heating", "bool", "", "Heating To Working Temperature", false },
 		{ "grill", "heating_to", "string", "", "Heating Text", false },
 		{ "output", "state", "bool", "", "State", false }, { "output", "percent", "percent", "%", "Fan Percent", false },
+		{ "sensor", "state", "bool", "", "Sensor State", false },
+		{ "recipe", "active", "bool", "", "Recipe Running", false }, { "recipe", "waiting", "bool", "", "Recipe Waiting", false },
+		{ "recipe", "step", "number", "", "Recipe Step", false }, { "recipe", "remaining", "duration", "s", "Step Time Remaining", false },
 		{ "hopper", "level", "percent", "%", "Hopper Level", false },
 		{ "controller", "duty", "number", "", "Auger Duty", false }, { "controller", "feedforward", "number", "", "Feed Forward", false },
 		{ "weather", "temp", "temperature", "deg", "Outdoor Temperature", false }, { "weather", "wind", "number", "km/h", "Wind", false },
@@ -1254,6 +1426,7 @@ static const struct trait_def TRAIT_TABLE[] = {
 		{ "system", "restarted", "bool", "", "Grill Restarted", false },
 		{ "system", "restart_reason", "string", "", "Restart Reason", false },
 		{ "timer", "remaining", "duration", "s", "Time Remaining", false }, { "timer", "running", "bool", "", "Timer Running", false },
+		{ "timer", "paused", "bool", "", "Timer Paused", false },
 		/* What a recipe step can be asked about. The food probes are given as the hottest and the
 		 * coolest of the ones in this cook, so "any of them has got there" and "all of them have"
 		 * are each one row rather than a group that has to know how many probes are in the meat.
@@ -1296,7 +1469,7 @@ cJSON *pf_rules_catalogue_json(const cJSON *status)
 
 	cJSON *o = cJSON_CreateObject();
 	cJSON *domains = cJSON_AddArrayToObject(o, "domains");
-	static const char *const DOMS[] = { "step", "probe", "grill", "output", "hopper", "controller", "weather", "system", "timer" };
+	static const char *const DOMS[] = { "step", "probe", "grill", "output", "sensor", "recipe", "hopper", "controller", "weather", "system", "timer" };
 	for (size_t d = 0; d < sizeof DOMS / sizeof DOMS[0]; d++) {
 		cJSON *dj = cJSON_CreateObject();
 		cJSON_AddStringToObject(dj, "id", DOMS[d]);
@@ -1353,7 +1526,7 @@ cJSON *pf_rules_catalogue_json(const cJSON *status)
 	cJSON *tk = cJSON_AddArrayToObject(o, "tokens");
 	for (int i = 0; TOKENS[i]; i++) cJSON_AddItemToArray(tk, cJSON_CreateString(TOKENS[i]));
 	cJSON *md = cJSON_AddArrayToObject(o, "modes");
-	for (const char *const *m = (const char *const[]){ "Stop", "Monitor", "Startup", "Relight", "Smoke",
+	for (const char *const *m = (const char *const[]){ "Stop", "Monitor", "Prime", "Startup", "Relight", "Smoke",
 	     "Hold", "Shutdown", "Manual", "Error", NULL }; *m; m++)
 		cJSON_AddItemToArray(md, cJSON_CreateString(*m));
 	cJSON *lv = cJSON_AddArrayToObject(o, "levels");
@@ -1451,6 +1624,13 @@ static void convert_rules_units(void)
 			const char *dom = pf_json_str(r, "select.domain", "grill");
 			cJSON *when = (cJSON *)jget(r, "when");
 			if (when) convert_node_units(when, dom, to_c);
+			cJSON *trig = (cJSON *)jget(r, "trigger");
+			if (trig) convert_node_units(trig, dom, to_c);
+			cJSON *trigs = (cJSON *)jget(r, "triggers");
+			if (cJSON_IsArray(trigs)) {
+				cJSON *tk;
+				cJSON_ArrayForEach(tk, trigs) convert_node_units(tk, dom, to_c);
+			}
 			cJSON *db = (cJSON *)jget(r, "deadband");
 			/* a deadband is in whatever the rule measures: only a rule about temperatures has one in
 			 * degrees. The hopper's five percent was being scaled to 2.78. */

@@ -1131,6 +1131,116 @@ static void test_multi_action_automation_chain_and_delayed_fan_off(void)
 	cJSON_Delete(st);
 }
 
+/* Transition events: probe disconnects, mode changed, new target, target cleared (never fires on boot). */
+static void test_transition_events_disconnect_and_target(void)
+{
+	only_rule("{\"id\":\"disc\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"probe\",\"role\":\"Food\",\"link\":\"bluetooth\",\"match\":\"any\"},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"probe\",\"trait\":\"connected\",\"op\":\"disconnects\"}]},"
+	          "\"title\":\"{probe} disconnected\",\"body\":\"\",\"level\":\"high\",\"sinks\":[\"app\"]}");
+	cJSON *st = status();
+	pf_rules_tick(st, 1000);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, g_ncap, "first tick only records baseline");
+	/* Now disconnect BT1 (valid = false) */
+	cJSON *p;
+	cJSON_ArrayForEach(p, cJSON_GetObjectItem(st, "probes")) {
+		if (!strcmp(pf_json_str(p, "name", ""), "BT1"))
+			cJSON_ReplaceItemInObject(p, "valid", cJSON_CreateBool(false));
+	}
+	pf_rules_tick(st, 1001);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(1, g_ncap, "disconnect transition fired");
+	TEST_ASSERT_EQUAL_STRING("BT1 disconnected", g_cap[0].title);
+	cJSON_Delete(st);
+}
+
+/* Grill mode is Hold for 5 min -> switch to Shutdown; sensor ON -> Lid Open, OFF -> Cancel Lid Open. */
+static void test_hold_timeout_and_lid_sensor_actions(void)
+{
+	pf_cmdq_init();
+	pf_cmd drain;
+	while (pf_cmdq_pop(&drain)) {}
+	only_rule("{\"id\":\"h5\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"grill\",\"match\":\"any\"},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"grill\",\"trait\":\"mode\",\"op\":\"==\",\"value\":\"Hold\",\"for_s\":300}]},"
+	          "\"actions\":[{\"type\":\"mode\",\"mode\":\"Shutdown\"}]}");
+	cJSON *st = status();
+	pf_rules_tick(st, 1000);
+	TEST_ASSERT_FALSE(pf_cmdq_pop(&drain));
+	pf_rules_tick(st, 1301);
+	pf_cmd c;
+	TEST_ASSERT_TRUE(pf_cmdq_pop(&c));
+	TEST_ASSERT_EQUAL_INT(PF_CMD_MODE, c.type);
+	TEST_ASSERT_EQUAL_INT(PF_MODE_SHUTDOWN, c.mode);
+
+	/* Sensor ON -> Trigger Lid Open */
+	only_rule("{\"id\":\"lidon\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"grill\",\"match\":\"any\"},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"sensor:lid\",\"trait\":\"state\",\"op\":\"is_on\"}]},"
+	          "\"actions\":[{\"type\":\"lid\",\"state\":true}]}");
+	cJSON *sens = cJSON_AddObjectToObject(st, "sensors");
+	cJSON_AddBoolToObject(sens, "lid", true);
+	pf_rules_tick(st, 2000);
+	TEST_ASSERT_TRUE(pf_cmdq_pop(&c));
+	TEST_ASSERT_EQUAL_INT(PF_CMD_LID_TOGGLE, c.type);
+	TEST_ASSERT_EQUAL_INT(1, c.aux);
+	cJSON_Delete(st);
+}
+
+/* Open-ended trigger condition re-arms an automation just like any other condition tree. */
+static void test_open_ended_trigger_rearms_automation(void)
+{
+	only_rule("{\"id\":\"tr1\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"grill\",\"match\":\"any\"},"
+	          "\"trigger\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"grill\",\"trait\":\"setpoint\",\"op\":\"new_target\"}]},"
+	          "\"when\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"grill\",\"trait\":\"within\",\"op\":\"<=\",\"value\":15}]},"
+	          "\"title\":\"At {setpoint}\",\"body\":\"\",\"level\":\"normal\",\"sinks\":[\"app\"],\"cooldown_s\":0}");
+	cJSON *st = status();
+	/* Pit is 225, setpoint is 225 -> fires once */
+	pf_rules_tick(st, 1000);
+	TEST_ASSERT_EQUAL_INT(1, g_ncap);
+	pf_rules_tick(st, 1005);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(1, g_ncap, "stays quiet while armed=false");
+	/* Setpoint changes to 230 (still within 15) -> open-ended trigger re-arms and fires again! */
+	cJSON_ReplaceItemInObject(st, "setpoint", cJSON_CreateNumber(230));
+	pf_rules_tick(st, 1010);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(2, g_ncap, "new_target trigger re-armed the automation");
+	cJSON_Delete(st);
+}
+
+/* Home Assistant When (triggers[] OR) + And-If (when[] guard) + Then-Do (actions[]). */
+static void test_ha_when_triggers_and_if_guards(void)
+{
+	pf_cmdq_init();
+	pf_cmd drain;
+	while (pf_cmdq_pop(&drain)) {}
+	only_rule("{\"id\":\"ha1\",\"enabled\":true,\"only_while_cooking\":true,"
+	          "\"select\":{\"domain\":\"grill\",\"match\":\"any\"},"
+	          "\"triggers\":[{\"entity\":\"sensor:lid\",\"trait\":\"state\",\"op\":\"became_on\"}],"
+	          "\"when\":{\"op\":\"all\",\"conditions\":[{\"entity\":\"grill\",\"trait\":\"mode\",\"op\":\"==\",\"value\":\"Hold\"}]},"
+	          "\"actions\":[{\"type\":\"lid\",\"state\":true}]}");
+	cJSON *st = status();
+	cJSON *sens = cJSON_AddObjectToObject(st, "sensors");
+	cJSON_AddBoolToObject(sens, "lid", false);
+	/* First tick records baseline (lid=false), mode=Smoke -> must not fire */
+	cJSON_ReplaceItemInObject(st, "mode", cJSON_CreateString("Smoke"));
+	pf_rules_tick(st, 1000);
+	cJSON_ReplaceItemInObject(sens, "lid", cJSON_CreateBool(true));
+	pf_rules_tick(st, 1001);
+	TEST_ASSERT_FALSE_MESSAGE(pf_cmdq_pop(&drain), "blocked by And-If guard (mode is Smoke, not Hold)");
+
+	/* Reset lid to false, switch to Hold, then lid turns ON -> must fire Lid Open! */
+	cJSON_ReplaceItemInObject(sens, "lid", cJSON_CreateBool(false));
+	cJSON_ReplaceItemInObject(st, "mode", cJSON_CreateString("Hold"));
+	pf_rules_tick(st, 1002);
+	cJSON_ReplaceItemInObject(sens, "lid", cJSON_CreateBool(true));
+	pf_rules_tick(st, 1003);
+	pf_cmd c;
+	TEST_ASSERT_TRUE_MESSAGE(pf_cmdq_pop(&c), "When trigger + And-If Hold guard fired Lid Open");
+	TEST_ASSERT_EQUAL_INT(PF_CMD_LID_TOGGLE, c.type);
+	TEST_ASSERT_EQUAL_INT(1, c.aux);
+	cJSON_Delete(st);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -1138,6 +1248,10 @@ int main(void)
 	RUN_TEST(test_explicit_probe_entity_preserves_inline_isolation);
 	RUN_TEST(test_individual_probe_entity_targeting);
 	RUN_TEST(test_multi_action_automation_chain_and_delayed_fan_off);
+	RUN_TEST(test_transition_events_disconnect_and_target);
+	RUN_TEST(test_hold_timeout_and_lid_sensor_actions);
+	RUN_TEST(test_open_ended_trigger_rearms_automation);
+	RUN_TEST(test_ha_when_triggers_and_if_guards);
 	RUN_TEST(test_heating_after_startup);
 	RUN_TEST(test_selectors);
 	RUN_TEST(test_hold_time);

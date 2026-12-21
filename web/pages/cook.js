@@ -4,7 +4,7 @@ import { icon as lucide, MODE_ICON } from '../icons.js';
 /* The same condition cards, rows and picker the notification editor is made of. A step ending is
    the same kind of question -- "when is this true" -- and has to be asked in the same shapes.
    See web/conditions.js and docs/design-language.md. */
-import { catalogue, condNode, describeNode, condIcon, OP_SYM, fmtSecs, forDurationField, fmtForDuration } from '../conditions.js';
+import { catalogue, condNode, describeNode, condIcon, OP_SYM, fmtSecs, forDurationField, fmtForDuration, haMenuDialog } from '../conditions.js';
 import { pickFoodProbes } from './probes.js';
 import { buildDock } from './home.js';
 
@@ -2002,15 +2002,21 @@ function recipeEditor(rec0, isNew) {
       return 'sliders-horizontal';
     };
 
+    const condPill = (node) => (node?.kind === 'probe' ? 'Probes'
+      : node?.kind === 'pit' ? 'Pit'
+      : node?.kind === 'timer' ? 'Timer'
+      : node?.kind === 'and' ? 'AND'
+      : node?.kind === 'or' ? 'OR'
+      : node?.kind === 'manual' ? 'Confirm'
+      : 'When');
+
     const condTitleText = (node) => {
       if (!node) return 'Manual confirmation';
-      if (node.kind === 'and') {
-        const n = (node.children || []).length;
-        return n === 1 ? 'If 1 condition matches' : `If ${n} conditions match`;
-      }
-      if (node.kind === 'or') {
-        const n = (node.children || []).length;
-        return n === 1 ? 'If any 1 condition matches' : `If any of ${n} conditions match`;
+      if (node.kind === 'and' || node.kind === 'or') {
+        const kids = (node.children || []).map((k) => describeCondTree(k, true)).filter(Boolean);
+        const hold = node.for_s > 0 ? ` ${fmtForDuration(node.for_s)}` : '';
+        if (!kids.length) return 'No conditions yet';
+        return `${kids.join(node.kind === 'or' ? ' or ' : ' and ')}${hold}`;
       }
       if (node.kind === 'timer') return `Wait ${fmtSecs(Math.max(1, node.mins || 1) * 60)}`;
       if (node.kind === 'pit') return describeCondTree(node, false);
@@ -2019,40 +2025,24 @@ function recipeEditor(rec0, isNew) {
     };
 
     const blockMeta = (b) => {
-      if (b.block === 'startup') return { icon: 'flame', main: 'Startup', sub: 'Ignite grill if cold' };
+      if (b.block === 'startup') return { icon: 'flame', pill: 'Mode', main: 'Startup', sub: 'Ignite grill if cold' };
       if (b.block === 'mode') {
-        if (b.mode === 'Shutdown') return { icon: 'flag-checkered', main: 'Finish', sub: b.message || 'Shut down grill' };
+        if (b.mode === 'Shutdown') return { icon: 'flag-checkered', pill: 'Mode', main: 'Finish', sub: b.message || 'Shut down grill' };
         const main = b.mode === 'Hold' ? `Hold ${b.setpoint || 0}${degUnit()}` : 'Smoke';
-        return { icon: b.mode === 'Smoke' ? 'cloud' : 'crosshair', main, sub: b.s_plus ? 'Set grill mode · Smoke+' : 'Set grill mode' };
+        return { icon: b.mode === 'Smoke' ? 'cloud' : 'crosshair', pill: 'Mode', main, sub: b.s_plus ? 'Set grill mode · Smoke+' : 'Set grill mode' };
       }
       if (b.block === 'cond') {
-        return { icon: condIconName(b.node), main: condTitleText(b.node), sub: '' };
+        return { icon: condIconName(b.node), pill: condPill(b.node), main: condTitleText(b.node), sub: '' };
       }
       if (b.block === 'alert') {
-        return { icon: 'bell', main: 'Send alert', sub: b.message ? `"${b.message}" · Auto-advances` : 'Alert user · Auto-advances' };
+        return { icon: 'bell', pill: 'Notify', main: 'Send alert', sub: b.message ? `"${b.message}" · Auto-advances` : 'Alert user · Auto-advances' };
       }
       const subBits = [b.message ? `"${b.message}"` : null, CARRY_SHORT[b.carry || 'prompt'] || 'Pause until confirmed'].filter(Boolean);
-      return { icon: 'hand', main: 'Manual confirmation', sub: subBits.join(' · ') };
+      return { icon: 'hand', pill: 'Confirm', main: 'Manual confirmation', sub: subBits.join(' · ') };
     };
 
-    /* Unified Home Assistant–style vertical icon+label menu dialog (for Add Step, Add Condition, and ⋮ card actions). */
-    const openActionMenu = (title, items) => {
-      dialog((close) => el('div', { class: 'ha-menu-sheet' },
-        title ? el('div', { class: 'ha-menu-title' }, title) : null,
-        el('div', { class: 'ha-menu-list' },
-          ...items.filter(Boolean).map((it) => {
-            if (it.sep) return el('div', { class: 'ha-menu-sep' });
-            return el('button', {
-              type: 'button',
-              class: `ha-menu-item${it.danger ? ' danger' : ''}`,
-              disabled: !!it.disabled,
-              onclick: () => { close(); it.action?.(); },
-            },
-            lucide(it.icon, 'ic ha-menu-ic'),
-            el('span', { class: 'ha-menu-lbl' }, it.label));
-          })),
-        el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => close() }, 'Cancel')));
-    };
+    /* Unified Home Assistant–style vertical icon+label menu dialog (shared with Automations & Notifications). */
+    const openActionMenu = (title, items) => haMenuDialog(title, items);
 
     const makeConditionNode = (kind, refBlockIdx) => {
       const isC = PF.units === 'C';
@@ -2123,9 +2113,12 @@ function recipeEditor(rec0, isNew) {
       const typeIconWrap = el('span', { class: 'ha-type-ic' });
       const titleMain = el('div', { class: 'ha-card-title' });
       const titleSub = el('div', { class: 'ha-card-sub' });
+      const pillEl = el('span', { class: 'ha-entity-pill' });
       const retitle = () => {
-        const { icon: icName, main, sub } = blockMeta(b);
+        const { icon: icName, pill, main, sub } = blockMeta(b);
         typeIconWrap.replaceChildren(lucide(icName, 'ic'));
+        pillEl.textContent = pill || '';
+        pillEl.hidden = !pill;
         titleMain.textContent = main;
         titleSub.textContent = sub || '';
         titleSub.hidden = !sub;
@@ -2187,7 +2180,9 @@ function recipeEditor(rec0, isNew) {
       const head = el('summary', { class: 'ha-card-head' },
         chevIcon,
         typeIconWrap,
-        el('div', { class: 'ha-card-titles' }, titleMain, titleSub),
+        el('div', { class: 'ha-card-titles' },
+          el('div', { class: 'ha-title-row' }, pillEl, titleMain),
+          titleSub),
         dragHandle,
         menuBtn);
       const inner = el('div', { class: 'ha-card-body' });
@@ -2291,7 +2286,10 @@ function recipeEditor(rec0, isNew) {
                 const cHead = el('summary', { class: 'ha-card-head' },
                   el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
                   el('span', { class: 'ha-type-ic' }, lucide(condIconName(child), 'ic')),
-                  el('div', { class: 'ha-card-titles' }, el('div', { class: 'ha-card-title' }, condTitleText(child))),
+                  el('div', { class: 'ha-card-titles' },
+                    el('div', { class: 'ha-title-row' },
+                      el('span', { class: 'ha-entity-pill' }, condPill(child)),
+                      el('div', { class: 'ha-card-title' }, condTitleText(child)))),
                   cMenuBtn);
                 const cBody = el('div', { class: 'ha-card-body' });
                 renderCondBody(child, cBody);
@@ -2853,26 +2851,28 @@ export function renderCook(view) {
           const sHead = el('summary', { class: 'ha-card-head' },
             el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
             el('span', { class: 'ha-type-ic' }, lucide('rotate-ccw', 'ic')),
-            el('div', { class: 'ha-card-titles' }, sTitleEl),
+            el('div', { class: 'ha-card-titles' },
+              el('div', { class: 'ha-title-row' },
+                el('span', { class: 'ha-entity-pill' }, 'Linked Probe'),
+                sTitleEl),
+              el('div', { class: 'ha-card-sub' }, 'Alerts connected devices & grill screen')),
             el('button', {
               type: 'button', class: 'ha-hdr-btn', 'aria-label': 'Step actions',
               onclick: (e) => {
                 e.preventDefault(); e.stopPropagation();
                 const seqClip = clipGet('seq');
-                dialog((dc) => el('div', { class: 'ha-menu-sheet' },
-                  el('div', { class: 'ha-menu-title' }, stepTitle(st)),
-                  el('div', { class: 'ha-menu-list' },
-                    seqClip ? el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); seqClip._open = true; draft.steps.splice(si, 0, seqClip); draw(); } }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Paste Above')) : null,
-                    seqClip ? el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); seqClip._open = true; draft.steps.splice(si + 1, 0, seqClip); draw(); } }, lucide('clipboard', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Paste Below')) : null,
-                    seqClip ? el('div', { class: 'ha-menu-sep' }) : null,
-                    el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); clipSet('seq', st); toast('Step copied'); } }, lucide('copy', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Copy Step')),
-                    el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); clipSet('seq', st); draft.steps.splice(si, 1); draw(); toast('Step cut'); } }, lucide('scissors', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Cut Step')),
-                    el('div', { class: 'ha-menu-sep' }),
-                    el('button', { type: 'button', class: 'ha-menu-item', disabled: si === 0, onclick: () => { dc(); const [m] = draft.steps.splice(si, 1); draft.steps.splice(si - 1, 0, m); draw(); } }, lucide('chevron-up', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Move Up')),
-                    el('button', { type: 'button', class: 'ha-menu-item', disabled: si === draft.steps.length - 1, onclick: () => { dc(); const [m] = draft.steps.splice(si, 1); draft.steps.splice(si + 1, 0, m); draw(); } }, lucide('chevron-down', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Move Down')),
-                    el('div', { class: 'ha-menu-sep' }),
-                    el('button', { type: 'button', class: 'ha-menu-item danger', onclick: () => { dc(); draft.steps.splice(si, 1); draw(); } }, lucide('trash-2', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Delete Step'))),
-                  el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel')));
+                haMenuDialog(`Linked Probe · ${stepTitle(st)}`, [
+                  seqClip ? { icon: 'clipboard', label: 'Paste Above', action: () => { seqClip._open = true; draft.steps.splice(si, 0, seqClip); draw(); } } : null,
+                  seqClip ? { icon: 'clipboard', label: 'Paste Below', action: () => { seqClip._open = true; draft.steps.splice(si + 1, 0, seqClip); draw(); } } : null,
+                  seqClip ? { sep: true } : null,
+                  { icon: 'copy', label: 'Copy Step', action: () => { clipSet('seq', st); toast('Step copied'); } },
+                  { icon: 'scissors', label: 'Cut Step', action: () => { clipSet('seq', st); draft.steps.splice(si, 1); draw(); toast('Step cut'); } },
+                  { sep: true },
+                  { icon: 'chevron-up', label: 'Move Up', disabled: si === 0, action: () => { const [m] = draft.steps.splice(si, 1); draft.steps.splice(si - 1, 0, m); draw(); } },
+                  { icon: 'chevron-down', label: 'Move Down', disabled: si === draft.steps.length - 1, action: () => { const [m] = draft.steps.splice(si, 1); draft.steps.splice(si + 1, 0, m); draw(); } },
+                  { sep: true },
+                  { icon: 'trash-2', label: 'Delete Step', danger: true, action: () => { draft.steps.splice(si, 1); draw(); } },
+                ]);
               },
             }, lucide('ellipsis-vertical', 'ic')));
           const sBody = el('div', { class: 'ha-card-body' },
@@ -2914,6 +2914,17 @@ export function renderCook(view) {
               onclick: () => { seqClip._open = true; draft.steps.push(seqClip); draw(); },
             }, lucide('clipboard', 'ic'), el('span', {}, `Paste (${seqClip.name || 'Step'})`)) : null));
         }
+        // Final target card — mirrors the Automations When -> Then do flow for any linked probe
+        seqList.append(el('div', { class: 'ha-card', style: 'padding:10px 12px' },
+          el('div', { class: 'ha-card-head', style: 'padding:0;cursor:default' },
+            el('span', { class: 'ha-type-ic' }, lucide('bell', 'ic')),
+            el('div', { class: 'ha-card-titles' },
+              el('div', { class: 'ha-title-row' },
+                el('span', { class: 'ha-entity-pill' }, draft.restType === 'rest_to' ? 'Rest To' : 'Remove At'),
+                el('div', { class: 'ha-card-title' }, `${Math.round(draft.to)}${u} · Notify Devices & Grill Screen`)),
+              el('div', { class: 'ha-card-sub' }, draft.restType === 'rest_to'
+                ? 'Triggers early when carryover will reach target · marks probe complete for recipes'
+                : 'Triggers when linked probe reaches target · marks probe complete for recipes')))));
 
         const learnCard = el('div', { class: 'card tight cg-set-card' },
           el('label', { class: 'toggle' },
@@ -3094,39 +3105,35 @@ export function renderCook(view) {
         type: 'button', class: 'ha-hdr-btn', 'aria-label': `${cat.name} actions`,
         onclick: (e) => {
           e.preventDefault(); e.stopPropagation();
-          dialog((dc) => el('div', { class: 'ha-menu-sheet' },
-            el('div', { class: 'ha-menu-title' }, cat.name),
-            el('div', { class: 'ha-menu-list' },
-              el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); addCategoryAt(path); } }, lucide('folder', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Add Subcategory')),
-              el('button', { type: 'button', class: 'ha-menu-item', onclick: () => { dc(); editFoodItem(path, -1); } }, lucide('plus', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Add Cook Target')),
-              el('button', { type: 'button', class: 'ha-menu-item', onclick: async () => {
-                dc();
-                const nm = await promptGroupName('Rename Category', cat.name);
-                if (!nm || nm === cat.name) return;
-                const curLib = getFoodLibrary();
-                const node = findNodeByPath(curLib, path);
-                if (node) {
-                  node.name = nm;
-                  openGroups.delete(pk);
-                  openGroups.add(pathKey([...path.slice(0, -1), nm]));
-                  await saveFoodLibrary(curLib);
-                  toast(`Renamed to ${nm}`);
-                  renderFoodLibrary();
-                }
-              } }, lucide('pencil', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Rename Category')),
-              el('div', { class: 'ha-menu-sep' }),
-              el('button', { type: 'button', class: 'ha-menu-item danger', onclick: async () => {
-                dc();
-                if (!await confirmDialog(`Delete ${cat.name}?`, `Removes ${totTargets} cook target${totTargets === 1 ? '' : 's'} inside this category.`, 'Delete', true)) return;
-                const curLib = getFoodLibrary();
-                const parent = findNodeByPath(curLib, path.slice(0, -1)) || curLib;
-                parent.categories = (parent.categories || []).filter((x) => x.name !== cat.name);
+          haMenuDialog(cat.name, [
+            { icon: 'folder', label: 'Add Subcategory', action: () => addCategoryAt(path) },
+            { icon: 'plus', label: 'Add Cook Target', action: () => editFoodItem(path, -1) },
+            { icon: 'pencil', label: 'Rename Category', action: async () => {
+              const nm = await promptGroupName('Rename Category', cat.name);
+              if (!nm || nm === cat.name) return;
+              const curLib = getFoodLibrary();
+              const node = findNodeByPath(curLib, path);
+              if (node) {
+                node.name = nm;
                 openGroups.delete(pk);
+                openGroups.add(pathKey([...path.slice(0, -1), nm]));
                 await saveFoodLibrary(curLib);
-                toast(`Deleted ${cat.name}`);
+                toast(`Renamed to ${nm}`);
                 renderFoodLibrary();
-              } }, lucide('trash-2', 'ic ha-menu-ic'), el('span', { class: 'ha-menu-lbl' }, 'Delete Category'))),
-            el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel')));
+              }
+            } },
+            { sep: true },
+            { icon: 'trash-2', label: 'Delete Category', danger: true, action: async () => {
+              if (!await confirmDialog(`Delete ${cat.name}?`, `Removes ${totTargets} cook target${totTargets === 1 ? '' : 's'} inside this category.`, 'Delete', true)) return;
+              const curLib = getFoodLibrary();
+              const parent = findNodeByPath(curLib, path.slice(0, -1)) || curLib;
+              parent.categories = (parent.categories || []).filter((x) => x.name !== cat.name);
+              openGroups.delete(pk);
+              await saveFoodLibrary(curLib);
+              toast(`Deleted ${cat.name}`);
+              renderFoodLibrary();
+            } },
+          ]);
         },
       }, lucide('ellipsis-vertical', 'ic'));
 

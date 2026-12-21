@@ -128,13 +128,16 @@ const PAGES = [
     I('sample_s', 'Sample every (s)', '', { min: 1, max: 60 }), I('retention_hours', 'Keep for (hours)', '', { min: 1 }), B('clear_on_startup', 'Clear chart at cook start', ''),
   ] }] },
   // ---- Connectivity
-  /* What to say, and when. The services below decide where it goes. */
-  { key: 'rules', title: 'Conditional Notifications', sub: 'Rules and triggers', section: 'Notifications', icon: 'git-branch', color: '#bf5af2', custom: conditionalPage },
+  /* Automations (grill control, sensors, safety) and Notifications (alert-primary rules)
+     share the same rules engine and When -> And if -> Then do editor, separated cleanly
+     by intent right next to the delivery services. */
+  { key: 'automations', title: 'Automations', sub: 'Grill control, sensors, lid & safety rules', section: 'Automations & Notifications', icon: 'zap', color: '#ff9f0a', custom: (v) => renderRules(v, { mode: 'automations' }) },
+  { key: 'rules', title: 'Notifications', sub: 'Alert rules for probes, pit & system', section: 'Automations & Notifications', icon: 'bell', color: '#bf5af2', custom: (v) => renderRules(v, { mode: 'notifications' }) },
   /* Where a notification goes. Each service is its own dropdown saying whether it is set up, so
      the page is a short list of names rather than every field of every service at once. This is
      not only a phone: a browser on a laptop subscribes the same way, and MQTT and a webhook go
      nowhere near a phone at all. */
-  { key: 'services', title: 'Notification Services', sub: 'Delivery targets', section: 'Notifications', icon: 'bell', color: '#ff453a', sections: [
+  { key: 'services', title: 'Notification Services', sub: 'Delivery targets', section: 'Automations & Notifications', icon: 'send', color: '#ff453a', sections: [
     { id: 'notify', title: 'This Device', sub: 'Browser push, this device', icon: 'smartphone', color: '#0a84ff', collapsible: 'webpush.enabled', state: browserState, fields: [
       { type: 'note', help: 'This browser only; works with PiFire closed. iPhone: requires Home Screen app.' },
       { type: 'pushstate' },
@@ -220,7 +223,7 @@ const PAGES = [
    It used to be a tab of its own called More, which is a name for "the rest of it" rather than for
    anything, and it held one row -- Manual Outputs -- that only applies in Monitor mode and is
    already on Home when you are in it. */
-const SECTIONS = ['Cooking', 'Hardware', 'Safety', 'Notifications', 'Network', 'System', 'Diagnostics'];
+const SECTIONS = ['Cooking', 'Hardware', 'Safety', 'Automations & Notifications', 'Network', 'System', 'Diagnostics'];
 /* The order a cook actually happens in. */
 const ORDER = {
   Cooking: ['startup', 'controller', 'smoke', 'targets', 'pellets'],
@@ -229,8 +232,8 @@ const ORDER = {
   Safety: ['safety', 'recovery', 'limits'],
   /* the grill itself, how the app looks, then what it keeps and how it is kept up to date */
   System: ['general', 'appearance', 'history', 'backup', 'updates'],
-  /* what the grill says, then where it goes */
-  Notifications: ['rules', 'services'],
+  /* what the grill does, what it says, then where alerts go */
+  'Automations & Notifications': ['automations', 'rules', 'services'],
 };
 const LINKS = {
   /* Probes has a tab of its own, so this is a pointer to it rather than a second copy: one page,
@@ -706,7 +709,7 @@ async function controllerPage(view) {
 const hopperFields = [
   /* The low-pellet warning is a conditional notification like everything else, so it is set up
      where the others are rather than having a second switch here that disagrees with it. */
-  { type: 'note', help: 'Levels and delivery live in Notifications \u2192 Conditional Notifications.' },
+  { type: 'note', help: 'Levels, triggers, and actions live in Notifications \u2192 Automations.' },
   I('empty', 'Empty reading (cm)', 'Sensor to the bottom of the hopper', { min: 1 }),
   I('full', 'Full reading (cm)', 'Sensor to a full load', { min: 0 }),
 ];

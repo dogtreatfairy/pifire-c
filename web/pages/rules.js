@@ -18,10 +18,22 @@ const byUrgencyThenName = (a, b) => (RANK[a.level] ?? 2) - (RANK[b.level] ?? 2) 
 const SINKS = [['app', 'In App'], ['webpush', 'This Device'], ['pushover', 'Pushover'], ['ntfy', 'ntfy']];
 const ROLES = [['any', 'Any Probe'], ['Food', 'Food Probes'], ['Primary', 'Pit Probe'], ['Ambient', 'Ambient Probes'], ['Aux', 'Aux Probes']];
 const LINKS = [['any', 'Wired & Bluetooth'], ['bluetooth', 'Bluetooth Only'], ['wired', 'Wired Only']];
-const MODES = ['Startup', 'Smoke', 'Hold', 'Shutdown', 'Relight', 'Monitor', 'Stop', 'Manual', 'Error'];
+const MODES = [
+  ['Stop', 'Stop'],
+  ['Monitor', 'Monitor'],
+  ['Prime', 'Prime'],
+  ['Startup', 'Startup'],
+  ['Relight', 'Relight'],
+  ['Smoke', 'Smoke'],
+  ['Hold', 'Hold'],
+  ['Shutdown', 'Finish (Shutdown)'],
+  ['Manual', 'Manual'],
+  ['Error', 'Error'],
+];
+const modeLabel = (m) => MODES.find(([v]) => v === m)?.[1] || m || 'Hold';
 const ACTION_MODES = [
   ['Stop', 'Emergency Stop (Immediate Off)'],
-  ['Shutdown', 'Shutdown (Graceful Finish)'],
+  ['Shutdown', 'Finish (Graceful Shutdown)'],
   ['Hold', 'Hold (Set Temperature)'],
   ['Smoke', 'Smoke'],
   ['Startup', 'Startup'],
@@ -34,26 +46,38 @@ const OUTPUTS = [
   ['igniter', 'Igniter'],
   ['power', 'Power'],
 ];
+const SENSORS = [
+  ['lid', 'Lid Switch Sensor'],
+  ['aux', 'Aux Hardware Sensor'],
+];
 
-/* Curated State entities (Categories) */
+/* Curated State & Event entities (Categories) */
 const STATE_CATS = [
-  { id: 'grill:mode', section: 'category', icon: 'flame', entity: 'grill', trait: 'mode', label: 'Grill Mode', sub: 'Category · Grill', pill: 'Grill Mode', kind: 'enum', options: MODES },
-  { id: 'grill:target_reached', section: 'category', icon: 'crosshair', entity: 'grill', trait: 'target_reached', label: 'Pit Probe: Set Point Reached', sub: 'Category · Pit Probe', pill: 'Pit Probe', kind: 'bool', on: 'Reached', off: 'Not Reached' },
-  { id: 'grill:lid_open', section: 'category', icon: 'door-open', entity: 'grill', trait: 'lid_open', label: 'Grill Lid', sub: 'Category · Grill', pill: 'Grill Lid', kind: 'bool', on: 'Open', off: 'Closed' },
-  { id: 'grill:heating', section: 'category', icon: 'flame', entity: 'grill', trait: 'heating', label: 'Grill Heating', sub: 'Category · Grill', pill: 'Heating', kind: 'bool', on: 'Heating', off: 'Idle' },
-  { id: 'grill:error', section: 'category', icon: 'triangle-alert', entity: 'grill', trait: 'error', label: 'Grill Error Code', sub: 'Category · Grill', pill: 'Grill Error', kind: 'string' },
-  { id: 'probe:at_target', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'at_target', label: 'Food Probes: At Target (Rest To / Remove At)', sub: 'Category · Per-probe inline reference', pill: 'Food Probes', kind: 'bool', on: 'At Target', off: 'Below Target' },
+  { id: 'grill:mode', section: 'category', icon: 'flame', entity: 'grill', trait: 'mode', label: 'Grill: Mode', sub: 'Category · Mode is / Mode changed', pill: 'Grill Mode', kind: 'enum', options: MODES },
+  { id: 'grill:setpoint_evt', section: 'category', icon: 'crosshair', entity: 'grill', trait: 'setpoint', label: 'Grill: Set Point Target', sub: 'Category · New target / Target cleared', pill: 'Set Point', kind: 'target_evt' },
+  { id: 'grill:target_reached', section: 'category', icon: 'crosshair', entity: 'grill', trait: 'target_reached', label: 'Pit Probe: Set Point Reached', sub: 'Category · Pit Probe', pill: 'Pit Probe', kind: 'bool', on: 'Reached', off: 'Not Reached', onEvt: 'Reaches Setpoint', offEvt: 'Leaves Setpoint' },
+  { id: 'grill:lid_open', section: 'category', icon: 'door-open', entity: 'grill', trait: 'lid_open', label: 'Grill: Lid State', sub: 'Category · Open / Closed / Opens / Closes', pill: 'Grill Lid', kind: 'bool', on: 'Open', off: 'Closed', onEvt: 'Opens', offEvt: 'Closes' },
+  { id: 'grill:lid_recovering', section: 'category', icon: 'door-open', entity: 'grill', trait: 'lid_recovering', label: 'Grill: Lid Recovering', sub: 'Category · Grill', pill: 'Lid Recovery', kind: 'bool', on: 'Recovering', off: 'Normal' },
+  { id: 'grill:smoke_plus', section: 'category', icon: 'cloud', entity: 'grill', trait: 'smoke_plus', label: 'Grill: Smoke+', sub: 'Category · Grill', pill: 'Smoke+', kind: 'bool', on: 'On', off: 'Off', onEvt: 'Turns On', offEvt: 'Turns Off' },
+  { id: 'grill:heating', section: 'category', icon: 'flame', entity: 'grill', trait: 'heating', label: 'Grill: Heating', sub: 'Category · Grill', pill: 'Heating', kind: 'bool', on: 'Heating', off: 'Idle' },
+  { id: 'grill:error', section: 'category', icon: 'triangle-alert', entity: 'grill', trait: 'error', label: 'Grill: Error Code', sub: 'Category · Grill', pill: 'Grill Error', kind: 'string' },
+  { id: 'probe:connected', section: 'category', icon: 'bluetooth', entity: 'probe', role: 'any', trait: 'connected', label: 'Probes: Connection', sub: 'Category · Connects / Disconnects / Unavailable', pill: 'Probes', kind: 'conn', on: 'Connected', off: 'Disconnected', onEvt: 'Connects', offEvt: 'Disconnects' },
+  { id: 'probe:target_evt', section: 'category', icon: 'crosshair', entity: 'probe', role: 'Food', trait: 'target', label: 'Food Probes: Target Event', sub: 'Category · New target / Target cleared', pill: 'Food Probes', kind: 'target_evt' },
+  { id: 'probe:at_target', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'at_target', label: 'Food Probes: At Target (Rest To / Remove At)', sub: 'Category · Per-probe inline reference', pill: 'Food Probes', kind: 'bool', on: 'At Target', off: 'Below Target', onEvt: 'Reaches Target', offEvt: 'Drops Below Target' },
   { id: 'probe:step_due', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'step_due', label: 'Food Probes: Next Cook Step Reached', sub: 'Category · Flip / Wrap / Spritz', pill: 'Food Probes', kind: 'bool', on: 'Step Reached', off: 'Pending' },
   { id: 'probe:resting', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'resting', label: 'Food Probes: Resting', sub: 'Category · Food Probe', pill: 'Food Probes', kind: 'bool', on: 'Resting', off: 'Cooking' },
   { id: 'probe:rest_done', section: 'category', icon: 'circle-check', entity: 'probe', role: 'Food', trait: 'rest_done', label: 'Food Probes: Rest Complete', sub: 'Category · Food Probe', pill: 'Food Probes', kind: 'bool', on: 'Rest Done', off: 'Resting' },
-  { id: 'probe:connected', section: 'category', icon: 'bluetooth', entity: 'probe', role: 'any', trait: 'connected', label: 'Food Probes: Connection', sub: 'Category · Probe link status', pill: 'Probes', kind: 'bool', on: 'Connected', off: 'Disconnected' },
   { id: 'probe:in_use', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'in_use', label: 'Food Probes: In This Cook', sub: 'Category · Active cook probes', pill: 'Food Probes', kind: 'bool', on: 'In Cook', off: 'Unused' },
-  { id: 'timer:running', section: 'category', icon: 'timer', entity: 'timer', trait: 'running', label: 'Timer State', sub: 'Category · Timer', pill: 'Timer', kind: 'bool', on: 'Running', off: 'Stopped' },
-  { id: 'system:tailscale_online', section: 'category', icon: 'network', entity: 'system', trait: 'tailscale_online', label: 'Tailscale VPN', sub: 'Category · System', pill: 'Tailscale', kind: 'bool', on: 'Online', off: 'Offline' },
-  { id: 'system:backup_done', section: 'category', icon: 'archive', entity: 'system', trait: 'backup_done', label: 'Backup Finished', sub: 'Category · System', pill: 'Backup', kind: 'bool', on: 'Finished', off: 'Idle' },
-  { id: 'system:backup_failed', section: 'category', icon: 'triangle-alert', entity: 'system', trait: 'backup_failed', label: 'Backup Failed', sub: 'Category · System', pill: 'Backup', kind: 'bool', on: 'Failed', off: 'OK' },
-  { id: 'system:restarted', section: 'category', icon: 'power', entity: 'system', trait: 'restarted', label: 'Grill Restarted', sub: 'Category · System', pill: 'System', kind: 'bool', on: 'Restarted', off: 'Normal' },
-  { id: 'system:update_available', section: 'category', icon: 'activity', entity: 'system', trait: 'update_available', label: 'PiFire Update Available', sub: 'Category · System', pill: 'System', kind: 'bool', on: 'Available', off: 'Up to Date' },
+  { id: 'sensor:lid', section: 'category', icon: 'zap', entity: 'sensor:lid', trait: 'state', label: 'Sensor: Lid Switch', sub: 'Category · Hardware sensor On / Off', pill: 'Lid Sensor', kind: 'bool', on: 'On', off: 'Off', onEvt: 'Turns On', offEvt: 'Turns Off' },
+  { id: 'recipe:active', section: 'category', icon: 'book-open', entity: 'recipe', trait: 'active', label: 'Recipe: Active', sub: 'Category · Recipe', pill: 'Recipe', kind: 'bool', on: 'Running', off: 'Stopped', onEvt: 'Starts', offEvt: 'Ends' },
+  { id: 'recipe:waiting', section: 'category', icon: 'hand', entity: 'recipe', trait: 'waiting', label: 'Recipe: Waiting for Confirmation', sub: 'Category · Recipe', pill: 'Recipe', kind: 'bool', on: 'Waiting', off: 'Running' },
+  { id: 'timer:running', section: 'category', icon: 'timer', entity: 'timer', trait: 'running', label: 'Timer: Running', sub: 'Category · Timer', pill: 'Timer', kind: 'bool', on: 'Running', off: 'Stopped', onEvt: 'Starts', offEvt: 'Stops' },
+  { id: 'timer:paused', section: 'category', icon: 'timer', entity: 'timer', trait: 'paused', label: 'Timer: Paused', sub: 'Category · Timer', pill: 'Timer', kind: 'bool', on: 'Paused', off: 'Active' },
+  { id: 'system:tailscale_online', section: 'category', icon: 'network', entity: 'system', trait: 'tailscale_online', label: 'System: Tailscale VPN', sub: 'Category · System', pill: 'Tailscale', kind: 'conn', on: 'Connected', off: 'Disconnected', onEvt: 'Connects', offEvt: 'Disconnects' },
+  { id: 'system:backup_done', section: 'category', icon: 'archive', entity: 'system', trait: 'backup_done', label: 'System: Backup Finished', sub: 'Category · System', pill: 'Backup', kind: 'bool', on: 'Finished', off: 'Idle' },
+  { id: 'system:backup_failed', section: 'category', icon: 'triangle-alert', entity: 'system', trait: 'backup_failed', label: 'System: Backup Failed', sub: 'Category · System', pill: 'Backup', kind: 'bool', on: 'Failed', off: 'OK' },
+  { id: 'system:restarted', section: 'category', icon: 'power', entity: 'system', trait: 'restarted', label: 'System: Grill Restarted', sub: 'Category · System', pill: 'System', kind: 'bool', on: 'Restarted', off: 'Normal' },
+  { id: 'system:update_available', section: 'category', icon: 'activity', entity: 'system', trait: 'update_available', label: 'System: PiFire Update Available', sub: 'Category · System', pill: 'System', kind: 'bool', on: 'Available', off: 'Up to Date' },
 ];
 
 /* Curated Numeric State entities (Categories) */
@@ -83,15 +107,22 @@ function buildStateEntityItems() {
   for (const p of liveProbes()) {
     const tag = `${p.role || 'Food'}${p.wireless ? ' · Bluetooth' : ''}`;
     items.push(
-      { id: `probe:${p.label}|at_target`, section: 'individual', icon: 'thermometer', entity: `probe:${p.label}`, trait: 'at_target', label: `${p.name}: At Target`, sub: `Individual Probe · ${tag}`, pill: p.name, kind: 'bool', on: 'At Target', off: 'Below Target' },
+      { id: `probe:${p.label}|connected`, section: 'individual', icon: 'bluetooth', entity: `probe:${p.label}`, trait: 'connected', label: `${p.name}: Connection`, sub: `Individual Probe · ${tag}`, pill: p.name, kind: 'conn', on: 'Connected', off: 'Disconnected', onEvt: 'Connects', offEvt: 'Disconnects' },
+      { id: `probe:${p.label}|target_evt`, section: 'individual', icon: 'crosshair', entity: `probe:${p.label}`, trait: 'target', label: `${p.name}: Target Event`, sub: `Individual Probe · ${tag}`, pill: p.name, kind: 'target_evt' },
+      { id: `probe:${p.label}|at_target`, section: 'individual', icon: 'thermometer', entity: `probe:${p.label}`, trait: 'at_target', label: `${p.name}: At Target`, sub: `Individual Probe · ${tag}`, pill: p.name, kind: 'bool', on: 'At Target', off: 'Below Target', onEvt: 'Reaches Target', offEvt: 'Drops Below Target' },
       { id: `probe:${p.label}|step_due`, section: 'individual', icon: 'thermometer', entity: `probe:${p.label}`, trait: 'step_due', label: `${p.name}: Next Cook Step`, sub: `Individual Probe · ${tag}`, pill: p.name, kind: 'bool', on: 'Step Reached', off: 'Pending' },
-      { id: `probe:${p.label}|connected`, section: 'individual', icon: 'bluetooth', entity: `probe:${p.label}`, trait: 'connected', label: `${p.name}: Connection`, sub: `Individual Probe · ${tag}`, pill: p.name, kind: 'bool', on: 'Connected', off: 'Disconnected' },
     );
   }
   for (const [k, lbl] of OUTPUTS) {
     items.push({
       id: `output:${k}|state`, section: 'individual', icon: k === 'fan' ? 'fan' : 'zap',
-      entity: `output:${k}`, trait: 'state', label: `Output: ${lbl}`, sub: 'Individual Output', pill: lbl, kind: 'bool', on: 'On', off: 'Off',
+      entity: `output:${k}`, trait: 'state', label: `Output: ${lbl}`, sub: 'Individual Output', pill: lbl, kind: 'bool', on: 'On', off: 'Off', onEvt: 'Turns On', offEvt: 'Turns Off',
+    });
+  }
+  for (const [k, lbl] of SENSORS) {
+    items.push({
+      id: `sensor:${k}|state`, section: 'individual', icon: 'zap',
+      entity: `sensor:${k}`, trait: 'state', label: `Sensor: ${lbl}`, sub: 'Individual Sensor', pill: lbl, kind: 'bool', on: 'On', off: 'Off', onEvt: 'Turns On', offEvt: 'Turns Off',
     });
   }
   return items;
@@ -131,9 +162,10 @@ function isStateCondition(c, domain) {
   const ent = c.entity || domain || 'grill';
   const baseEnt = String(ent).split(':')[0];
   const tr = c.trait || '';
-  if (STATE_CATS.some((s) => s.entity === baseEnt && s.trait === tr)) return true;
-  if (baseEnt === 'output' && tr === 'state') return true;
-  if (c.op === 'is_on' || c.op === 'is_off' || typeof c.value === 'boolean') return true;
+  if (['is_on', 'is_off', 'changed', 'connects', 'disconnects', 'became_on', 'became_off', 'new_target', 'target_cleared', 'unavailable', 'available'].includes(c.op)) return true;
+  if (STATE_CATS.some((s) => s.entity === baseEnt && s.trait === tr && s.kind !== 'target_evt')) return true;
+  if ((baseEnt === 'output' || baseEnt === 'sensor') && tr === 'state') return true;
+  if (typeof c.value === 'boolean') return true;
   const tDef = domainOf(baseEnt)?.traits?.find((t) => t.id === tr);
   return tDef?.type === 'bool' || tDef?.type === 'enum' || tDef?.type === 'string';
 }
@@ -142,10 +174,14 @@ function condMeta(c, domain) {
   const u = degUnit();
   const hold = c.for_s > 0 ? ` · ${fmtForDuration(c.for_s)}` : '';
   if (isGroup(c)) {
-    const cnt = c.conditions.length;
+    const joiner = c.op === 'any' ? ' or ' : ' and ';
+    const parts = (c.conditions || []).map((k) => {
+      const m = condMeta(k, domain);
+      return isGroup(k) ? `(${m.title})` : `${m.pill} ${m.title}`;
+    }).filter(Boolean);
     return {
       icon: c.op === 'any' ? 'logic-or' : 'ampersand',
-      title: `${c.op === 'any' ? `If any of ${cnt} match` : `If ${cnt} condition${cnt === 1 ? '' : 's'} match`}${hold}`,
+      title: parts.length ? `${parts.join(joiner)}${hold}` : 'No conditions yet',
       pill: c.op === 'any' ? 'OR' : 'AND',
     };
   }
@@ -155,16 +191,25 @@ function condMeta(c, domain) {
   const pillOverride = instName ? (liveProbes().find((p) => p.label === instName)?.name || titleCase(instName)) : null;
 
   // State condition
-  const stDef = STATE_CATS.find((s) => s.entity === baseEnt && s.trait === tr)
-    || (baseEnt === 'output' && tr === 'state' ? { kind: 'bool', on: 'On', off: 'Off', pill: pillOverride || 'Output', label: 'Output' } : null);
+  const stDef = STATE_CATS.find((s) => (s.entity === ent || s.entity === baseEnt) && s.trait === tr)
+    || ((baseEnt === 'output' || baseEnt === 'sensor') && tr === 'state'
+      ? { kind: 'bool', on: 'On', off: 'Off', onEvt: 'Turns On', offEvt: 'Turns Off', pill: pillOverride || titleCase(baseEnt), label: titleCase(baseEnt) }
+      : null);
   if (stDef) {
-    if (stDef.kind === 'bool') {
+    if (c.op === 'unavailable') return { icon: 'activity', title: `Unavailable${hold}`, pill: pillOverride || stDef.pill };
+    if (c.op === 'available') return { icon: 'activity', title: `${stDef.kind === 'target_evt' ? 'Has Target' : 'Available'}${hold}`, pill: pillOverride || stDef.pill };
+    if (c.op === 'new_target') return { icon: 'activity', title: `New Target${hold}`, pill: pillOverride || stDef.pill };
+    if (c.op === 'target_cleared') return { icon: 'activity', title: `Target Cleared${hold}`, pill: pillOverride || stDef.pill };
+    if (c.op === 'changed') return { icon: 'activity', title: `Changed${hold}`, pill: pillOverride || stDef.pill };
+    if (c.op === 'connects' || c.op === 'became_on') return { icon: 'activity', title: `${stDef.onEvt || `Becomes ${stDef.on || 'On'}`}${hold}`, pill: pillOverride || stDef.pill };
+    if (c.op === 'disconnects' || c.op === 'became_off') return { icon: 'activity', title: `${stDef.offEvt || `Becomes ${stDef.off || 'Off'}`}${hold}`, pill: pillOverride || stDef.pill };
+    if (stDef.kind === 'bool' || stDef.kind === 'conn') {
       const wantOn = c.op !== 'is_off' && c.value !== false;
       return { icon: 'activity', title: `State is ${wantOn ? stDef.on : stDef.off}${hold}`, pill: pillOverride || stDef.pill };
     }
     if (stDef.kind === 'enum') {
       const not = c.op === '!=' || c.op === 'is_not';
-      return { icon: 'activity', title: `State ${not ? 'is not' : 'is'} ${c.value || 'Hold'}${hold}`, pill: pillOverride || stDef.pill };
+      return { icon: 'activity', title: `Mode ${not ? 'is not' : 'is'} ${modeLabel(c.value || 'Hold')}${hold}`, pill: pillOverride || stDef.pill };
     }
     return { icon: 'activity', title: `${stDef.label} ${c.op === '!=' ? '!=' : 'is'} ${c.value || '—'}${hold}`, pill: pillOverride || stDef.pill };
   }
@@ -213,7 +258,17 @@ function actionMeta(a, recipes = []) {
   if (a.type === 'mode') {
     const m = a.mode || 'Stop';
     const extra = m === 'Hold' && a.setpoint > 0 ? ` ${a.setpoint}${u}` : '';
-    return { icon: m === 'Stop' ? 'octagon-x' : 'flame', title: m === 'Stop' ? 'Emergency Stop' : `Set Mode: ${m}${extra}`, pill: 'Grill Mode' };
+    return { icon: m === 'Stop' ? 'octagon-x' : 'flame', title: m === 'Stop' ? 'Emergency Stop' : `Set Mode: ${modeLabel(m)}${extra}`, pill: 'Grill Mode' };
+  }
+  if (a.type === 'lid') {
+    return { icon: 'door-open', title: a.state === false ? 'Cancel Lid Open' : 'Trigger Lid Open', pill: 'Lid' };
+  }
+  if (a.type === 'recipe_step') {
+    const map = { next: 'Continue Recipe Step', skip: 'Skip Recipe Step', back: 'Previous Recipe Step', stop: 'Stop Recipe' };
+    return { icon: 'book-open', title: map[a.op] || 'Continue Recipe Step', pill: 'Recipe' };
+  }
+  if (a.type === 'smoke_plus') {
+    return { icon: 'cloud', title: `Smoke+ ${a.enabled === false ? 'Off' : 'On'}`, pill: 'Smoke+' };
   }
   if (a.type === 'output') {
     const lbl = titleCase(a.output || 'fan');
@@ -300,35 +355,49 @@ function syncLegacyActionFields(r) {
 
 function summarise(r) {
   const dom = r.select?.domain || 'grill';
-  const what = describeNode(r.when, dom, true);
-  const modeTag = r.trigger_mode === 'monitor' ? 'Monitor · ' : '';
-  const trig = r.rearm_on_setpoint ? 'On new setpoint · ' : r.rearm_on_mode ? 'On mode change · ' : '';
+  const trigs = Array.isArray(r.triggers) && r.triggers.length
+    ? r.triggers.map((t) => condFullTitle(t, dom, r.select)).join(' or ')
+    : describeNode(r.when, dom, true);
   const nAct = Array.isArray(r.actions) ? r.actions.length : 1;
   const actTag = nAct > 1 ? ` → ${nAct} actions` : '';
-  return `${modeTag}${trig}${what || 'No conditions'}${actTag}`;
+  return `${trigs || 'No triggers'}${actTag}`;
 }
 
-const blankRule = () => ({
-  id: `r${Date.now().toString(36)}`,
-  name: 'New Automation',
-  enabled: true,
-  trigger_mode: 'edge',
-  ignore_unavailable: true,
-  select: { domain: 'grill', role: 'Food', link: 'any', match: 'any', include: [], exclude: [] },
-  when: { op: 'all', conditions: [{ entity: 'grill', trait: 'within', op: '<=', value: PF.units === 'C' ? 5 : 10, for_s: 180 }] },
-  actions: [
-    { type: 'notify', title: 'Grill Reached Set Point', body: 'Pit is at {grill_temp} (target {setpoint}).', level: 'normal', sinks: ['app', 'webpush', 'pushover'] },
-  ],
-  title: 'Grill Reached Set Point',
-  body: 'Pit is at {grill_temp} (target {setpoint}).',
-  level: 'normal',
-  sinks: ['app', 'webpush', 'pushover'],
-  for_s: 0,
-  cooldown_s: 300,
-  repeat_s: 0,
-  only_while_cooking: true,
-  rearm_on_setpoint: true,
-});
+function isAutomationRule(r) {
+  if (!r) return false;
+  if (r.kind === 'automation') return true;
+  if (Array.isArray(r.actions) && r.actions.length) {
+    return r.actions.some((a) => a && a.type && a.type !== 'notify' && a.type !== 'display');
+  }
+  return false;
+}
+
+const blankRule = (mode = 'notifications') => {
+  const isAuto = mode === 'automations';
+  return {
+    id: `r${Date.now().toString(36)}`,
+    kind: isAuto ? 'automation' : 'notification',
+    name: '',
+    enabled: true,
+    ignore_unavailable: true,
+    select: { domain: 'grill', role: 'any', link: 'any', match: 'any', include: [], exclude: [] },
+    triggers: [isAuto
+      ? { entity: 'grill', trait: 'mode', op: '==', value: 'Hold', for_s: 300, _open: true }
+      : { entity: 'grill', trait: 'mode', op: 'changed', for_s: 0, _open: true }],
+    when: { op: 'all', conditions: [] },
+    actions: [isAuto
+      ? { type: 'mode', mode: 'Shutdown', _open: false }
+      : { type: 'notify', title: '', body: '', level: 'normal', sinks: ['app', 'webpush'], _open: false }],
+    title: '',
+    body: '',
+    level: 'normal',
+    sinks: ['app', 'webpush'],
+    for_s: 0,
+    cooldown_s: 60,
+    repeat_s: 0,
+    only_while_cooking: false,
+  };
+};
 
 const setpointReachedPreset = () => ({
   id: `r${Date.now().toString(36)}`,
@@ -419,10 +488,92 @@ const overheatSafetyPreset = () => ({
   rearm_on_setpoint: false,
 });
 
+const btDisconnectPreset = () => ({
+  id: `r${Date.now().toString(36)}`,
+  name: 'Bluetooth Probe Disconnected',
+  enabled: true,
+  trigger_mode: 'edge',
+  ignore_unavailable: false,
+  select: { domain: 'probe', role: 'Food', link: 'bluetooth', match: 'any', include: [], exclude: [] },
+  when: {
+    op: 'all',
+    conditions: [
+      { entity: 'probe', trait: 'connected', op: 'disconnects', for_s: 0 },
+    ],
+  },
+  actions: [
+    { type: 'notify', title: '{probe} Disconnected', body: 'Lost Bluetooth connection to {probe}.', level: 'high', sinks: ['app', 'webpush', 'pushover', 'ntfy'] },
+  ],
+  title: '{probe} Disconnected',
+  body: 'Lost Bluetooth connection to {probe}.',
+  level: 'high',
+  sinks: ['app', 'webpush', 'pushover', 'ntfy'],
+  for_s: 0,
+  cooldown_s: 120,
+  repeat_s: 0,
+  only_while_cooking: true,
+});
+
+const holdTimeoutPreset = () => ({
+  id: `r${Date.now().toString(36)}`,
+  name: 'Hold Timeout to Finish',
+  enabled: true,
+  trigger_mode: 'edge',
+  ignore_unavailable: true,
+  select: { domain: 'grill', role: 'any', link: 'any', match: 'any', include: [], exclude: [] },
+  when: {
+    op: 'all',
+    conditions: [
+      { entity: 'grill', trait: 'mode', op: '==', value: 'Hold', for_s: 300 },
+    ],
+  },
+  actions: [
+    { type: 'notify', title: 'Hold Complete — Finishing', body: 'Grill held for 5 min. Starting Finish cooldown.', level: 'normal', sinks: ['app', 'webpush'] },
+    { type: 'mode', mode: 'Shutdown' },
+  ],
+  title: 'Hold Complete — Finishing',
+  body: 'Grill held for 5 min. Starting Finish cooldown.',
+  level: 'normal',
+  sinks: ['app', 'webpush'],
+  for_s: 0,
+  cooldown_s: 300,
+  repeat_s: 0,
+  only_while_cooking: true,
+});
+
+const lidSensorPreset = () => ({
+  id: `r${Date.now().toString(36)}`,
+  name: 'Lid Sensor Auto-Pause',
+  enabled: true,
+  trigger_mode: 'edge',
+  ignore_unavailable: true,
+  select: { domain: 'grill', role: 'any', link: 'any', match: 'any', include: [], exclude: [] },
+  when: {
+    op: 'all',
+    conditions: [
+      { entity: 'sensor:lid', trait: 'state', op: 'became_on', for_s: 0 },
+    ],
+  },
+  actions: [
+    { type: 'lid', state: true },
+  ],
+  title: 'Lid Opened',
+  body: 'Lid sensor triggered lid-open recovery.',
+  level: 'info',
+  sinks: ['app'],
+  for_s: 0,
+  cooldown_s: 5,
+  repeat_s: 0,
+  only_while_cooking: true,
+});
+
 // ---- editor -------------------------------------------------------------
 
-function ruleEditor(rule, isNew, allRules, recipes = []) {
+function ruleEditor(rule, isNew, allRules, recipes = [], mode = 'notifications') {
   const r = structuredClone(rule);
+  const isAuto = mode === 'automations' || isAutomationRule(r);
+  const noun = isAuto ? 'Automation' : 'Notification';
+  const plural = isAuto ? 'Automations' : 'Notifications';
   r.select ||= { domain: 'grill', role: 'any', link: 'any', match: 'any' };
   r.when ||= { op: 'all', conditions: [] };
   if (!isGroup(r.when)) r.when = { op: 'all', conditions: [r.when] };
@@ -430,6 +581,22 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
   if (r.for_s > 0 && !r.when.for_s) r.when.for_s = r.for_s;
   r.for_s = 0;
   hoistFor(r.when);
+  /* Normalize triggers[] array (Home Assistant When -> And if -> Then do model).
+   * Legacy rules that only had when[] keep working seamlessly: promote their first condition into triggers[]
+   * only when editing a new rule; existing legacy rules show triggers[] or when[] cleanly. */
+  if (!Array.isArray(r.triggers)) {
+    if (r.trigger && Array.isArray(r.trigger.conditions) && r.trigger.conditions.length) {
+      r.triggers = r.trigger.conditions;
+    } else if (!isNew && r.when.conditions.length) {
+      r.triggers = [...r.when.conditions];
+      r.when.conditions = [];
+    } else {
+      r.triggers = [];
+    }
+  }
+  delete r.trigger;
+  delete r.rearm_on_setpoint;
+  delete r.rearm_on_mode;
   ensureRuleActions(r);
 
   return pushScreen((close) => {
@@ -445,12 +612,24 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
         try {
           const p = await api('/rules/preview', { body: r });
           preview.innerHTML = '';
-          preview.append(
+          preview.append(...[
             el('div', { class: 'pv-title' }, p.title || '(Untitled)'),
             p.body ? el('div', { class: 'pv-body' }, p.body) : null,
-            el('div', { class: 'meta' }, `${p.selected} watched · ${p.matching} matching`));
+            el('div', { class: 'meta' }, `${p.selected} watched · ${p.matching} matching`),
+          ].filter(Boolean));
         } catch { /* leave last preview */ }
       }, 300);
+    };
+
+    const pickTriggerDialog = (onAdd) => {
+      const defTol = PF.units === 'C' ? 5 : 10;
+      const clip = clipPaste();
+      haMenuDialog('Add Trigger', [
+        clip && !isGroup(clip) ? { icon: 'clipboard', label: `Paste: ${condFullTitle(clip, r.select.domain, r.select)}`, action: () => { clip._open = true; onAdd(clip); } } : null,
+        clip && !isGroup(clip) ? { sep: true } : null,
+        { icon: 'activity', label: 'Entity state', sub: 'Probe connects/disconnects, mode changes, sensor on/off, target events', action: () => onAdd({ entity: 'grill', trait: 'mode', op: 'changed', for_s: 0, _open: true }) },
+        { icon: 'gauge', label: 'Entity numeric state', sub: 'Pit temp > threshold for duration, probe temp, battery, hopper, Pi', action: () => onAdd({ entity: 'grill', trait: 'temp', op: '>=', value: PF.units === 'C' ? 288 : 550, for_s: 10, _open: true }) },
+      ]);
     };
 
     const pickConditionDialog = (onAdd) => {
@@ -474,12 +653,15 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
         { icon: 'bell', label: 'Send Notification', sub: 'App, Pushover, ntfy, or this device', action: () => onAdd({ type: 'notify', title: r.name || '{grill}', body: '', level: 'normal', sinks: ['app', 'webpush', 'pushover'], _open: true }) },
         { icon: 'monitor', label: 'Display on Grill Screen', sub: 'Flash alert on ILI9341 display', action: () => onAdd({ type: 'display', text: r.name || 'Alert', _open: true }) },
         { sep: true },
-        { icon: 'flame', label: 'Set Grill Mode / E-Stop', sub: 'Emergency Stop, Shutdown, Hold, Smoke, Manual', action: () => onAdd({ type: 'mode', mode: 'Stop', setpoint: PF.units === 'C' ? 107 : 225, _open: true }) },
+        { icon: 'flame', label: 'Set Grill Mode / E-Stop', sub: 'Emergency Stop, Finish, Hold, Smoke, Startup, Manual', action: () => onAdd({ type: 'mode', mode: 'Stop', setpoint: PF.units === 'C' ? 107 : 225, _open: true }) },
+        { icon: 'door-open', label: 'Trigger / Cancel Lid Open', sub: 'Enter or cancel lid-open recovery pause', action: () => onAdd({ type: 'lid', state: true, _open: true }) },
         { icon: 'fan', label: 'Control Output', sub: 'Fan, auger, igniter, or power with duration', action: () => onAdd({ type: 'output', output: 'fan', state: true, fan_pct: 100, duration_s: 300, _open: true }) },
+        { icon: 'cloud', label: 'Toggle Smoke+', sub: 'Turn Smoke+ fan cycling on or off', action: () => onAdd({ type: 'smoke_plus', enabled: true, _open: true }) },
         { icon: 'crosshair', label: 'Set Target', sub: 'Pit setpoint or probe target temperature', action: () => onAdd({ type: 'set_target', target_kind: 'pit', label: '', temp: PF.units === 'C' ? 107 : 225, _open: true }) },
         { icon: 'clock', label: 'Wait / Delay', sub: 'Pause before the next action', action: () => onAdd({ type: 'delay', duration_s: 300, _open: true }) },
         { icon: 'timer', label: 'Set Timer', sub: 'Start the grill cook timer', action: () => onAdd({ type: 'timer', seconds: 600, after: 0, _open: true }) },
         { icon: 'play', label: 'Run Recipe', sub: 'Start a saved cook recipe', action: () => onAdd({ type: 'recipe', recipe_id: recipes[0]?.id || 0, _open: true }) },
+        { icon: 'book-open', label: 'Control Recipe Step', sub: 'Continue, skip, go back, or stop active recipe', action: () => onAdd({ type: 'recipe_step', op: 'next', _open: true }) },
       ]);
     };
 
@@ -526,7 +708,7 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
       const head = el('summary', { class: 'ha-card-head' },
         el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
         el('span', { class: 'ha-type-ic' }, lucide(meta0.icon, 'ic')),
-        el('div', { class: 'ha-card-titles ha-title-row' }, titleEl, pillEl),
+        el('div', { class: 'ha-card-titles ha-title-row' }, pillEl, titleEl),
         menuBtn);
 
       const cBody = el('div', { class: 'ha-card-body' });
@@ -579,38 +761,90 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
               r.select.domain = 'probe';
               if (picked.role) r.select.role = picked.role;
             }
-            if (picked.kind === 'bool') { node.op = 'is_on'; node.value = true; }
-            else if (picked.kind === 'enum') { node.op = '=='; node.value = picked.options[0]; }
+            if (picked.kind === 'conn') { node.op = 'disconnects'; delete node.value; }
+            else if (picked.kind === 'target_evt') { node.op = 'new_target'; delete node.value; }
+            else if (picked.kind === 'bool') { node.op = 'is_on'; node.value = true; }
+            else if (picked.kind === 'enum') { node.op = '=='; node.value = picked.options[0][0]; }
             else { node.op = '=='; node.value = ''; }
             touched();
             redraw();
           }, { label: 'Entity' }));
 
-          if (curSt.kind === 'bool') {
-            const isOn = node.op !== 'is_off' && node.value !== false;
+          if (curSt.kind === 'conn') {
+            const connOpts = [
+              ['connects', curSt.onEvt || 'Connects'],
+              ['disconnects', curSt.offEvt || 'Disconnects'],
+              ['is_on', curSt.on || 'Connected'],
+              ['is_off', curSt.off || 'Disconnected'],
+              ['unavailable', 'Unavailable'],
+            ];
+            const curOp = connOpts.some(([v]) => v === node.op) ? node.op : 'disconnects';
             cBody.append(el('div', { class: 'field' },
               el('label', {}, 'If State'),
-              segmented([['on', curSt.on], ['off', curSt.off]], isOn ? 'on' : 'off', (v) => {
-                node.op = v === 'on' ? 'is_on' : 'is_off';
-                node.value = v === 'on';
+              selectBox(connOpts, curOp, (v) => {
+                node.op = v;
+                if (v === 'is_on') node.value = true;
+                else if (v === 'is_off') node.value = false;
+                else delete node.value;
+                touched();
+                syncTitle();
+              })));
+          } else if (curSt.kind === 'target_evt') {
+            const tgOpts = [
+              ['new_target', 'New Target Set'],
+              ['target_cleared', 'Target Cleared'],
+              ['available', 'Has Target'],
+              ['unavailable', 'No Target / Unavailable'],
+            ];
+            const curOp = tgOpts.some(([v]) => v === node.op) ? node.op : 'new_target';
+            cBody.append(el('div', { class: 'field' },
+              el('label', {}, 'If State'),
+              selectBox(tgOpts, curOp, (v) => {
+                node.op = v;
+                delete node.value;
+                touched();
+                syncTitle();
+              })));
+          } else if (curSt.kind === 'bool') {
+            const bOpts = [
+              ['is_on', curSt.on || 'On'],
+              ['is_off', curSt.off || 'Off'],
+              ['became_on', curSt.onEvt || `Turns ${curSt.on || 'On'}`],
+              ['became_off', curSt.offEvt || `Turns ${curSt.off || 'Off'}`],
+              ['unavailable', 'Unavailable'],
+            ];
+            const curOp = bOpts.some(([v]) => v === node.op) ? node.op : (node.value === false ? 'is_off' : 'is_on');
+            cBody.append(el('div', { class: 'field' },
+              el('label', {}, 'If State'),
+              selectBox(bOpts, curOp, (v) => {
+                node.op = v;
+                if (v === 'is_on') node.value = true;
+                else if (v === 'is_off') node.value = false;
+                else delete node.value;
                 touched();
                 syncTitle();
               })));
           } else if (curSt.kind === 'enum') {
-            cBody.append(
+            const eOp = ['==', '!=', 'changed'].includes(node.op) ? node.op : '==';
+            cBody.append(...[
               el('div', { class: 'field' },
                 el('label', {}, 'If State'),
-                segmented([['==', 'Is'], ['!=', 'Is Not']], node.op === '!=' ? '!=' : '==', (v) => {
-                  node.op = v; touched(); syncTitle();
+                segmented([['==', 'Is'], ['!=', 'Is Not'], ['changed', 'Changed']], eOp, (v) => {
+                  node.op = v;
+                  if (v === 'changed') delete node.value;
+                  else if (!node.value) node.value = curSt.options[0][0];
+                  touched();
+                  redraw();
                 })),
-              el('div', { class: 'field' },
-                el('label', {}, 'Value'),
-                selectBox(curSt.options.map((m) => [m, m]), String(node.value || curSt.options[0]), (v) => {
+              eOp !== 'changed' ? el('div', { class: 'field' },
+                el('label', {}, 'Mode'),
+                selectBox(curSt.options, String(node.value || curSt.options[0][0]), (v) => {
                   node.value = v; touched(); syncTitle();
-                })));
+                })) : null,
+            ].filter(Boolean));
           } else {
             const strVal = isRefValue(node.value) ? '' : String(node.value ?? '');
-            cBody.append(
+            cBody.append(...[
               el('div', { class: 'field' },
                 el('label', {}, 'If State'),
                 selectBox([['==', 'Equals'], ['!=', 'Does not equal'], ['not_empty', 'Is not empty']], node.op || '==', (v) => {
@@ -621,7 +855,8 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
                 el('input', {
                   type: 'text', value: strVal, placeholder: 'e.g. E01_OVERTEMP',
                   onchange: (e) => { node.value = e.target.value; touched(); syncTitle(); },
-                })) : null);
+                })) : null,
+            ].filter(Boolean));
           }
         } else {
           const items = buildNumericEntityItems();
@@ -805,7 +1040,7 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
       const head = el('summary', { class: 'ha-card-head' },
         el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
         el('span', { class: 'ha-type-ic' }, lucide(meta0.icon, 'ic')),
-        el('div', { class: 'ha-card-titles ha-title-row' }, titleEl, pillEl),
+        el('div', { class: 'ha-card-titles ha-title-row' }, pillEl, titleEl),
         menuBtn);
 
       const aBody = el('div', { class: 'ha-card-body' });
@@ -924,6 +1159,27 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
             selectBox([['0', 'Notify Only'], ['1', 'Keep Warm'], ['2', 'Shutdown Grill']], String(act.after || 0), (v) => {
               act.after = parseInt(v, 10) || 0; touched(); syncActTitle();
             })));
+      } else if (act.type === 'lid') {
+        aBody.append(el('div', { class: 'field' },
+          el('label', {}, 'Lid Recovery Action'),
+          segmented([['open', 'Trigger Lid Open'], ['close', 'Cancel Lid Open']], act.state === false ? 'close' : 'open', (v) => {
+            act.state = v === 'open'; touched(); syncActTitle();
+          })));
+      } else if (act.type === 'recipe_step') {
+        aBody.append(el('div', { class: 'field' },
+          el('label', {}, 'Recipe Action'),
+          selectBox([
+            ['next', 'Continue (Next Step)'],
+            ['skip', 'Skip Current Step'],
+            ['back', 'Previous Step'],
+            ['stop', 'Stop Recipe'],
+          ], act.op || 'next', (v) => { act.op = v; touched(); syncActTitle(); })));
+      } else if (act.type === 'smoke_plus') {
+        aBody.append(el('div', { class: 'field' },
+          el('label', {}, 'Smoke+'),
+          segmented([['on', 'Turn On'], ['off', 'Turn Off']], act.enabled === false ? 'off' : 'on', (v) => {
+            act.enabled = v === 'on'; touched(); syncActTitle();
+          })));
       } else if (act.type === 'recipe') {
         const recOpts = recipes.length ? recipes.map((x) => [String(x.id), x.name || `Recipe #${x.id}`]) : [['0', 'No saved recipes']];
         aBody.append(el('div', { class: 'field' },
@@ -940,82 +1196,18 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
     const draw = () => {
       body.innerHTML = '';
       const sel = r.select;
-      const usesCategoryProbe = sel.domain === 'probe' || JSON.stringify(r.when).includes('"entity":"probe"');
+      const usesCategoryProbe = sel.domain === 'probe'
+        || JSON.stringify(r.triggers).includes('"entity":"probe"')
+        || JSON.stringify(r.when).includes('"entity":"probe"');
       const instances = liveProbes();
 
       const nameCard = el('div', { class: 'card tight cg-set-card' },
         el('div', { class: 'field' },
-          el('label', {}, 'Automation Name'),
+          el('label', {}, `${noun} Name`),
           el('input', {
-            type: 'text', value: r.name || '', placeholder: 'e.g. Overheat Safety Shutdown',
+            type: 'text', value: r.name || '', placeholder: isAuto ? 'e.g. Overheat Safety Shutdown' : 'e.g. Grill Reached Set Point',
             onchange: (e) => { r.name = e.target.value; touched(); },
           })));
-
-      // Step 1: Trigger (Node-RED event trigger vs constant monitor + ignore options)
-      const trigMode = r.rearm_on_setpoint ? 'setpoint' : r.rearm_on_mode ? 'mode' : 'always';
-      const evalMode = r.trigger_mode === 'monitor' ? 'monitor' : 'edge';
-      const trigSub = [
-        evalMode === 'monitor' ? 'Constant Monitor' : 'State Change Event',
-        trigMode === 'setpoint' ? 'New Setpoint' : trigMode === 'mode' ? 'Mode Change' : null,
-        r.only_while_cooking !== false ? 'Cooking only' : null,
-      ].filter(Boolean).join(' · ');
-
-      const triggerCard = el('details', { class: 'ha-card', open: true },
-        el('summary', { class: 'ha-card-head' },
-          el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
-          el('span', { class: 'ha-type-ic' }, lucide('zap', 'ic')),
-          el('div', { class: 'ha-card-titles' },
-            el('div', { class: 'ha-card-title' }, 'Trigger'),
-            el('div', { class: 'ha-card-sub' }, trigSub))),
-        el('div', { class: 'ha-card-body' },
-          el('div', { class: 'field' },
-            el('label', {}, 'Trigger Mode'),
-            segmented([['edge', 'State Event'], ['monitor', 'Constant Monitor']], evalMode, (v) => {
-              r.trigger_mode = v;
-              touched();
-              draw();
-            }),
-            el('div', { class: 'help' }, evalMode === 'monitor'
-              ? 'Continuously checks while condition holds (respects For duration and cooldown).'
-              : 'Fires once when the state transitions to true, then waits until it resets.')),
-          el('div', { class: 'field' },
-            el('label', {}, 'Re-Arm On'),
-            selectBox([
-              ['always', 'Always Armed (Condition Only)'],
-              ['setpoint', 'New Setpoint Set'],
-              ['mode', 'Grill Mode Changed'],
-            ], trigMode, (v) => {
-              r.rearm_on_setpoint = v === 'setpoint';
-              r.rearm_on_mode = v === 'mode';
-              touched();
-              draw();
-            })),
-          el('div', { class: 'field' },
-            el('label', {}, 'Ignore State Change When'),
-            el('div', { class: 'nr-check-list' },
-              el('label', { class: 'nr-check-row' },
-                el('input', {
-                  type: 'checkbox', checked: !!r.ignore_unavailable,
-                  onchange: (e) => { r.ignore_unavailable = e.target.checked; touched(); },
-                }),
-                el('span', {}, 'Probe / entity is unavailable or disconnected')),
-              el('label', { class: 'nr-check-row' },
-                el('input', {
-                  type: 'checkbox', checked: r.only_while_cooking !== false,
-                  onchange: (e) => { r.only_while_cooking = e.target.checked; touched(); draw(); },
-                }),
-                el('span', {}, 'Grill is stopped (only active while cooking)'))))));
-
-      // Step 2: Conditions
-      const condList = el('div', { class: 'ha-nested-list' });
-      r.when.conditions.forEach((c, ci) => condList.append(renderConditionCard(c, r.when.conditions, ci, draw)));
-      if (!r.when.conditions.length) {
-        condList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add a State, Numeric State, AND, or OR condition.'));
-      }
-      condList.append(el('button', {
-        type: 'button', class: 'ha-add-pill',
-        onclick: () => pickConditionDialog((c) => { r.when.conditions.push(c); touched(); draw(); }),
-      }, lucide('plus', 'ic'), el('span', {}, 'Add condition')));
 
       const probeScope = usesCategoryProbe ? el('div', { class: 'card tight cg-set-card', style: 'margin-bottom:8px' },
         el('div', { class: 'field' }, el('label', {}, 'Probe Category Scope'),
@@ -1038,25 +1230,61 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
             }, p.name);
           }))) : null) : null;
 
-      const whenCard = el('details', { class: 'ha-card', open: true },
+      // Step 1: When (Triggers — OR-joined: ANY trigger firing starts the automation)
+      const trigList = el('div', { class: 'ha-nested-list' });
+      r.triggers.forEach((t, ti) => trigList.append(renderConditionCard(t, r.triggers, ti, draw)));
+      if (!r.triggers.length) {
+        trigList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add one or more triggers (when ANY trigger fires, this automation runs).'));
+      }
+      trigList.append(el('button', {
+        type: 'button', class: 'ha-add-pill',
+        onclick: () => pickTriggerDialog((t) => { r.triggers.push(t); touched(); draw(); }),
+      }, lucide('plus', 'ic'), el('span', {}, 'Add trigger')));
+
+      const triggerCard = el('details', { class: 'ha-card', open: true },
+        el('summary', { class: 'ha-card-head' },
+          el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+          el('span', { class: 'ha-type-ic' }, lucide('zap', 'ic')),
+          el('div', { class: 'ha-card-titles' },
+            el('div', { class: 'ha-card-title' }, 'When'),
+            el('div', { class: 'ha-card-sub' }, r.triggers.length
+              ? `Any of ${r.triggers.length} trigger${r.triggers.length === 1 ? '' : 's'} fires`
+              : 'No triggers yet'))),
+        el('div', { class: 'ha-card-body' },
+          probeScope,
+          trigList));
+
+      // Step 2: And if (Conditions — optional guards checked when a trigger fires)
+      const condList = el('div', { class: 'ha-nested-list' });
+      r.when.conditions.forEach((c, ci) => condList.append(renderConditionCard(c, r.when.conditions, ci, draw)));
+      if (!r.when.conditions.length) {
+        condList.append(el('p', { class: 'help', style: 'margin:0' }, 'Optional: add conditions that must also be true when triggered (e.g. Grill Mode is Hold).'));
+      }
+      condList.append(el('button', {
+        type: 'button', class: 'ha-add-pill',
+        onclick: () => pickConditionDialog((c) => { r.when.conditions.push(c); touched(); draw(); }),
+      }, lucide('plus', 'ic'), el('span', {}, 'Add condition')));
+
+      const whenCard = el('details', { class: 'ha-card', open: r.when.conditions.length > 0 },
         el('summary', { class: 'ha-card-head' },
           el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
           el('span', { class: 'ha-type-ic' }, lucide(r.when.op === 'any' ? 'logic-or' : 'ampersand', 'ic')),
           el('div', { class: 'ha-card-titles' },
-            el('div', { class: 'ha-card-title' }, 'Conditions'),
-            el('div', { class: 'ha-card-sub' }, `${r.when.op === 'any' ? 'OR · Any' : 'AND · All'} of ${r.when.conditions.length} condition${r.when.conditions.length === 1 ? '' : 's'}`))),
+            el('div', { class: 'ha-card-title' }, 'And if'),
+            el('div', { class: 'ha-card-sub' }, r.when.conditions.length
+              ? r.when.conditions.map((c) => { const m = condMeta(c, sel.domain || 'grill'); return isGroup(c) ? `(${m.title})` : `${m.pill} ${m.title}`; }).join(r.when.op === 'any' ? ' or ' : ' and ')
+              : 'Optional · Always allow'))),
         el('div', { class: 'ha-card-body' },
           r.when.conditions.length > 1 ? el('div', { class: 'field' },
             el('label', {}, 'Match Mode'),
             segmented([['all', 'AND (All)'], ['any', 'OR (Any)']], r.when.op, (v) => { r.when.op = v; touched(); draw(); })) : null,
-          probeScope,
           condList));
 
-      // Step 3: Compoundable Multi-Action Automation Chain
+      // Step 3: Then do (Sequential multi-action automation chain)
       const actList = el('div', { class: 'ha-nested-list' });
       r.actions.forEach((a, ai) => actList.append(renderActionCard(a, r.actions, ai, draw)));
       if (!r.actions.length) {
-        actList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add one or more actions (Notify, Display, Set Mode, Run Fan, Delay, etc.).'));
+        actList.append(el('p', { class: 'help', style: 'margin:0' }, 'Add one or more actions to perform when triggered.'));
       }
       actList.append(el('button', {
         type: 'button', class: 'ha-add-pill',
@@ -1068,7 +1296,7 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
           el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
           el('span', { class: 'ha-type-ic' }, lucide('play', 'ic')),
           el('div', { class: 'ha-card-titles' },
-            el('div', { class: 'ha-card-title' }, 'Actions'),
+            el('div', { class: 'ha-card-title' }, 'Then do'),
             el('div', { class: 'ha-card-sub' }, `${r.actions.length} action${r.actions.length === 1 ? '' : 's'} in sequence`))),
         el('div', { class: 'ha-card-body' },
           actList,
@@ -1083,9 +1311,22 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
               el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
               el('span', { class: 'ha-type-ic' }, lucide('sliders-horizontal', 'ic')),
               el('div', { class: 'ha-card-titles' },
-                el('div', { class: 'ha-card-title', style: 'font-size:13px' }, 'Cooldown & Advanced'))),
+                el('div', { class: 'ha-card-title', style: 'font-size:13px' }, 'Options & Cooldown'))),
             el('div', { class: 'ha-card-body' },
-              forDurationField(r, 'cooldown_s', () => touched(), { label: 'Cooldown Between Fires' }),
+              el('div', { class: 'nr-check-list', style: 'margin-bottom:8px' },
+                el('label', { class: 'nr-check-row' },
+                  el('input', {
+                    type: 'checkbox', checked: !!r.ignore_unavailable,
+                    onchange: (e) => { r.ignore_unavailable = e.target.checked; touched(); },
+                  }),
+                  el('span', {}, 'Ignore when probe / entity is unavailable')),
+                el('label', { class: 'nr-check-row' },
+                  el('input', {
+                    type: 'checkbox', checked: !!r.only_while_cooking,
+                    onchange: (e) => { r.only_while_cooking = e.target.checked; touched(); },
+                  }),
+                  el('span', {}, 'Only run while grill is cooking'))),
+              forDurationField(r, 'cooldown_s', () => touched(), { label: 'Cooldown Between Runs' }),
               forDurationField(r, 'repeat_s', () => touched(), { label: 'Repeat Every (0 = once per trigger)' }),
               el('div', { class: 'field' },
                 el('label', {}, 'Stands In For (silences these while active)'),
@@ -1124,8 +1365,13 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
     };
 
     const prepareSave = () => {
+      if (!r.name || !r.name.trim()) r.name = summarise(r).slice(0, 48) || `New ${noun}`;
+      const hasGrillAction = Array.isArray(r.actions) && r.actions.some((a) => a && a.type && a.type !== 'notify' && a.type !== 'display');
+      r.kind = (hasGrillAction || isAuto) ? 'automation' : 'notification';
       syncLegacyActionFields(r);
-      return stripUiFlags(r);
+      const out = stripUiFlags(r);
+      delete out.trigger;
+      return out;
     };
 
     const dismiss = async () => {
@@ -1136,7 +1382,7 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
       el('div', { class: 'sheet-body' }, body),
       screenActions({
         onDelete: isNew ? null : () => close('delete'),
-        deleteTitle: 'Delete Notification',
+        deleteTitle: `Delete ${noun}`,
         onCancel: dismiss,
         onSave: () => close(prepareSave()),
         dirty: isNew,
@@ -1144,12 +1390,15 @@ function ruleEditor(rule, isNew, allRules, recipes = []) {
     let base = JSON.stringify(prepareSave());
     setTimeout(() => { ready = true; base = JSON.stringify(prepareSave()); }, 0);
     return wrap;
-  }, { title: isNew ? 'New Notification' : rule.name, back: 'Notifications' });
+  }, { title: isNew ? `New ${noun}` : rule.name, back: plural });
 }
 
 // ---- the table ----------------------------------------------------------
 
-export async function renderRules(view) {
+export async function renderRules(view, { mode = 'notifications' } = {}) {
+  const isAuto = mode === 'automations';
+  const noun = isAuto ? 'Automation' : 'Notification';
+  const plural = isAuto ? 'Automations' : 'Notifications';
   await catalogue();
   const [data, recData] = await Promise.all([
     api('/rules'),
@@ -1168,23 +1417,17 @@ export async function renderRules(view) {
     } catch (e) { toast(e.message, true); draw(); }
   };
   const edit = async (rule, isNew) => {
-    const r = await ruleEditor(rule, isNew, rules, recipes);
+    const r = await ruleEditor(rule, isNew, rules, recipes, mode);
     if (!r) return;
     if (r === 'delete') {
-      if (!await confirmDialog('Delete Notification?', rule.name, 'Delete', true)) return;
+      if (!await confirmDialog(`Delete ${noun}?`, rule.name, 'Delete', true)) return;
       rules = rules.filter((x) => x.id !== rule.id);
     } else if (isNew) rules.push(r);
     else rules = rules.map((x) => (x.id === r.id ? r : x));
     await save();
   };
 
-  const addNewPrompt = () => haMenuDialog('New Automation / Notification', [
-    { icon: 'crosshair', label: 'Grill Reached Set Point', sub: 'New Setpoint → Pit ±10° for 3 min → Notify', action: () => edit(setpointReachedPreset(), true) },
-    { icon: 'thermometer', label: 'Food Probe At Target', sub: 'Food Probes (Inline) = At Target → Notify & Screen', action: () => edit(probeAtTargetPreset(), true) },
-    { icon: 'octagon-x', label: 'Overheat Safety Shutdown', sub: 'Pit ≥ 550° for 15s → Notify → E-Stop → Fan 5 min', action: () => edit(overheatSafetyPreset(), true) },
-    { sep: true },
-    { icon: 'plus', label: 'Custom Automation', sub: 'Start with a blank automation', action: () => edit(blankRule(), true) },
-  ]);
+  const addNewPrompt = () => edit(blankRule(mode), true);
 
   let filter = 'all';
   const FILTERS = [['all', 'All'], ['on', 'On'], ['off', 'Off']];
@@ -1194,7 +1437,8 @@ export async function renderRules(view) {
 
   const draw = () => {
     list.innerHTML = '';
-    const shown = [...rules]
+    const bucket = rules.filter((r) => (isAuto ? isAutomationRule(r) : !isAutomationRule(r)));
+    const shown = [...bucket]
       .filter((r) => filter === 'all' || (filter === 'on' ? r.enabled !== false : r.enabled === false))
       .sort(byUrgencyThenName);
     for (const r of shown) {
@@ -1209,17 +1453,20 @@ export async function renderRules(view) {
               el('span', { class: 's' }, summarise(r)))),
           sw)));
     }
-    if (!shown.length) list.append(el('p', { class: 'help', style: 'padding:var(--sp-3)' }, rules.length ? 'No notifications in this filter.' : 'No Conditional Notifications'));
+    if (!shown.length) {
+      list.append(el('p', { class: 'help', style: 'padding:var(--sp-3)' },
+        bucket.length ? `No ${plural.toLowerCase()} in this filter.` : `No ${plural} yet. Tap Add ${noun} below to create one.`));
+    }
   };
   draw();
 
   const xfer = transferActions({
-    what: 'notifications', filename: 'pifire-notifications',
+    what: plural.toLowerCase(), filename: `pifire-${plural.toLowerCase()}`,
     fetchDoc: () => api('/rules/export'),
     confirmText: 'Matching IDs are replaced. Temperatures convert to this grill\u2019s unit.',
     importDoc: async (doc) => {
       const r = await api('/rules/import', { body: doc });
-      toast(`Imported ${r.imported} notification${r.imported === 1 ? '' : 's'}${r.replaced ? `, ${r.replaced} replaced` : ''}`);
+      toast(`Imported ${r.imported} rule${r.imported === 1 ? '' : 's'}${r.replaced ? `, ${r.replaced} replaced` : ''}`);
       rules = (await api('/rules')).rules || [];
       draw();
     },
@@ -1227,10 +1474,10 @@ export async function renderRules(view) {
 
   const bar = actionBar(
     [iconBtn('upload', 'Import', { onclick: xfer.upload }), iconBtn('download', 'Export', { onclick: xfer.download })],
-    [actionBtn('add', 'Add Notification', { size: '', class: 'primary', onclick: addNewPrompt })]);
+    [actionBtn('add', `Add ${noun}`, { size: '', class: 'primary', onclick: addNewPrompt })]);
 
   view.append(
-    el('h2', {}, 'Conditional Notifications'),
+    el('h2', {}, plural),
     filterBar,
     list);
   queueMicrotask(() => (view.closest('main') || view).append(bar));

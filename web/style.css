@@ -5242,8 +5242,18 @@ body.ha-is-dragging {
   display: flex;
   flex-direction: row !important;
   align-items: center;
-  gap: 8px;
+  row-gap: 6px;
+  column-gap: 8px;
   flex-wrap: wrap;
+}
+.ha-title-row .ha-card-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.3;
+}
+.ha-title-row + .ha-card-sub {
+  margin-top: 3px;
 }
 .ha-entity-pill {
   display: inline-flex;
