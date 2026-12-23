@@ -5949,11 +5949,97 @@ body.ha-is-dragging {
 }
 
 .tb-ind.tb-timer.idle {
-  width: 30px;
-  padding: 0;
+  width: auto;
+  padding: 0 4px;
+  gap: 2px;
   background: transparent;
   border-color: transparent;
   color: var(--text);
+}
+.tb-timer .tb-caret {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.7;
+  margin-left: -1px;
+}
+.tb-timer .tb-caret svg {
+  width: 12px;
+  height: 12px;
+}
+/* Timer dropdown entry popup (anchored under topbar timer button) */
+.tp-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tp-hms-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tp-hms-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.tp-hms-in {
+  width: 100%;
+  min-height: 46px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line2);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  text-align: center;
+  padding: 6px 10px;
+}
+.tp-hms-in:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.tp-hms-in.paused {
+  color: var(--muted);
+}
+.tp-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.tp-qbtn {
+  min-height: 38px;
+  padding: 6px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.tp-ctrl-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.tp-ctrl-grid .btn {
+  min-height: 40px;
+  padding: 6px 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tp-ctrl-grid .btn .ic svg {
+  width: 13px;
+  height: 13px;
+}
+.tp-ctrl-grid .btn:disabled {
+  opacity: 0.4;
 }
 
 /* Unified segmented slider-pill mode control bar on Home:
@@ -6003,6 +6089,11 @@ body.ha-is-dragging {
   gap: 3px;
   font-size: 13px;
 }
+.cg-remote.cols-5 .cg-rm-key {
+  padding: 5px 2px;
+  gap: 2px;
+  font-size: 12px;
+}
 .cg-rm-key.cta {
   color: var(--accent-ink);
 }
@@ -6011,12 +6102,35 @@ body.ha-is-dragging {
   color: var(--text);
 }
 .cg-rm-key.active {
-  background: var(--surface2);
-  color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
-.cg-rm-key.active .ic {
-  color: var(--accent-ink);
+.cg-rm-key.active .ic,
+.cg-rm-key.active .cg-rm-caret {
+  color: var(--on-accent);
+  opacity: 0.92;
+}
+.cg-rm-key.active .cg-rm-sub {
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--on-accent);
+}
+.cg-rm-key.active.cool {
+  background: var(--info);
+  color: var(--on-info);
+}
+.cg-rm-key.active.cool .ic {
+  color: var(--on-info);
+}
+.cg-rm-key.active.danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+.cg-rm-key.active.danger .ic {
+  color: var(--on-danger);
+}
+.cg-rm-key.active:disabled {
+  opacity: 1;
 }
 .cg-rm-key.primary {
   background: var(--accent);
@@ -6055,19 +6169,41 @@ body.ha-is-dragging {
 @media (max-width: 767px) {
   .cg-home {
     gap: 8px;
-    padding-bottom: 58px;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
   .cg-chamber {
     padding: 11px 13px 10px;
     gap: 8px;
   }
   .cg-status-strip.is-recipe {
-    padding: 10px 12px;
-    gap: 7px;
+    padding: 8px 11px;
+    gap: 5px;
   }
   .cg-rc-btn {
-    height: 36px;
-    font-size: 13px;
+    height: 32px;
+    font-size: 12.5px;
+  }
+  /* Keep Pit + Recipe + Food Probes visible above the docked control bar on iPhone */
+  .cg-home:has(.cg-status-strip.is-recipe) {
+    gap: 6px;
+  }
+  .cg-home:has(.cg-status-strip.is-recipe) .cg-chamber {
+    padding: 9px 12px 8px;
+    gap: 6px;
+  }
+  .cg-home:has(.cg-status-strip.is-recipe) .cg-chamber-temp {
+    font-size: 36px;
+    line-height: 1;
+  }
+  .cg-home:has(.cg-status-strip.is-recipe) .cg-spark svg {
+    max-height: 40px;
+  }
+  .cg-home:has(.cg-status-strip.is-recipe) .cg-phase-foot {
+    padding-top: 6px;
+  }
+  .cg-home:has(.cg-status-strip.is-recipe) .cg-pcard {
+    min-height: 82px;
+    padding: 7px 9px;
   }
   .cg-home-foot {
     position: fixed;

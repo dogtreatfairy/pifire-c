@@ -1150,11 +1150,12 @@ window.addEventListener('hashchange', route);
  * is up, red when it is not. */
 let lastNet = {};
 function overTailscale(net) {
+  const host = location.hostname.toLowerCase();
+  if (/\.ts\.net$/.test(host) || /^100\./.test(host)) return true;
   const ts = net && net.tailscale;
   if (!ts) return false;
-  const host = location.hostname.toLowerCase();
   const name = (ts.name || '').toLowerCase();
-  return (name && (host === name || host === name.split('.')[0])) || /\.ts\.net$/.test(host) || /^100\./.test(host);
+  return !!(name && (host === name || host === name.split('.')[0]));
 }
 /* The tunnel's hostname is only known to the grill once a request has come through it, so until the
    status stream says so, being on the address this page was loaded from is not enough to tell. */
@@ -1187,41 +1188,32 @@ function paintNet() {
   if (!wifi) return;
   const net = lastNet;
   wifi.hidden = false;
-  if (!PF.connected) {
-    wifi.className = 'tb-ind bad';
-    wifi.title = 'Disconnected from grill';
-    wifi.replaceChildren(el('span', { class: 'sig-off', 'aria-label': 'Disconnected' },
-      bars(4, 'wifi'),
-      el('span', { class: 'sig-x', 'aria-hidden': 'true' }, '×')));
-    return;
-  }
   const ts = overTailscale(net);
   const cf = !ts && overCloudflare(net);
-  const routeBadge = ts
-    ? el('span', { class: 'sig-ts-ic', title: 'Tailscale' }, brandIcon('tailscale'))
-    : cf
-      ? el('span', { class: 'sig-ts-ic', title: 'Cloudflare' }, brandIcon('cloudflare-mono'))
-      : null;
+  if (!PF.connected) {
+    wifi.className = 'tb-ind bad';
+    wifi.title = ts ? 'Disconnected from grill (Tailscale)' : 'Disconnected from grill';
+    wifi.replaceChildren(ts ? brandIcon('tailscale') : lucide('network'));
+    return;
+  }
   const routePrefix = ts ? 'Tailscale · ' : cf ? 'Cloudflare · ' : '';
 
   if (net.hotspot) {
-    wifi.className = `tb-ind warn${routeBadge ? ' has-route' : ''}`;
+    wifi.className = 'tb-ind warn';
     wifi.title = `${routePrefix}Setup hotspot: ${net.ssid || ''}`;
-    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge, el('span', { class: 'tb-tag' }, 'AP')));
+    wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'AP'));
   } else if (net.signal > 0) {
-    wifi.className = `tb-ind${routeBadge ? ' has-route' : ''}`;
+    wifi.className = 'tb-ind';
     wifi.title = `${routePrefix}${net.ssid || 'Wi-Fi'} · ${net.signal}%`;
-    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge, bars(wifiBars(net.signal), 'wifi')));
+    wifi.replaceChildren(bars(wifiBars(net.signal), 'wifi'));
   } else if (net.ip) {
-    wifi.className = `tb-ind${routeBadge ? ' has-route' : ''}`;
+    wifi.className = 'tb-ind';
     wifi.title = `${routePrefix}Wired · ${net.ip}`;
-    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge, el('span', { class: 'tb-tag' }, 'LAN')));
-  } else if (routeBadge) {
-    wifi.className = 'tb-ind has-route';
-    wifi.title = ts ? 'Connected via Tailscale' : 'Connected via Cloudflare';
-    wifi.replaceChildren(el('span', { class: 'sig-wrap' }, routeBadge));
+    wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'LAN'));
   } else {
-    wifi.hidden = true;
+    wifi.className = 'tb-ind';
+    wifi.title = routePrefix ? `Connected via ${ts ? 'Tailscale' : 'Cloudflare'}` : 'Connected';
+    wifi.replaceChildren(bars(4, 'wifi'));
   }
 }
 
@@ -1238,7 +1230,13 @@ function headerPanel(btn, render) {
   closePanel();
   const box = el('div', { class: 'hpanel', role: 'dialog' });
   const scrim = el('div', { class: 'hpanel-scrim', onclick: () => closePanel() });
-  const paint = () => { box.replaceChildren(render(closePanel)); };
+  let inst = null;
+  const paint = () => {
+    if (inst && typeof inst.sync === 'function') { inst.sync(); return; }
+    const out = render(closePanel);
+    if (out && out.root) { inst = out; box.replaceChildren(out.root); }
+    else box.replaceChildren(out);
+  };
   document.body.append(scrim, box);
   /* Hung off the button that opened it, measured rather than computed: the header's height is the
      safe-area inset plus its padding, and guessing that in CSS goes wrong on exactly the notched
@@ -1268,47 +1266,164 @@ const onPanelKey = (e) => { if (e.key === 'Escape') closePanel(); };
  * to remember. The chip carries the time itself rather than a bare glyph -- the whole point is to
  * answer "how long left" without tapping anything -- and it is not there at all when nothing is
  * counting, so the header stays quiet during a cook that needs no timer. */
+function fmtHMS(secs) {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+function parseHMS(str) {
+  const raw = String(str || '').trim();
+  if (!raw) return 0;
+  const parts = raw.split(':').map((x) => parseInt(x.trim(), 10));
+  if (parts.some((n) => Number.isNaN(n) || n < 0)) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] * 60;
+}
+
 let lastTimer = null, lastRecipe = null;
-function timerPanel() {
-  const t = lastTimer || {}, r = lastRecipe || {};
-  const rows = [];
-  if (t.running) {
-    const send = (op, extra) => cmd({ cmd: 'timer', op, ...extra }).then(() => openPanel?.paint());
-    rows.push(el('div', { class: 'tp-row' },
-      el('div', { class: 'tp-head' },
-        el('div', { class: 'tp-name' }, 'Timer'),
-        el('div', { class: `tp-time${t.paused ? ' paused' : ''}` }, fmtDur(t.remaining))),
-      el('div', { class: 'tp-bar' }, el('i', { style: `width:${t.duration > 0 ? Math.max(0, Math.min(100, 100 - (t.remaining / t.duration) * 100)) : 0}%` })),
-      /* Stop ends it, so it sits on the dismissive side; the button that keeps it going sits on
-         the committing side, as everywhere else in the app. */
-      el('div', { class: 'tp-acts' },
-        el('button', { class: 'btn sm danger', type: 'button', onclick: () => send('cancel') }, iconEl('square'), 'Stop'),
-        el('button', { class: 'btn sm ghost', type: 'button', disabled: !(t.duration > 0),
-          onclick: () => send('start', { seconds: Math.round(t.duration), after: t.after || 0 }) }, iconEl('rotate-ccw'), 'Reset'),
-        el('button', { class: 'btn sm primary', type: 'button', onclick: () => send(t.paused ? 'resume' : 'pause') },
-          iconEl(t.paused ? 'play' : 'pause'), t.paused ? 'Resume' : 'Pause'))));
-  }
-  /* A recipe step counting down is a running timer too, and during a six-hour cook it is the one
-     that matters. It is shown, not driven: a step is advanced on the Cook page, where the rest of
-     the recipe is, not from a drop-down that only knows about clocks. */
-  if (r.active && r.remaining_s > 0) {
-    rows.push(el('button', { class: 'tp-row tp-link', type: 'button', onclick: () => { closePanel(); location.hash = '#/cook'; } },
-      el('div', { class: 'tp-head' },
-        el('div', { class: 'tp-name' }, `${r.name} \u00b7 step ${(r.step ?? 0) + 1} of ${r.nsteps || 0}`),
+function makeTimerPanel() {
+  let draftSec = lastTimer?.running ? Math.max(0, Math.round(lastTimer.remaining || 0)) : 0;
+  let dirty = false;
+
+  const hmsInput = el('input', {
+    type: 'text',
+    class: 'tp-hms-in',
+    inputmode: 'numeric',
+    placeholder: '00:00:00',
+    'aria-label': 'Timer duration (hh:mm:ss)',
+    value: fmtHMS(draftSec),
+    onfocus: () => { dirty = true; hmsInput.select(); },
+    oninput: () => { dirty = true; draftSec = parseHMS(hmsInput.value); syncBtns(); },
+    onblur: () => {
+      draftSec = parseHMS(hmsInput.value);
+      hmsInput.value = fmtHMS(draftSec);
+      if (lastTimer?.running && !lastTimer.paused) dirty = false;
+      syncBtns();
+    },
+    onkeydown: (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); startBtn.click(); }
+    },
+  });
+
+  const barFill = el('i', { style: 'width:0%' });
+  const barWrap = el('div', { class: 'tp-bar', hidden: true }, barFill);
+
+  const send = (op, extra) => cmd({ cmd: 'timer', op, ...extra }).then(() => { dirty = false; openPanel?.paint(); });
+
+  const addMins = (mins) => {
+    const t = lastTimer || {};
+    if (t.running && !dirty) {
+      const next = Math.max(60, Math.round(t.remaining || 0) + mins * 60);
+      send('start', { seconds: next, after: t.after || 0 });
+    } else {
+      draftSec = Math.max(0, parseHMS(hmsInput.value) + mins * 60);
+      hmsInput.value = fmtHMS(draftSec);
+      dirty = true;
+      syncBtns();
+    }
+  };
+
+  const quickGrid = el('div', { class: 'tp-quick-grid' },
+    ...[1, 5, 15, 30, 45, 60].map((m) => el('button', {
+      type: 'button', class: 'btn sm tp-qbtn', onclick: () => addMins(m),
+    }, `+${m} Min`)));
+
+  const startBtn = el('button', {
+    type: 'button', class: 'btn sm primary',
+    onclick: () => {
+      const t = lastTimer || {};
+      const secs = parseHMS(hmsInput.value);
+      if (t.running && t.paused && !dirty) {
+        send('resume');
+      } else if (secs > 0) {
+        send('start', { seconds: secs, after: t.after || 0 });
+      } else {
+        toast('Enter a time or tap +Min', true);
+        hmsInput.focus();
+      }
+    },
+  }, iconEl('play'), el('span', {}, 'Start'));
+
+  const pauseBtn = el('button', {
+    type: 'button', class: 'btn sm',
+    onclick: () => send('pause'),
+  }, iconEl('pause'), el('span', {}, 'Pause'));
+
+  const stopBtn = el('button', {
+    type: 'button', class: 'btn sm danger',
+    onclick: () => { draftSec = 0; hmsInput.value = fmtHMS(0); dirty = false; send('cancel'); },
+  }, iconEl('square'), el('span', {}, 'Stop'));
+
+  const resetBtn = el('button', {
+    type: 'button', class: 'btn sm ghost',
+    onclick: () => {
+      const t = lastTimer || {};
+      if (t.running && t.duration > 0) {
+        send('start', { seconds: Math.round(t.duration), after: t.after || 0 });
+      } else {
+        draftSec = 0;
+        hmsInput.value = fmtHMS(0);
+        dirty = false;
+        syncBtns();
+      }
+    },
+  }, iconEl('rotate-ccw'), el('span', {}, 'Reset'));
+
+  const actRow = el('div', { class: 'tp-ctrl-grid' }, startBtn, pauseBtn, stopBtn, resetBtn);
+  const recSlot = el('div', { class: 'tp-rec-slot', hidden: true });
+
+  const syncBtns = () => {
+    const t = lastTimer || {};
+    const running = !!t.running;
+    const paused = !!t.paused;
+    const secs = parseHMS(hmsInput.value);
+    startBtn.disabled = running && !paused && !dirty;
+    startBtn.classList.toggle('primary', !running || paused || dirty);
+    pauseBtn.disabled = !running || paused;
+    stopBtn.disabled = !running;
+    resetBtn.disabled = !running && secs === 0;
+  };
+
+  const sync = () => {
+    const t = lastTimer || {}, r = lastRecipe || {};
+    if (t.running && document.activeElement !== hmsInput && !dirty) {
+      draftSec = Math.max(0, Math.round(t.remaining || 0));
+      hmsInput.value = fmtHMS(draftSec);
+    }
+    hmsInput.classList.toggle('paused', !!(t.running && t.paused));
+    barWrap.hidden = !t.running;
+    if (t.running) {
+      const pct = t.duration > 0 ? Math.max(0, Math.min(100, 100 - (t.remaining / t.duration) * 100)) : 0;
+      barFill.style.width = `${pct}%`;
+    }
+    if (r.active && r.remaining_s > 0) {
+      recSlot.hidden = false;
+      recSlot.replaceChildren(el('button', {
+        class: 'tp-row tp-link', type: 'button',
+        onclick: () => { closePanel(); location.hash = '#/cook'; },
+      }, el('div', { class: 'tp-head' },
+        el('div', { class: 'tp-name' }, `${r.name} · step ${(r.step ?? 0) + 1} of ${r.nsteps || 0}`),
         el('div', { class: 'tp-time' }, fmtDur(r.remaining_s)))));
-  }
-  if (!t.running) {
-    rows.push(el('button', {
-      class: 'btn primary block', type: 'button', style: 'margin-top:4px',
-      onclick: async () => {
-        closePanel();
-        const { timerDialog } = await import('./pages/cook.js');
-        const res = await timerDialog();
-        if (res) { cmd({ cmd: 'timer', op: 'start', ...res }); toast('Timer started'); }
-      },
-    }, iconEl('timer'), 'Start Timer'));
-  }
-  return el('div', { class: 'tp' }, ...rows);
+    } else {
+      recSlot.hidden = true;
+    }
+    syncBtns();
+  };
+
+  const root = el('div', { class: 'tp tp-entry' },
+    el('div', { class: 'tp-hms-wrap' },
+      el('label', { class: 'tp-hms-lbl' }, 'Timer (hh:mm:ss)'),
+      hmsInput,
+      barWrap),
+    quickGrid,
+    actRow,
+    recSlot);
+
+  sync();
+  return { root, sync };
 }
 const iconEl = (name) => { const w = el('span', { class: 'ic' }); import('./icons.js').then((m) => w.append(m.icon(name))); return w; };
 
@@ -1320,14 +1435,14 @@ function paintTimer(s) {
   const running = !!(lastTimer?.running) || !!(lastRecipe?.active && lastRecipe.remaining_s > 0);
   btn.hidden = false;
   if (!running) {
-    if (openPanel?.btn === btn) closePanel();
     btn.className = 'tb-ind tb-timer idle';
-    btn.title = 'Start Timer';
-    btn.setAttribute('aria-label', 'Start Timer');
-    if (btn.dataset.txt !== '') {
-      btn.dataset.txt = '';
-      btn.replaceChildren(iconEl('timer'));
+    btn.title = 'Timer';
+    btn.setAttribute('aria-label', 'Timer');
+    if (btn.dataset.txt !== 'idle') {
+      btn.dataset.txt = 'idle';
+      btn.replaceChildren(iconEl('timer'), el('span', { class: 'tb-caret' }, iconEl('chevron-down')));
     }
+    openPanel?.paint();
     return;
   }
   /* Whichever is closest to going off is what the header shows, because that is the one about to
@@ -1341,7 +1456,7 @@ function paintTimer(s) {
   const txt = fmtDur(soonest);
   if (btn.dataset.txt !== txt) {
     btn.dataset.txt = txt;
-    btn.replaceChildren(iconEl('timer'), el('span', { class: 'tb-tag' }, txt));
+    btn.replaceChildren(iconEl('timer'), el('span', { class: 'tb-tag' }, txt), el('span', { class: 'tb-caret' }, iconEl('chevron-down')));
   }
   openPanel?.paint();
 }
@@ -1441,15 +1556,8 @@ setTimeout(fitViewport, 500);
   document.getElementById('bell')?.addEventListener('click', openNotifications);
   document.getElementById('ind-screen')?.addEventListener('click', openGrillScreen);
   document.getElementById('nav-brand')?.addEventListener('click', () => { location.hash = '#/home'; });
-  document.getElementById('ind-timer')?.addEventListener('click', async (e) => {
-    const running = !!(lastTimer?.running) || !!(lastRecipe?.active && lastRecipe.remaining_s > 0);
-    if (!running) {
-      const { timerDialog } = await import('./pages/cook.js');
-      const res = await timerDialog();
-      if (res) { cmd({ cmd: 'timer', op: 'start', ...res }); toast('Timer started'); }
-      return;
-    }
-    headerPanel(e.currentTarget, timerPanel);
+  document.getElementById('ind-timer')?.addEventListener('click', (e) => {
+    headerPanel(e.currentTarget, makeTimerPanel);
   });
   setTimeout(installHint, 2500);
   refreshAlarms();

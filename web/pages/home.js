@@ -440,16 +440,18 @@ export function buildDock(s) {
     case 'Startup':
     case 'Relight': {
       const toHold = s.next_mode === 'Hold' && s.setpoint > 0;
-      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
-        key('', MODE_ICON.Smoke, 'Smoke', null,
+      const suLbl = s.mode === 'Relight' ? 'Relight' : 'Startup';
+      return [el('div', { class: 'cg-remote cols-4', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('active', null, suLbl, null, null, { active: true }),
+        key('', null, 'Smoke', null,
           () => confirmDialog('Skip to Smoke?', 'Ends startup. Confirm the fire is lit.', 'Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true }))),
-        key(toHold ? 'active' : '', MODE_ICON.Hold, toHold ? `Hold ${fmtTemp(s.setpoint)}°` : 'Hold', null,
+        key('', null, toHold ? `Hold ${fmtTemp(s.setpoint)}°` : 'Hold', null,
           (e) => {
             const btn = e.currentTarget;
             if (toHold) holdAt(s, true, false, null, btn);
             else confirmDialog('Skip to Hold?', 'Ends startup. Confirm the fire is lit.', 'Hold').then((ok) => ok && holdAt(s, false, true, null, btn));
-          }, { active: toHold, caret: true }),
-        key('danger', MODE_ICON.Shutdown, 'Finish', null, () => shutdown(s)))];
+          }, { caret: true }),
+        key('danger', null, 'Finish', null, () => shutdown(s)))];
     }
     case 'Smoke':
       return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
@@ -462,10 +464,12 @@ export function buildDock(s) {
         key('active', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}°`, null, (e) => holdAt(s, true, false, null, e.currentTarget), { active: true, caret: true }),
         key('danger', MODE_ICON.Shutdown, 'Finish', null, () => shutdown(s)))];
     case 'Shutdown': {
-      const rem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
-      return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
-        key('active', MODE_ICON.Shutdown, rem > 0 ? `Finishing · ${fmtDur(rem)}` : 'Finishing…', null, null, { disabled: true }),
-        key('danger', MODE_ICON.Stop, 'Stop Now', null, () => stopGrill(s)))];
+      return [el('div', { class: 'cg-remote cols-5', role: 'group', 'aria-label': 'Grill Mode Slider' },
+        key('active cool', null, 'Finish', null, null, { active: true }),
+        key('danger', null, 'Stop', null, () => stopGrill(s), { aria: 'Emergency Stop' }),
+        key('', null, 'Startup', null, () => cmd({ cmd: 'mode', mode: 'Startup' })),
+        key('', null, 'Smoke', null, () => cmd({ cmd: 'mode', mode: 'Smoke' })),
+        key('', null, 'Hold', null, (e) => holdAt(s, false, false, null, e.currentTarget), { caret: true }))];
     }
     case 'Manual':
       return [el('div', { class: 'cg-remote', role: 'group', 'aria-label': 'Grill Mode Slider' },
