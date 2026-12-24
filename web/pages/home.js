@@ -510,6 +510,12 @@ async function openTimerControl(s) {
     el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => close() }, 'Close')));
 }
 
+function canSkipStartup(s) {
+  const pit = s?.probes?.find((p) => p.role === 'Primary');
+  const minOp = PF.settings?.safety?.min_target ?? (PF.units === 'C' ? 71 : 160);
+  return !!(pit && pit.valid && pit.temp >= minOp);
+}
+
 export function buildDock(s) {
   const pm = PF.settings?.cycle_data?.PMode ?? 2;
   const key = (cls, ic, label, sub, onclick, opts = {}) => el('button', {
@@ -541,15 +547,19 @@ export function buildDock(s) {
     case 'Relight': {
       const toHold = s.next_mode === 'Hold' && s.setpoint > 0;
       const suLbl = s.mode === 'Relight' ? 'Relight' : 'Startup';
+      const hotEnough = canSkipStartup(s);
+      const askSkip = (modeLbl) => confirmDialog(
+        `Skip to ${modeLbl}?`,
+        hotEnough ? 'Ends startup. Confirm the fire is lit.' : 'Grill is not at operating temperature. Confirm skip startup?',
+        'Skip Startup',
+        !hotEnough);
       return [el('div', { class: 'cg-remote cols-4', role: 'group', 'aria-label': 'Grill Mode Slider' },
         key('active', null, suLbl, null, null, { active: true }),
-        key('', null, 'Smoke', null,
-          () => confirmDialog('Skip to Smoke?', 'Ends startup. Confirm the fire is lit.', 'Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true }))),
+        key('', null, 'Smoke', null, () => askSkip('Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true }))),
         key('', null, toHold ? `Hold ${fmtTemp(s.setpoint)}°` : 'Hold', null,
           (e) => {
             const btn = e.currentTarget;
-            if (toHold) holdAt(s, true, false, null, btn);
-            else confirmDialog('Skip to Hold?', 'Ends startup. Confirm the fire is lit.', 'Hold').then((ok) => ok && holdAt(s, false, true, null, btn));
+            askSkip('Hold').then((ok) => ok && holdAt(s, false, true, null, btn));
           }, { caret: true }),
         key('', null, 'Finish', null, () => shutdown(s)))];
     }
@@ -1013,12 +1023,18 @@ export function renderHome(view) {
           if (await confirmDialog('Previous Step?', `Restart step ${stepIx}?`, 'Back')) cmd({ cmd: 'recipe', op: 'back' });
         },
       }, lucide('chevron-left', 'ic'), el('span', {}, 'Back'));
+      const isStartupStep = !rc.waiting && (rc.step_mode === 'Startup' || s.mode === 'Startup' || s.mode === 'Relight');
       const nextBtn = el('button', {
-        type: 'button', class: `cg-rc-btn${rc.waiting ? ' primary' : ''}`,
+        type: 'button',
+        class: `cg-rc-btn${rc.waiting ? ' primary' : ''}`,
         onclick: async () => {
           if (rc.waiting) {
             if (rc.needs_lid) { toast('Open Lid to Continue'); return; }
             if (await confirmDialog('Continue Recipe?', rc.message || 'Proceed to next step.', 'Continue')) cmd({ cmd: 'recipe', op: 'next' });
+          } else if (isStartupStep && !canSkipStartup(s)) {
+            if (await confirmDialog('Skip Startup?', 'Grill is not at operating temperature. Confirm skip startup?', 'Skip Startup', true)) {
+              cmd({ cmd: 'recipe', op: 'skip' });
+            }
           } else if (await confirmDialog('Skip Step?', `End step ${stepIx + 1} and move to step ${stepIx + 2}?`, 'Skip')) {
             cmd({ cmd: 'recipe', op: 'skip' });
           }
@@ -1054,8 +1070,8 @@ export function renderHome(view) {
     probesHdr.hidden = probeGrid.hidden;
     probesPanel.hidden = probeGrid.hidden;
 
-    // Pinned Bottom Mode Control Bar (only rebuilds when mode/setpoint/Smoke+/P-Mode changes)
-    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}`;
+    // Pinned Bottom Mode Control Bar (only rebuilds when mode/setpoint/Smoke+/P-Mode/startup-skip changes)
+    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${(s.mode === 'Startup' || s.mode === 'Relight') ? (canSkipStartup(s) ? 1 : 0) : 0}`;
     if (dk !== lastDockKey) {
       lastDockKey = dk;
       dock.replaceChildren(...buildDock(s));

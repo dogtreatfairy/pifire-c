@@ -560,6 +560,13 @@ void pf_control_request(pf_control *c, pf_mode mode, double setpoint_c)
 	c->req_setpoint_c = setpoint_c;
 }
 
+/* Startup may only be skipped once the pit is validly at or above the grill's minimum operating temperature. */
+static bool can_skip_startup(const pf_control *c)
+{
+	double min_op_c = c->cfg.min_target_c > 0 ? c->cfg.min_target_c : c->cfg.restart_hot_c;
+	return c->pit_valid && c->pit_c >= min_op_c;
+}
+
 static void apply_request(pf_control *c, double now)
 {
 	if (!c->req_pending) return;
@@ -620,7 +627,7 @@ static void apply_request(pf_control *c, double now)
 		 * (e.g. 350 F -> Hold 225 F or Smoke): do not over-fuel the barrel trying to force a rise
 		 * above 350 F. Coast directly into the target mode at minimum feed; stepdown_armed will
 		 * run igniter proving the moment the pit crosses down to the working temperature. */
-		if (c->pit_valid && c->pit_c >= c->cfg.restart_hot_c && work > 0 && c->pit_c > work + 15.0) {
+		if (can_skip_startup(c) && c->pit_c >= c->cfg.restart_hot_c && work > 0 && c->pit_c > work + 15.0) {
 			c->cook_start_wall = pf_wall();
 			c->auger_total_on_s = 0;
 			c->cook_max_pit_c = c->pit_c;
@@ -669,8 +676,8 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 		break;
 	case PF_CMD_MODE:
 		if (cmd->flag && (c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE) && (cmd->mode == PF_MODE_SMOKE || cmd->mode == PF_MODE_HOLD)) {
-			/* user forces the end of startup: the fire is lit by their judgement. The heating watch still
-			 * holds them to it: a pit that does not climb from here is a failed start. */
+			/* Explicit user-confirmed skip out of startup (UI confirms when below minimum operating temp).
+			 * The heating watch still holds them to it: a pit that does not climb from here is a failed start. */
 			double sp = cmd->num > 0 ? pf_to_c(cmd->num, u) : c->setpoint_c;
 			if (cmd->mode == PF_MODE_HOLD && sp <= 0) sp = c->cfg.after_startup_setpoint_c;
 			c->setpoint_c = sp;
@@ -836,7 +843,15 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 	/* Stepping by hand, forwards or back. The step is ended or begun again exactly as the recipe
 	 * would have done it; the app asks before sending either. */
 	case PF_CMD_RECIPE_SKIP:
-		if (c->recipe.active) { LOGI(TAG, "recipe '%s' step %d skipped by user", c->recipe.r.name, c->recipe.step + 1); recipe_advance(c, now); }
+		if (c->recipe.active) {
+			const pf_recipe_step *rs = &c->recipe.r.steps[c->recipe.step];
+			if ((rs->mode == PF_MODE_STARTUP || c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE) && !can_skip_startup(c)) {
+				LOGW(TAG, "recipe '%s': user confirmed skipping Startup at %.0f C", c->recipe.r.name, c->pit_c);
+				pf_safety_on_startup_exit(c, now);
+			}
+			LOGI(TAG, "recipe '%s' step %d skipped by user", c->recipe.r.name, c->recipe.step + 1);
+			recipe_advance(c, now);
+		}
 		break;
 	case PF_CMD_RECIPE_FLAG: {
 		int i = (int)cmd->num;
@@ -1123,7 +1138,7 @@ static void recipe_begin_step(pf_control *c, double now)
 	pf_recipe_step *s = &c->recipe.r.steps[c->recipe.step];
 	/* a step the cook marked to be skipped is passed over the moment the run reaches it, its
 	 * message unsaid */
-	if (c->recipe.step < 16 && c->recipe.flags[c->recipe.step] == 2) {
+	if (c->recipe.step < 16 && c->recipe.flags[c->recipe.step] == 2 && (s->mode != PF_MODE_STARTUP || can_skip_startup(c))) {
 		LOGI(TAG, "recipe '%s' step %d/%d skipped as asked", c->recipe.r.name, c->recipe.step + 1, c->recipe.r.nsteps);
 		c->recipe.flags[c->recipe.step] = 0;
 		c->recipe.said = true;
@@ -1166,7 +1181,7 @@ static void recipe_begin_step(pf_control *c, double now)
 		 * already at temperature used to drop it back into Startup and put the igniter on over a
 		 * live fire, and cost the cook the twenty minutes it takes to come back up. The step is
 		 * satisfied by the fire that is already there, and the run picks up at the next one. */
-		if (pf_mode_is_firing(c->mode)) LOGI(TAG, "recipe '%s': the grill is already lit, skipping the startup step", c->recipe.r.name);
+		if (pf_mode_is_firing(c->mode) && can_skip_startup(c)) LOGI(TAG, "recipe '%s': the grill is already lit and at temp, skipping the startup step", c->recipe.r.name);
 		else if (c->mode != PF_MODE_STARTUP) enter_mode(c, PF_MODE_STARTUP, now);
 		break;
 	case PF_MODE_SMOKE: case PF_MODE_HOLD:
