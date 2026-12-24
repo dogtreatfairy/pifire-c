@@ -63,6 +63,7 @@ typedef struct {
 	double pull_thick_mm;
 	double pull_amb_c;
 	double pull_setpoint_c;
+	double last_regime_cook_c;   /* setpoint/cook temp of current heating regime; purge stale slope on big jump */
 	double cook_start_t;
 	double max_rate_c_s;
 	pf_notify_step steps[PF_MAX_STEPS];
@@ -86,8 +87,9 @@ typedef struct {
 } pf_notify_probe;
 
 typedef struct {
-	bool running, paused;
+	bool running, paused, expired;
 	double end_t;           /* monotonic */
+	double expired_until;   /* monotonic pulse window so rules fire cleanly and re-arm */
 	double remaining;       /* when paused */
 	double duration;
 	int after;
@@ -190,6 +192,8 @@ static inline double pf_carryover_c(double rate_c_s)
  * and then climbs 40 F in two once the heat reaches it, and the rate only ever moves g between
  * its floor and its ceiling, a factor of two, where the gap moves the whole figure. */
 double pf_carryover_model_c(double rate_c_s, double centre_c, double cook_c);
+/* Physics-aware ETA (recent-regime slope + 1D PDE wet-bulb model) to any target temperature (C). */
+double pf_notify_probe_eta_to(const pf_notify *n, const char *label, double target_c);
 
 /* The same estimate corrected by what this grill's rests of this meat have actually done.
  *

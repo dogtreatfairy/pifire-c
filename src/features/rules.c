@@ -189,7 +189,7 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		{ "system", "restarted", "restarted.active" }, { "system", "restart_reason", "restarted.reason" },
 		{ "system", "restart_resuming", "restarted.resuming" },
 		{ "timer", "remaining", "timer.remaining" }, { "timer", "running", "timer.running" },
-		{ "timer", "paused", "timer.paused" },
+		{ "timer", "paused", "timer.paused" }, { "timer", "expired", "timer.expired" },
 		{ "recipe", "active", "recipe.active" }, { "recipe", "waiting", "recipe.waiting" },
 		{ "recipe", "step", "recipe.step" }, { "recipe", "remaining", "recipe.remaining_s" },
 		/* A recipe step, asked about while it is running. These only exist inside the facts a step

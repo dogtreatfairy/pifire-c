@@ -1704,7 +1704,7 @@ const blankStep = () => ({ mode: 'Hold', setpoint: PF.units === 'C' ? 110 : 225,
 /* The editor is a pushed screen with a pinned action bar, and each step is a fold -- the same two
    shapes the notification editor uses. It was a dialog full of <fieldset>s with arrow buttons,
    which is the one screen in the app that looked like a form someone had bolted on. */
-const STAGE_MODES = [['Hold', 'Hold'], ['Smoke', 'Smoke'], ['Shutdown', 'Finish']];
+const STAGE_MODES = [['Smoke', 'Smoke'], ['Hold', 'Hold'], ['Shutdown', 'Finish']];
 
 const defaultLeaf = (group = 'probe') => {
   const isC = PF.units === 'C';
@@ -1842,7 +1842,7 @@ const PROBE_SCOPES = [
   ['avg', 'Average Probe'],
 ];
 
-const MODE_ONLY = [['Hold', 'Hold'], ['Smoke', 'Smoke'], ['Shutdown', 'Finish']];
+const MODE_ONLY = [['Smoke', 'Smoke'], ['Hold', 'Hold'], ['Shutdown', 'Finish']];
 const CARRY_SHORT = {
   auto: 'Alert & auto-advance',
   prompt: 'Pause until confirmed',

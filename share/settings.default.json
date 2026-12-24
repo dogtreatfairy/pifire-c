@@ -161,7 +161,7 @@
     "prime_on_startup": 0,
     "start_to_mode": {
       "after_startup_mode": "Hold",
-      "primary_setpoint": 350,
+      "primary_setpoint": 225,
       "start_to_hold_prompt": true,
       "ask": true
     },
@@ -1160,6 +1160,59 @@
         ],
         "for_s": 0,
         "cooldown_s": 0,
+        "repeat_s": 0,
+        "only_while_cooking": false
+      },
+      {
+        "id": "timer-expired",
+        "name": "Timer Complete",
+        "enabled": true,
+        "select": {
+          "domain": "timer",
+          "match": "any"
+        },
+        "triggers": [
+          {
+            "entity": "timer",
+            "trait": "expired",
+            "op": "is_on",
+            "for_s": 0
+          }
+        ],
+        "when": {
+          "op": "all",
+          "conditions": []
+        },
+        "actions": [
+          {
+            "type": "notify",
+            "title": "Timer Complete",
+            "body": "Your cook timer has finished.",
+            "level": "high",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "TIMER DONE"
+          }
+        ],
+        "title": "Timer Complete",
+        "body": "Your cook timer has finished.",
+        "level": "high",
+        "flash": "TIMER DONE",
+        "sinks": [
+          "app",
+          "webpush",
+          "pushover",
+          "ntfy"
+        ],
+        "for_s": 0,
+        "cooldown_s": 5,
         "repeat_s": 0,
         "only_while_cooking": false
       }

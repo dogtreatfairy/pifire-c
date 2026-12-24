@@ -138,7 +138,8 @@ typedef struct {
 	/* manual */
 	double manual_until[PF_OUT_COUNT];
 	/* prime / startup / shutdown */
-	double prime_duration_s, prime_amount_g;
+	double prime_duration_s, prime_amount_g, prime_setpoint_c;
+	pf_mode prime_after_mode;
 	int ss_profile;
 	double pit_rate_c_min, pit_rate_last_c, pit_rate_last_t;   /* filtered pit slope, C per minute */
 	pf_safety safety;

@@ -143,6 +143,10 @@ int pf_api_command_json(const char *json, char *err, size_t errn)
 	} else if (!strcmp(cmd, "prime")) {
 		c.type = PF_CMD_PRIME; c.num = pf_json_num(j, "amount", 10);
 		pf_strlcpy(c.str, pf_json_str(j, "next", ""), sizeof c.str);
+		const char *am = pf_json_str(j, "after_mode", "");
+		if (!strcasecmp(am, "Hold")) c.mode = PF_MODE_HOLD;
+		else if (!strcasecmp(am, "Smoke")) c.mode = PF_MODE_SMOKE;
+		c.num2 = pf_json_num(j, "setpoint", 0);
 	} else if (!strcmp(cmd, "clear_error")) {
 		c.type = PF_CMD_CLEAR_ERROR;
 	} else if (!strcmp(cmd, "target")) {

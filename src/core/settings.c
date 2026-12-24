@@ -1009,6 +1009,23 @@ int pf_settings_init(const char *path)
 			LOGI(TAG, "settings migrated to schema 32 (Primary probe renamed Grill -> Pit)");
 			added = 1;
 		}
+		if (ver < 33) {
+			/* Default startup hold setpoint: 225 F (107 C) instead of 350 F if untouched. */
+			cJSON *stm = pf_json_path(g_root, "startup.start_to_mode");
+			if (stm) {
+				bool is_c = !strcasecmp(pf_json_str(g_root, "globals.units", "F"), "C");
+				double cur = pf_json_num(stm, "primary_setpoint", 0);
+				if ((!is_c && fabs(cur - 350.0) < 1.0) || (is_c && fabs(cur - 177.0) < 2.0)) {
+					double nv = is_c ? 107.0 : 225.0;
+					cJSON *sp = cJSON_GetObjectItem(stm, "primary_setpoint");
+					if (sp) cJSON_SetNumberValue(sp, nv); else cJSON_AddNumberToObject(stm, "primary_setpoint", nv);
+				}
+			}
+			cJSON *sv = cJSON_GetObjectItem(g_root, "schema_version");
+			if (sv) cJSON_SetNumberValue(sv, 33); else cJSON_AddNumberToObject(g_root, "schema_version", 33);
+			LOGI(TAG, "settings migrated to schema 33 (default startup hold setpoint 225 F)");
+			added = 1;
+		}
 		/* after the migrations so a new release's built-in rules reach an existing settings file */
 		if (adopt_builtin_rules(g_root, defaults)) added = 1;
 		cJSON_Delete(defaults);

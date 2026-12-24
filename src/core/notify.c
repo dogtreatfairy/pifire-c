@@ -1025,6 +1025,8 @@ void pf_notify_timer_start(pf_notify *n, double seconds, int after, double now)
 {
 	n->timer.running = true;
 	n->timer.paused = false;
+	n->timer.expired = false;
+	n->timer.expired_until = 0;
 	n->timer.duration = seconds;
 	n->timer.end_t = now + seconds;
 	n->timer.after = after;
@@ -1065,7 +1067,7 @@ static double weighted_slope(const double *temps, int n, double *last)
 
 double pf_notify_estimate_eta_to(const double *temps, int n, double target, double interval_s, double cook_c)
 {
-	if (n < 20) return -1;
+	if (n < 10) return -1;
 	double maxv = temps[0];
 	for (int i = 1; i < n; i++) if (temps[i] > maxv) maxv = temps[i];
 	if (target <= maxv) return -1;
@@ -1110,6 +1112,46 @@ double pf_notify_probe_rate_long(const pf_notify *n, const char *label)
 	for (int i = 0; i < cnt; i++) { num += (i - xbar) * (sm[i] - ybar); den += (i - xbar) * (i - xbar); }
 	double slope = den > 0 ? num / den / ETA_INTERVAL_S : 0;
 	return slope > 0 && isfinite(slope) ? slope : 0;
+}
+
+static void purge_stale_hist(pf_notify_probe *p)
+{
+	if (p->hist_len <= 3) return;
+	double keep[3];
+	int k = 3;
+	for (int i = 0; i < k; i++) {
+		keep[i] = p->hist[(p->hist_head - k + i + PF_ETA_SAMPLES) % PF_ETA_SAMPLES];
+	}
+	for (int i = 0; i < k; i++) p->hist[i] = keep[i];
+	p->hist_head = k % PF_ETA_SAMPLES;
+	p->hist_len = k;
+	p->eta_s = -1;
+	p->eta_step_s = -1;
+}
+
+static double combine_eta(double e_slope, double e_pde, double cur_c, bool has_climbed);
+
+double pf_notify_probe_eta_to(const pf_notify *n, const char *label, double target_c)
+{
+	const pf_notify_probe *p = pf_notify_find(n, label);
+	if (!p || p->hist_len < 1 || !(target_c > 0)) return -1;
+	double lin[PF_ETA_SAMPLES];
+	int cnt = p->hist_len;
+	for (int i = 0; i < cnt; i++) lin[i] = p->hist[(p->hist_head - cnt + i + PF_ETA_SAMPLES) % PF_ETA_SAMPLES];
+	double cur_c = lin[cnt - 1];
+	if (cur_c >= target_c) return 0;
+	double cook_c = p->cook_sm_c > 0 ? p->cook_sm_c : (n->cook_temp_c > 0 ? n->cook_temp_c : NAN);
+	if (n->cook_temp_c > 0 && (!isfinite(cook_c) || n->cook_temp_c > cook_c + 3.0)) cook_c = n->cook_temp_c;
+	double eff_mm = p->thickness_mm > 0 ? p->thickness_mm : (p->pull_thick_mm > 0 ? p->pull_thick_mm : pf_notify_default_thickness_mm(p->meat, p->done));
+	double L_m = pf_clamp(eff_mm, 8.0, 180.0) / 2000.0;
+	meat_thermo mt = thermo_for(p->meat, p->done, eff_mm);
+	double sear_fac = sear_factor_c(cook_c);
+	bool has_climbed = p->max_rate_c_s >= 0.0015;
+	double e_slope = pf_notify_estimate_eta_to(lin, cnt, target_c, ETA_INTERVAL_S, cook_c);
+	double e_pde = (p->pde_init && isfinite(cook_c) && cook_c > cur_c + 2.0)
+		? predict_pde_eta_s(p->pde_T, p->pde_w, L_m, &mt, cook_c, sear_fac, p->flux_gain, target_c)
+		: -1;
+	return combine_eta(e_slope, e_pde, cur_c, has_climbed);
 }
 
 static void push_sample(pf_notify_probe *p, double c)
@@ -1289,16 +1331,32 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		double rate_now = p->target_c > 0 ? pf_notify_probe_rate(n, p->label) : 0;
 		if (cooking && !p->removed && rate_now > p->max_rate_c_s) p->max_rate_c_s = rate_now;
 		double tick_dt = p->last_tick_t > 0 ? now - p->last_tick_t : 0;
+		/* Detect pit temperature regime transitions (e.g. 180 F smoke -> 225 F wrap in 3-2-1 ribs)
+		 * and purge stale slow-regime samples so ETA reflects the new cooking temperature immediately
+		 * without multi-minute lag from the lower-temp stage. */
+		double regime_c = (n->cook_temp_c > 0 && isfinite(cook_raw)) ? fmax(cook_raw, n->cook_temp_c)
+			: (n->cook_temp_c > 0 ? n->cook_temp_c : cook_raw);
+		if (cooking && isfinite(regime_c) && regime_c > 40.0) {
+			if (p->last_regime_cook_c > 40.0 && fabs(regime_c - p->last_regime_cook_c) >= 8.0) {
+				purge_stale_hist(p);
+				p->cook_sm_c = regime_c;
+				p->flux_gain = 0.5 * (p->flux_gain + 1.0);
+				p->last_regime_cook_c = regime_c;
+			} else if (!(p->last_regime_cook_c > 40.0)) {
+				p->last_regime_cook_c = regime_c;
+			}
+		}
 		if (isfinite(cook_raw)) {
 			if (!(p->cook_sm_c > 0)) p->cook_sm_c = cook_raw;
 			else {
-				double ctau = cook_raw > p->cook_sm_c ? 25.0 : 240.0;
+				double ctau = cook_raw > p->cook_sm_c ? 20.0 : 120.0;
 				p->cook_sm_c += (cook_raw - p->cook_sm_c) * fmin(1.0, tick_dt / ctau);
 			}
 		}
 		p->last_tick_t = now;
 		double cook_c = isfinite(cook_raw) ? p->cook_sm_c : NAN;
-		double sear_intent_c = isfinite(cook_c) ? fmax(cook_c, n->cook_temp_c > 0 ? n->cook_temp_c : cook_c) : NAN;
+		double eta_cook_c = (n->cook_temp_c > 0 && isfinite(cook_c) && n->cook_temp_c > cook_c + 3.0) ? n->cook_temp_c : cook_c;
+		double sear_intent_c = isfinite(eta_cook_c) ? eta_cook_c : cook_c;
 		double sear_fac = sear_factor_c(sear_intent_c);
 
 		double r_short = pf_notify_probe_rate(n, p->label);
@@ -1374,6 +1432,8 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				}
 			} else if (amb_ok && p->removed && amb > p->amb_on - 8.0) {
 				p->removed = false; p->removed_n = 0;
+				/* Probe returned to the grill (e.g. after wrapping ribs): purge stale pre-wrap slope. */
+				purge_stale_hist(p);
 			} else if (!p->removed) p->removed_n = 0;
 		}
 
@@ -1490,7 +1550,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				p->eta_s = -1;
 				if (p->after != PF_AFTER_NONE) { n->pending_action = p->after; p->after = PF_AFTER_NONE; }
 			} else if (do_eta) {
-				recalc_eta(p, cook_c, sear_fac, eff_mm, now);
+				recalc_eta(p, eta_cook_c, sear_fac, eff_mm, now);
 			}
 		}
 
@@ -1561,12 +1621,17 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		}
 	}
 
+	if (n->timer.expired && now >= n->timer.expired_until) {
+		n->timer.expired = false;
+		n->timer.expired_until = 0;
+	}
 	if (n->timer.running && !n->timer.paused && now >= n->timer.end_t) {
 		int after = n->timer.after;
 		int mins = (int)(n->timer.duration / 60), secs = (int)n->timer.duration % 60;
-		pf_events_emit("Timer_Expired", "Timer Complete", "%d:%02d%s", mins, secs, after_text(after));
-		pf_alarms_flash_code("Timer_Expired", "TIMER");
+		LOGI("notify", "timer complete (%d:%02d%s)", mins, secs, after_text(after));
 		pf_notify_timer_cancel(n);
+		n->timer.expired = true;
+		n->timer.expired_until = now + 8.0;
 		if (after != PF_AFTER_NONE) n->pending_action = after;
 	}
 }

@@ -228,6 +228,7 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 	cJSON *tmr = cJSON_AddObjectToObject(o, "timer");
 	cJSON_AddBoolToObject(tmr, "running", s->timer.running);
 	cJSON_AddBoolToObject(tmr, "paused", s->timer.paused);
+	cJSON_AddBoolToObject(tmr, "expired", s->timer.expired);
 	cJSON_AddNumberToObject(tmr, "remaining", round(s->timer.remaining));
 	cJSON_AddNumberToObject(tmr, "duration", s->timer.duration);
 	cJSON_AddNumberToObject(tmr, "after", s->timer.after);

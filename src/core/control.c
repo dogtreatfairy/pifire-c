@@ -89,9 +89,9 @@ static void load_cfg(pf_cfg *g)
 	if (!(g->ss_prove_rise_c > 0)) g->ss_prove_rise_c = pf_delta_to_c(3, PF_UNITS_F);
 	if (!(g->ss_exit_rise_c > g->ss_prove_rise_c)) g->ss_exit_rise_c = g->ss_prove_rise_c + pf_delta_to_c(9, PF_UNITS_F);
 	g->prime_on_startup_g = N("startup.prime_on_startup", 0);
-	const char *am = pf_json_str(r, "startup.start_to_mode.after_startup_mode", "Smoke");
-	g->after_startup_mode = !strcasecmp(am, "Hold") ? PF_MODE_HOLD : PF_MODE_SMOKE;
-	g->after_startup_setpoint_c = T("startup.start_to_mode.primary_setpoint", 165);
+	const char *am = pf_json_str(r, "startup.start_to_mode.after_startup_mode", "Hold");
+	g->after_startup_mode = !strcasecmp(am, "Smoke") ? PF_MODE_SMOKE : PF_MODE_HOLD;
+	g->after_startup_setpoint_c = T("startup.start_to_mode.primary_setpoint", 225);
 	cJSON *ranges = pf_json_path(r, "startup.smartstart.temp_range_list");
 	cJSON *profs = pf_json_path(r, "startup.smartstart.profiles");
 	g->ss_n = 0;
@@ -756,6 +756,9 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 		if (c->mode == PF_MODE_STOP || c->mode == PF_MODE_MONITOR) {
 			c->prime_amount_g = cmd->num;
 			c->next_mode = !strcasecmp(cmd->str, "Startup") ? PF_MODE_STARTUP : PF_MODE_STOP;
+			c->prime_after_mode = (cmd->mode == PF_MODE_HOLD || cmd->mode == PF_MODE_SMOKE)
+				? cmd->mode : c->cfg.after_startup_mode;
+			c->prime_setpoint_c = (cmd->num2 > 0) ? pf_to_c(cmd->num2, u) : 0;
 			enter_mode(c, PF_MODE_PRIME, now);
 		}
 		break;
@@ -1070,6 +1073,21 @@ static double tree_eta_impl(pf_control *c, const cJSON *node, double now, bool c
 	}
 	const char *tr = pf_json_str((cJSON *)node, "trait", "");
 	const char *op = pf_json_str((cJSON *)node, "op", "");
+	if (!clock_only && (!strcmp(tr, "all_probes_done") || !strcmp(tr, "any_probe_done")) && !strcmp(op, "is_on")) {
+		bool need_all = !strcmp(tr, "all_probes_done");
+		double best = -1;
+		for (int i = 0; i < c->sensors.n; i++) {
+			const pf_probe_reading *p = &c->sensors.p[i];
+			if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use) continue;
+			const pf_notify_probe *np = pf_notify_find(&c->notify, p->label);
+			if (!np || !(np->target_c > 0)) continue;
+			double e = np->reached ? 0.0 : np->eta_s;
+			if (e < 0) continue;
+			if (best < 0) best = e;
+			else best = need_all ? fmax(best, e) : fmin(best, e);
+		}
+		return best;
+	}
 	if (strcmp(op, ">=") && strcmp(op, ">")) return -1;
 	double want = pf_json_num((cJSON *)node, "value", 0);
 	if (!strcmp(tr, "elapsed")) {
@@ -1091,12 +1109,7 @@ static double tree_eta_impl(pf_control *c, const cJSON *node, double now, bool c
 	for (int i = 0; i < c->sensors.n; i++) {
 		const pf_probe_reading *p = &c->sensors.p[i];
 		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || !p->valid) continue;
-		const pf_notify_probe *np = pf_notify_find(&c->notify, p->label);
-		if (!np) continue;
-		double lin[PF_ETA_SAMPLES];
-		int n = np->hist_len;
-		for (int k = 0; k < n; k++) lin[k] = np->hist[(np->hist_head - n + k + PF_ETA_SAMPLES) % PF_ETA_SAMPLES];
-		double e = pf_notify_estimate_eta(lin, n, target_c, 3.0);
+		double e = pf_notify_probe_eta_to(&c->notify, p->label, target_c);
 		if (e < 0) continue;
 		/* the coolest probe decides when all of them have to be there; otherwise the first one */
 		if (best < 0) best = e;
@@ -2766,7 +2779,13 @@ static void run_mode(pf_control *c, double now)
 	case PF_MODE_PRIME:
 		if (now - c->mode_start > c->prime_duration_s) {
 			pf_mode nm = c->next_mode == PF_MODE_STARTUP ? PF_MODE_STARTUP : PF_MODE_STOP;
-			if (nm == PF_MODE_STARTUP) c->next_mode = g->after_startup_mode;
+			if (nm == PF_MODE_STARTUP) {
+				c->next_mode = (c->prime_after_mode == PF_MODE_HOLD || c->prime_after_mode == PF_MODE_SMOKE)
+					? c->prime_after_mode : g->after_startup_mode;
+				if (c->next_mode == PF_MODE_HOLD) {
+					c->setpoint_c = c->prime_setpoint_c > 0 ? c->prime_setpoint_c : g->after_startup_setpoint_c;
+				}
+			}
 			enter_mode(c, nm, now);
 		}
 		break;
@@ -3299,6 +3318,7 @@ static void publish(pf_control *c, double now)
 	}
 	s.timer.running = c->notify.timer.running;
 	s.timer.paused = c->notify.timer.paused;
+	s.timer.expired = c->notify.timer.expired;
 	s.timer.remaining = c->notify.timer.running ? (c->notify.timer.paused ? c->notify.timer.remaining : c->notify.timer.end_t - now) : 0;
 	s.timer.duration = c->notify.timer.duration;
 	s.timer.after = c->notify.timer.after;
