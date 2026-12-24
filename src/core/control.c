@@ -865,6 +865,20 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 	case PF_CMD_RECIPE_BACK:
 		if (c->recipe.active && c->recipe.step > 0) { c->recipe.step--; LOGI(TAG, "recipe '%s' back to step %d by user", c->recipe.r.name, c->recipe.step + 1); recipe_begin_step(c, now); }
 		break;
+	case PF_CMD_RECIPE_GOTO: {
+		int target = (int)cmd->num;
+		if (c->recipe.active && target >= 0 && target < c->recipe.r.nsteps) {
+			const pf_recipe_step *rs = &c->recipe.r.steps[c->recipe.step];
+			if (target > c->recipe.step && (rs->mode == PF_MODE_STARTUP || c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE) && !can_skip_startup(c)) {
+				LOGW(TAG, "recipe '%s': user confirmed jumping past Startup to step %d at %.0f C", c->recipe.r.name, target + 1, c->pit_c);
+				pf_safety_on_startup_exit(c, now);
+			}
+			c->recipe.step = target;
+			LOGI(TAG, "recipe '%s' jumped to step %d by user", c->recipe.r.name, target + 1);
+			recipe_begin_step(c, now);
+		}
+		break;
+	}
 	case PF_CMD_RECIPE_STOP:
 		if (c->recipe.active) {
 			c->recipe.active = false;

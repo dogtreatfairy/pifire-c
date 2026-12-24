@@ -615,7 +615,185 @@ legend { font-weight: 600; margin-bottom: 6px; }
 /* While a recipe runs this card is the page. It sits above everything else on Cook, and when the
    recipe is waiting on the cook it says so in a line you cannot skim past, with one button under
    it the width of the card. */
-.run-card { display: grid; gap: 10px; }
+.run-card {
+  display: block;
+  flex: none;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+}
+.run-card .run-card-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.run-head-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.run-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.run-wait-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.run-card .cbar.mini .cgroup.steps {
+  padding: 2px;
+  gap: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+}
+.run-card .cbar.mini .cb {
+  min-width: 28px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+}
+.run-card .cbar.mini .cb svg {
+  width: 14px;
+  height: 14px;
+}
+.run-card .cbar.mini .cb-step-pick {
+  padding: 0 5px !important;
+  font-size: 12px;
+  gap: 2px;
+}
+.run-head-step {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.run-card[open] .rr-preview {
+  display: none;
+}
+.cb-step-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px !important;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text) !important;
+}
+.cb-step-pick .cg-step-chev {
+  width: 12px;
+  height: 12px;
+  opacity: 0.72;
+}
+.cg-step-pop {
+  position: fixed;
+  z-index: 35;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.cg-step-pop.in {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.cg-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.cg-step-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.cg-step-opt.now {
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  font-weight: 600;
+}
+.cg-step-opt.done {
+  color: var(--muted);
+}
+.cg-step-num {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.cg-step-opt.now .cg-step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.cg-step-ic {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+.cg-step-ic .ic {
+  width: 15px;
+  height: 15px;
+}
+.cg-step-opt.now .cg-step-ic {
+  color: var(--accent-ink);
+}
+.cg-step-txt {
+  flex: 1 1 0;
+  min-width: 0;
+  line-height: 1.25;
+}
+.cg-step-cur {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.run-card .run-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
 .run-name { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-left { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; flex: none; }
 .run-msg { font-size: var(--fs-sm); color: var(--muted); }
@@ -628,7 +806,11 @@ legend { font-weight: 600; margin-bottom: 6px; }
 .ends { display: grid; gap: var(--sp-2); margin-top: var(--sp-2); padding-left: 10px; border-left: 2px solid var(--line); }
 .ends-fixed { display: flex; align-items: baseline; gap: var(--sp-2); font-weight: var(--fw-medium); }
 .ends .toggle { padding: 0; border: 0; }
-.run-card .form-actions { justify-content: flex-start; }
+.run-card .form-actions {
+  justify-content: flex-end;
+  margin: 4px 0 0;
+  padding: 10px 0 0;
+}
 
 /* ---- the header's timer chip and its drop-down ---- */
 /* The chip shows the time, not just a glyph: answering "how long left" without a tap is the whole
@@ -3489,29 +3671,55 @@ form > .field:first-child, form > .toggle:first-child {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 6px 0 4px;
+  margin: 4px 0;
+  min-width: 0;
+  width: 100%;
 }
 .run-rail::before {
   content: '';
   position: absolute;
-  left: 14px;
-  top: 18px;
-  bottom: 18px;
+  left: 22px;
+  top: 20px;
+  bottom: 20px;
   width: 2px;
   background: var(--line2);
 }
 .rr-step {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 6px 8px 6px 0;
+  gap: 9px;
+  padding: 6px 8px;
   border-radius: var(--r-md);
   position: relative;
   min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 .rr-step.rr-now {
-  background: color-mix(in oklab, var(--accent) 10%, var(--surface2));
-  padding-right: 10px;
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface2));
+}
+.rr-step .rr-title {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.3;
+  font-size: 13.5px;
+}
+.rr-step .rr-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+.rr-step .rr-acts .btn.icon {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
 }
 .rr-glyph {
   flex: none;

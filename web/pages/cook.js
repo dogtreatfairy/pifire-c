@@ -2577,24 +2577,102 @@ function recipeEditor(rec0, isNew) {
 /* The recipe's step group -- back, the step count, forward -- the same on Home's control bar
    and on the run card. Forward flashes while the recipe waits on the cook and asks in the step's
    own words; moving by hand in either direction always asks first. */
-export function stepControls(rc) {
+let activeStepPop = null;
+function closeStepPop() {
+  if (!activeStepPop) return;
+  activeStepPop.scrim.remove();
+  activeStepPop.pop.remove();
+  document.removeEventListener('keydown', activeStepPop.onKey);
+  activeStepPop = null;
+}
+
+function isColdStartupStep(rc) {
+  const s = PF.status;
+  const pit = s?.probes?.find((p) => p.role === 'Primary');
+  const minOp = PF.settings?.safety?.min_target ?? (PF.units === 'C' ? 71 : 160);
+  const isSu = rc.step_mode === 'Startup' || s?.mode === 'Startup' || s?.mode === 'Relight';
+  return isSu && !(pit && pit.valid && pit.temp >= minOp);
+}
+
+function openStepPicker(anchor, rc, rec) {
+  if (activeStepPop?.anchor === anchor) { closeStepPop(); return; }
+  closeStepPop();
+  const steps = rec?.steps || [];
   const stepIx = rc.step ?? 0;
-  const btn = (ic, label, opts) => el('button', { class: `cb accent ${opts.cls || ''}`, disabled: !!opts.disabled, 'aria-label': label, onclick: opts.onclick }, lucide(ic));
-  return el('div', { class: 'cbar mini' }, el('div', { class: 'cgroup steps' },
+  const scrim = el('div', { class: 'cg-pop-scrim', onclick: closeStepPop });
+  const list = el('div', { class: 'cg-step-list' });
+  steps.forEach((st, i) => {
+    const isNow = i === stepIx;
+    const isDone = i < stepIx;
+    const row = el('button', {
+      type: 'button',
+      class: `cg-step-opt${isNow ? ' now' : isDone ? ' done' : ''}`,
+      onclick: async () => {
+        closeStepPop();
+        if (isNow) return;
+        if (i > stepIx && isColdStartupStep(rc)) {
+          if (await confirmDialog('Skip Startup?', 'Grill is not at operating temperature. Confirm skip startup?', 'Skip Startup', true)) {
+            cmd({ cmd: 'recipe', op: 'goto', step: i });
+          }
+        } else if (await confirmDialog(`Jump to Step ${i + 1}?`, `Switch recipe to step ${i + 1} of ${steps.length}.`, 'Go to Step')) {
+          cmd({ cmd: 'recipe', op: 'goto', step: i });
+        }
+      },
+    },
+      el('span', { class: 'cg-step-num' }, String(i + 1)),
+      el('span', { class: 'cg-step-ic' }, lucide(isDone ? 'check' : (MODE_ICON[st.mode] || 'crosshair'), 'ic')),
+      el('span', { class: 'cg-step-txt' }, ...stepTitleNodes(st)),
+      isNow ? el('span', { class: 'cg-step-cur' }, 'Now') : null);
+    list.append(row);
+  });
+  const pop = el('div', { class: 'cg-step-pop', role: 'dialog', 'aria-label': 'Select Recipe Step' },
+    el('div', { class: 'cg-pop-lbl', style: 'padding:2px 4px 6px' }, `${rc.name || 'Recipe'} · Steps`),
+    list);
+  const onKey = (e) => { if (e.key === 'Escape') closeStepPop(); };
+  document.addEventListener('keydown', onKey);
+  document.body.append(scrim, pop);
+  const r = anchor.getBoundingClientRect();
+  const popW = Math.min(340, window.innerWidth - 24);
+  pop.style.width = `${popW}px`;
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, Math.round(r.right - popW)));
+  pop.style.left = `${left}px`;
+  pop.style.top = `${Math.round(r.bottom + 8)}px`;
+  requestAnimationFrame(() => pop.classList.add('in'));
+  activeStepPop = { anchor, scrim, pop, onKey };
+}
+
+export function stepControls(rc, rec = null) {
+  const stepIx = rc.step ?? 0;
+  const stopEvt = (fn) => (e) => { e.preventDefault(); e.stopPropagation(); fn?.(e); };
+  const btn = (ic, label, opts) => el('button', {
+    type: 'button', class: `cb accent ${opts.cls || ''}`, disabled: !!opts.disabled, 'aria-label': label,
+    onclick: stopEvt(opts.onclick),
+  }, lucide(ic));
+  const midBtn = el('button', {
+    type: 'button', class: 'cb cb-step-pick', 'aria-label': 'Select recipe step', title: 'Select step',
+    onclick: stopEvt((e) => openStepPicker(e.currentTarget, rc, rec)),
+  }, el('span', {}, `${stepIx + 1}/${rc.nsteps}`), lucide('chevron-down', 'ic cg-step-chev'));
+  return el('div', { class: 'cbar mini', onclick: (e) => e.stopPropagation() }, el('div', { class: 'cgroup steps' },
     btn('chevron-left', 'Previous Step', { disabled: stepIx === 0, onclick: async () => {
       if (await confirmDialog('Previous Step?', `Restarts step ${stepIx}.`, 'Back')) cmd({ cmd: 'recipe', op: 'back' });
     } }),
-    el('span', { class: 'cb-label', title: rc.name }, `${stepIx + 1}/${rc.nsteps}`),
+    midBtn,
     btn('chevron-right', rc.waiting ? 'Continue' : 'Next Step', { cls: rc.waiting ? 'flash' : '', onclick: async () => {
       if (rc.waiting) {
         if (rc.needs_lid) { toast('Open Lid to Continue'); return; }
         if (await confirmDialog('Next Step?', rc.message || 'Step complete.', 'Continue')) cmd({ cmd: 'recipe', op: 'next' });
-      } else if (await confirmDialog('Skip Step?', `Ends step ${stepIx + 1}, starts step ${stepIx + 2}.`, 'Skip')) cmd({ cmd: 'recipe', op: 'skip' });
+      } else if (isColdStartupStep(rc)) {
+        if (await confirmDialog('Skip Startup?', 'Grill is not at operating temperature. Confirm skip startup?', 'Skip Startup', true)) cmd({ cmd: 'recipe', op: 'skip' });
+      } else if (await confirmDialog('Skip Step?', `Ends step ${stepIx + 1}, starts step ${stepIx + 2}.`, 'Skip')) {
+        cmd({ cmd: 'recipe', op: 'skip' });
+      }
     } })));
 }
 
 export function renderCook(view) {
-  const runCard = el('div', { class: 'card run-card', hidden: true });
+  let runOpen = false;
+  const runCard = el('details', { class: 'ha-card run-card', hidden: true });
+  runCard.addEventListener('toggle', () => { runOpen = runCard.open; });
   let activeTab = 'recipes';
   try { activeTab = sessionStorage.getItem('pf.lib.tab') || 'recipes'; } catch {}
   const showRecipes = PF.settings?.globals?.show_recipes !== false;
@@ -3528,12 +3606,25 @@ export function renderCook(view) {
           el('span', { class: 'rr-glyph' }, lucide(state === 'rr-done' ? 'check' : flags[i] === 'skip' ? 'chevrons-right' : (MODE_ICON[st.mode] || 'crosshair'))),
           title, acts));
       }
-      runCard.replaceChildren(...[
-        el('div', { class: 'row between' },
-          el('div', { style: 'min-width:0' },
-            el('div', { class: 'run-name' }, rc.name),
-            el('div', { class: 'help' }, `Step ${stepIx + 1} of ${rc.nsteps}`)),
-          stepControls(rc)),
+      const curStep = (rec?.steps || [])[stepIx];
+      const curNowRow = rail.querySelector('.rr-step.rr-now');
+      const previewRow = curNowRow ? curNowRow.cloneNode(true) : null;
+      if (previewRow) {
+        previewRow.querySelector('.rr-acts')?.remove();
+        previewRow.classList.add('rr-preview');
+      }
+
+      const head = el('summary', { class: 'ha-card-head run-card-head' },
+        el('div', { class: 'run-head-top' },
+          el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+          el('div', { class: 'ha-card-titles' },
+            el('div', { class: 'ha-card-title run-head-title' },
+              rc.waiting ? el('span', { class: 'run-wait-dot', title: 'Action needed' }) : null,
+              rc.name)),
+          stepControls(rc, rec)),
+        previewRow);
+
+      const cardBody = el('div', { class: 'ha-card-body run-card-body' }, ...[
         rail,
         rc.waiting && rc.message ? el('div', { class: 'notice warn' }, el('span', {}, rc.message)) : null,
         rc.waiting && rc.needs_lid
@@ -3545,6 +3636,9 @@ export function renderCook(view) {
           el('button', { class: 'btn sm danger', type: 'button', onclick: async () => {
             if (await confirmDialog('Stop Recipe?', 'Grill stays in the current step mode.', 'Stop Recipe', true)) cmd({ cmd: 'recipe', op: 'stop' });
           } }, 'Stop Recipe'))].filter(Boolean));
+
+      runCard.open = runOpen;
+      runCard.replaceChildren(head, cardBody);
     }
   };
   update(PF.status);
