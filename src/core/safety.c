@@ -452,7 +452,8 @@ int pf_safety_tick(pf_control *c, double now)
 			double near_band = (hold && s->established && c->u_applied < cfg->u_max - 0.05)
 			                 ? fmax(cfg->relight_drop_c / 2.0, 12.0) : cfg->relight_drop_c / 2.0;
 			double stall_win = (hold && s->established) ? fmax(cfg->ss_prove_s * 2.0, 600.0) : cfg->ss_prove_s;
-			if (c->pit_c >= work - near_band || c->pit_c >= s->progress_c + cfg->ss_prove_rise_c) {
+			double need_rise = (!s->established && s->proving) ? cfg->ss_exit_rise_c : cfg->ss_prove_rise_c;
+			if (c->pit_c >= work - near_band || c->pit_c >= s->progress_c + need_rise) {
 				s->progress_c = c->pit_c;
 				s->progress_t = now;
 				s->stall_said = false;
