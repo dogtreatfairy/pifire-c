@@ -1,5 +1,6 @@
 #include "core/notify.h"
 #include "features/alarms.h"
+#include "features/rules.h"
 #include "core/events.h"
 #include "core/settings.h"
 #include "core/log.h"
@@ -8,6 +9,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -1268,6 +1270,13 @@ static void load_steps(pf_notify_probe *p, pf_units units)
 		pf_notify_step *st = &p->steps[p->nsteps++];
 		memset(st, 0, sizeof *st);
 		pf_strlcpy(st->name, pf_json_str(it, "name", "Step"), sizeof st->name);
+		pf_strlcpy(st->rule_id, pf_json_str(it, "rule_id", ""), sizeof st->rule_id);
+		cJSON *sacts = cJSON_GetObjectItem(it, "actions");
+		if (cJSON_IsArray(sacts) && cJSON_GetArraySize(sacts) > 0) {
+			char *atxt = cJSON_PrintUnformatted(sacts);
+			if (atxt && strlen(atxt) < sizeof st->actions) pf_strlcpy(st->actions, atxt, sizeof st->actions);
+			free(atxt);
+		}
 		st->temp_c = t > 0 ? pf_to_c(t, units) : 0;
 		st->duration_s = dur > 0 ? dur : 0;
 		st->for_s = fs > 0 ? fs : 0;
@@ -1548,6 +1557,16 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				}
 				p->reached = true;
 				p->eta_s = -1;
+				{
+					char rpath[128], rid[48];
+					snprintf(rpath, sizeof rpath, "notify.probe_target_rules.%s", p->label);
+					pf_set_str(rpath, rid, sizeof rid, "");
+					if (rid[0]) pf_rules_trigger_id(rid, p->label);
+					snprintf(rpath, sizeof rpath, "notify.probe_target_actions.%s", p->label);
+					cJSON *tacts = pf_set_dup(rpath);
+					if (cJSON_IsArray(tacts) && cJSON_GetArraySize(tacts) > 0) pf_rules_trigger_actions(tacts, p->label);
+					cJSON_Delete(tacts);
+				}
 				if (p->after != PF_AFTER_NONE) { n->pending_action = p->after; p->after = PF_AFTER_NONE; }
 			} else if (do_eta) {
 				recalc_eta(p, eta_cook_c, sear_fac, eff_mm, now);
@@ -1580,8 +1599,15 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			}
 			if (cooking && held_ok) {
 				next_st->fired = true;
-				pf_events_emit("Probe_Step", next_st->name, "%s: %s · %.0f%s", name, next_st->name, pf_from_c(t, units), u);
-				pf_alarms_flash_probe_code("Probe_Step", p->label, name, next_st->name);
+				if (next_st->actions[0]) {
+					cJSON *acts = cJSON_Parse(next_st->actions);
+					if (acts) { pf_rules_trigger_actions(acts, p->label); cJSON_Delete(acts); }
+				} else if (next_st->rule_id[0]) {
+					pf_rules_trigger_id(next_st->rule_id, p->label);
+				} else {
+					pf_events_emit("Probe_Step", next_st->name, "%s: %s · %.0f%s", name, next_st->name, pf_from_c(t, units), u);
+					pf_alarms_flash_probe_code("Probe_Step", p->label, name, next_st->name);
+				}
 				next_st = NULL;
 				for (int k = 0; k < p->nsteps; k++) {
 					if (!p->steps[k].fired) { next_st = &p->steps[k]; break; }

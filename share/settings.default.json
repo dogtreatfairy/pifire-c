@@ -1,5 +1,5 @@
 {
-  "schema_version": 32,
+  "schema_version": 36,
   "globals": {
     "grill_name": "",
     "units": "F",
@@ -644,7 +644,7 @@
                   "trait": "over",
                   "op": "within",
                   "value": 0,
-                  "value2": 15
+                  "value2": 10
                 }
               ]
             },
@@ -678,8 +678,9 @@
           "ntfy"
         ],
         "for_s": 180,
-        "cooldown_s": 1800,
+        "cooldown_s": 60,
         "repeat_s": 0,
+        "rearm_on_setpoint": true,
         "only_while_cooking": true
       },
       {
@@ -810,6 +811,7 @@
       {
         "id": "hopper-critical",
         "name": "Hopper Critical",
+        "kind": "notification",
         "enabled": true,
         "select": {
           "domain": "hopper",
@@ -819,14 +821,33 @@
           "op": "all",
           "conditions": [
             {
+              "entity": "hopper",
               "trait": "level",
               "op": "<",
               "value": 10
             }
           ]
         },
+        "actions": [
+          {
+            "type": "notify",
+            "title": "{grill}: Hopper Critical",
+            "body": "Hopper {hopper}. Refill soon to avoid flame-out.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "HOPPER LOW"
+          }
+        ],
         "title": "{grill}: Hopper Critical",
-        "body": "Hopper {hopper}. Refill now.",
+        "body": "Hopper {hopper}. Refill soon to avoid flame-out.",
         "level": "critical",
         "sinks": [
           "app",
@@ -845,14 +866,16 @@
       },
       {
         "id": "grill-emergency",
-        "name": "Emergency Shutdown",
+        "name": "Emergency Overheat Shutdown",
+        "kind": "automation",
+        "safety": true,
         "enabled": true,
         "select": {
           "domain": "grill",
           "match": "any"
         },
         "when": {
-          "op": "any",
+          "op": "all",
           "conditions": [
             {
               "entity": "grill",
@@ -862,6 +885,24 @@
             }
           ]
         },
+        "actions": [
+          {
+            "type": "notify",
+            "title": "{grill}: Emergency Shutdown",
+            "body": "Over temperature at {grill_temp}. Fire out, fan cooling.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "OVERHEAT STOP"
+          }
+        ],
         "title": "{grill}: Emergency Shutdown",
         "body": "Over temperature at {grill_temp}. Fire out, fan cooling.",
         "level": "critical",
@@ -879,7 +920,94 @@
       },
       {
         "id": "grill-flameout",
-        "name": "Flame Out",
+        "name": "Flame-Out Shutdown",
+        "kind": "automation",
+        "safety": true,
+        "enabled": true,
+        "select": {
+          "domain": "grill",
+          "match": "any"
+        },
+        "when": {
+          "op": "any",
+          "conditions": [
+            {
+              "entity": "grill",
+              "trait": "error",
+              "op": "is",
+              "value": "E02_FLAMEOUT"
+            },
+            {
+              "op": "all",
+              "for_s": 120,
+              "conditions": [
+                {
+                  "entity": "grill",
+                  "trait": "mode",
+                  "op": "is",
+                  "value": "Hold"
+                },
+                {
+                  "entity": "grill",
+                  "trait": "over",
+                  "op": "<=",
+                  "value": -50
+                },
+                {
+                  "entity": "grill",
+                  "trait": "aiming_s",
+                  "op": ">=",
+                  "value": 600
+                }
+              ]
+            }
+          ]
+        },
+        "actions": [
+          {
+            "type": "mode",
+            "mode": "Shutdown"
+          },
+          {
+            "type": "notify",
+            "title": "{grill}: Flame-Out Shutdown",
+            "body": "Pit {grill_temp} · Set {setpoint} · Hopper {hopper}. Check fire pot and hopper.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "FLAME OUT"
+          }
+        ],
+        "title": "{grill}: Flame-Out Shutdown",
+        "body": "Pit {grill_temp} · Set {setpoint} · Hopper {hopper}. Check fire pot and hopper.",
+        "level": "critical",
+        "sinks": [
+          "app",
+          "webpush",
+          "pushover",
+          "ntfy"
+        ],
+        "for_s": 0,
+        "cooldown_s": 600,
+        "repeat_s": 0,
+        "only_while_cooking": false,
+        "deadband": 3,
+        "supersedes": [
+          "grill-cold"
+        ]
+      },
+      {
+        "id": "safety-probe-fault",
+        "name": "Pit Probe Fault",
+        "kind": "automation",
+        "safety": true,
         "enabled": true,
         "select": {
           "domain": "grill",
@@ -890,26 +1018,32 @@
           "conditions": [
             {
               "entity": "grill",
-              "trait": "mode",
+              "trait": "error",
               "op": "is",
-              "value": "Hold"
-            },
-            {
-              "entity": "grill",
-              "trait": "over",
-              "op": "<",
-              "value": -50
-            },
-            {
-              "entity": "grill",
-              "trait": "aiming_s",
-              "op": ">",
-              "value": 1200
+              "value": "E05_PROBE_FAULT"
             }
           ]
         },
-        "title": "{grill}: Flame Out",
-        "body": "Pit {grill_temp} · Set {setpoint}",
+        "actions": [
+          {
+            "type": "notify",
+            "title": "{grill}: Pit Probe Fault",
+            "body": "Primary pit probe lost reading. Grill stopped for safety.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "PROBE FAULT"
+          }
+        ],
+        "title": "{grill}: Pit Probe Fault",
+        "body": "Primary pit probe lost reading. Grill stopped for safety.",
         "level": "critical",
         "sinks": [
           "app",
@@ -917,11 +1051,116 @@
           "pushover",
           "ntfy"
         ],
-        "for_s": 120,
-        "cooldown_s": 600,
+        "for_s": 0,
+        "cooldown_s": 0,
         "repeat_s": 0,
-        "only_while_cooking": true,
-        "deadband": 3
+        "only_while_cooking": false
+      },
+      {
+        "id": "safety-startup-failed",
+        "name": "Ignition Failed",
+        "kind": "automation",
+        "safety": true,
+        "enabled": true,
+        "select": {
+          "domain": "grill",
+          "match": "any"
+        },
+        "when": {
+          "op": "all",
+          "conditions": [
+            {
+              "entity": "grill",
+              "trait": "error",
+              "op": "is",
+              "value": "E04_STARTUP_FAILED"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "type": "notify",
+            "title": "{grill}: Ignition Failed",
+            "body": "Fire did not establish. Clear the fire pot before relighting.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "START FAILED"
+          }
+        ],
+        "title": "{grill}: Ignition Failed",
+        "body": "Fire did not establish. Clear the fire pot before relighting.",
+        "level": "critical",
+        "sinks": [
+          "app",
+          "webpush",
+          "pushover",
+          "ntfy"
+        ],
+        "for_s": 0,
+        "cooldown_s": 0,
+        "repeat_s": 0,
+        "only_while_cooking": false
+      },
+      {
+        "id": "safety-power-loss",
+        "name": "Power Loss Stop",
+        "kind": "automation",
+        "safety": true,
+        "enabled": true,
+        "select": {
+          "domain": "grill",
+          "match": "any"
+        },
+        "when": {
+          "op": "all",
+          "conditions": [
+            {
+              "entity": "grill",
+              "trait": "error",
+              "op": "is",
+              "value": "E08_POWER_LOSS"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "type": "notify",
+            "title": "{grill}: Power Loss Stop",
+            "body": "Power outage exceeded recovery window. Inspect fire pot before lighting.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "POWER LOSS"
+          }
+        ],
+        "title": "{grill}: Power Loss Stop",
+        "body": "Power outage exceeded recovery window. Inspect fire pot before lighting.",
+        "level": "critical",
+        "sinks": [
+          "app",
+          "webpush",
+          "pushover",
+          "ntfy"
+        ],
+        "for_s": 0,
+        "cooldown_s": 0,
+        "repeat_s": 0,
+        "only_while_cooking": false
       },
       {
         "id": "grill-relight",
@@ -1213,6 +1452,56 @@
         ],
         "for_s": 0,
         "cooldown_s": 5,
+        "repeat_s": 0,
+        "only_while_cooking": false
+      },
+      {
+        "id": "monitor-idle-stop",
+        "name": "Monitor Idle Auto-Stop",
+        "kind": "automation",
+        "enabled": true,
+        "select": {
+          "domain": "grill",
+          "match": "any"
+        },
+        "when": {
+          "op": "all",
+          "conditions": [
+            {
+              "entity": "grill",
+              "trait": "mode",
+              "op": "is",
+              "value": "Monitor"
+            },
+            {
+              "entity": "output:fan",
+              "trait": "state",
+              "op": "is_off"
+            },
+            {
+              "entity": "output:auger",
+              "trait": "state",
+              "op": "is_off"
+            },
+            {
+              "entity": "output:igniter",
+              "trait": "state",
+              "op": "is_off"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "type": "mode",
+            "mode": "Stop"
+          }
+        ],
+        "title": "Monitor Auto-Stop",
+        "body": "Monitor mode idle for 5 minutes with all outputs off; returning to Stop.",
+        "level": "info",
+        "sinks": [],
+        "for_s": 300,
+        "cooldown_s": 0,
         "repeat_s": 0,
         "only_while_cooking": false
       }

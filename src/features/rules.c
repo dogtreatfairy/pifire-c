@@ -15,6 +15,7 @@
 #include "core/events.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "core/status.h"
 #include "core/util.h"
 #include <math.h>
 #include <pthread.h>
@@ -204,6 +205,7 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 		{ "step", "food_eta", "step.food_eta" },
 		{ "step", "all_probes_done", "step.all_probes_done" }, { "step", "any_probe_done", "step.any_probe_done" },
 		{ "step", "prompt", "step.prompt" }, { "step", "lid", "step.lid" },
+		{ "step", "probe_heat", "step.probe_heat" },
 	};
 	if (!strcmp(domain, "system") && (!strcmp(trait, "mem_free_pct") || !strcmp(trait, "cpu_temp"))) {
 		static double sys_at = 0, mem_pct = -1, cpu_c = -1;
@@ -631,42 +633,45 @@ static void render(char *out, size_t cap, const char *tpl, const cJSON *status, 
 
 		char buf[64] = "\xE2\x80\x94";   /* an em dash when we cannot resolve it */
 		val v = v_none();
-		if (!strcmp(key, "probe") || !strcmp(key, "probe_name") || !strcmp(key, "name"))
+		if (!strcasecmp(key, "probe") || !strcasecmp(key, "probe_name") || !strcasecmp(key, "name"))
 			snprintf(buf, sizeof buf, "%s", in && in->name ? in->name : "");
 		/* The grill ships without a name, and the setting is an empty string rather than absent,
 		 * so the default only applied to a settings file that had never heard of it. Every fresh
 		 * install therefore read the built-in rule as " is up to temperature". A grill nobody has
 		 * named is "The grill". */
-		else if (!strcmp(key, "grill")) { char g[48]; pf_set_str("globals.grill_name", g, sizeof g, ""); snprintf(buf, sizeof buf, "%s", g[0] ? g : "The grill"); }
-		else if (!strcmp(key, "mode")) snprintf(buf, sizeof buf, "%s", pf_json_str((cJSON *)status, "mode", ""));
-		else if (!strcmp(key, "time")) { char t[16]; time_t now = (time_t)pf_wall(); struct tm tmv; localtime_r(&now, &tmv); strftime(t, sizeof t, "%H:%M", &tmv); snprintf(buf, sizeof buf, "%s", t); }
-		else if (!strcmp(key, "value") && matched && matched->t == VT_NUM) snprintf(buf, sizeof buf, "%.0f", matched->num);
+		else if (!strcasecmp(key, "grill") || !strcasecmp(key, "grill_name")) { char g[48]; pf_set_str("globals.grill_name", g, sizeof g, ""); snprintf(buf, sizeof buf, "%s", g[0] ? g : "The grill"); }
+		else if (!strcasecmp(key, "mode")) snprintf(buf, sizeof buf, "%s", pf_json_str((cJSON *)status, "mode", ""));
+		else if (!strcasecmp(key, "time")) { char t[16]; time_t now = (time_t)pf_wall(); struct tm tmv; localtime_r(&now, &tmv); strftime(t, sizeof t, "%H:%M", &tmv); snprintf(buf, sizeof buf, "%s", t); }
+		else if (!strcasecmp(key, "value") && matched && matched->t == VT_NUM) snprintf(buf, sizeof buf, "%.0f", matched->num);
 		/* what the target was chosen for, and what it rests up to: "Beef · Medium", "; rests to 140°" */
-		else if (!strcmp(key, "food")) {
+		else if (!strcasecmp(key, "food")) {
 			const char *m = in && in->obj ? pf_json_str((cJSON *)in->obj, "meat", "") : "", *d = in && in->obj ? pf_json_str((cJSON *)in->obj, "done", "") : "";
 			if (m[0] && d[0]) snprintf(buf, sizeof buf, "%.20s \xC2\xB7 %.20s", m, d); else if (m[0] || d[0]) snprintf(buf, sizeof buf, "%.30s", m[0] ? m : d); else snprintf(buf, sizeof buf, "it");
-		} else if (!strcmp(key, "rest")) {
+		} else if (!strcasecmp(key, "rest")) {
 			double f = in && in->obj ? pf_json_num((cJSON *)in->obj, "finish", 0) : 0;
 			if (f > 0) { char t[24]; fmt_temp_token(t, sizeof t, f, units); snprintf(buf, sizeof buf, " · Rest to %s", t); } else buf[0] = 0;
 		}
 		else {
 			/* anything else is a trait: of the matched instance first, then the grill */
-			if (!strcmp(key, "step")) v = trait_of(status, in, "this", "next_step");
-			else if (!strcmp(key, "eta_step")) v = trait_of(status, in, "this", "eta_step");
-			else if (!strcmp(key, "eta") || !strcmp(key, "eta_min")) v = trait_of(status, in, "this", "eta");
-			else if (!strcmp(key, "cook_time")) v = trait_of(status, in, "grill", "cook_elapsed");
-			else if (!strcmp(key, "grill_temp")) v = trait_of(status, in, "grill", "temp");
-			else if (!strcmp(key, "setpoint")) v = trait_of(status, in, "grill", "setpoint");
-			else if (!strcmp(key, "hopper")) v = trait_of(status, in, "hopper", "level");
-			else if (!strcmp(key, "outdoor_temp")) v = trait_of(status, in, "weather", "temp");
+			bool is_temp_tok = false;
+			if (!strcasecmp(key, "step")) v = trait_of(status, in, "this", "next_step");
+			else if (!strcasecmp(key, "eta_step")) v = trait_of(status, in, "this", "eta_step");
+			else if (!strcasecmp(key, "eta") || !strcasecmp(key, "eta_min")) v = trait_of(status, in, "this", "eta");
+			else if (!strcasecmp(key, "cook_time")) v = trait_of(status, in, "grill", "cook_elapsed");
+			else if (!strcasecmp(key, "grill_temp") || !strcasecmp(key, "pit_temp")) { v = trait_of(status, in, "grill", "temp"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "setpoint") || !strcasecmp(key, "pit_target")) { v = trait_of(status, in, "grill", "setpoint"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "hopper")) v = trait_of(status, in, "hopper", "level");
+			else if (!strcasecmp(key, "outdoor_temp")) { v = trait_of(status, in, "weather", "temp"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "probe_temp") || !strcasecmp(key, "temp")) { v = trait_of(status, in, "this", "temp"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "probe_ambient") || !strcasecmp(key, "ambient")) { v = trait_of(status, in, "this", "ambient"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "probe_target") || !strcasecmp(key, "target")) { v = trait_of(status, in, "this", "target"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "over")) { v = trait_of(status, in, "this", "over"); is_temp_tok = true; }
 			else v = trait_of(status, in, "this", key);
 			if (v.t == VT_NUM) {
-				if (!strcmp(key, "eta") || !strcmp(key, "eta_step") || !strcmp(key, "cook_time")) fmt_dur_token(buf, sizeof buf, v.num);
-				else if (!strcmp(key, "eta_min")) snprintf(buf, sizeof buf, "%.0f", v.num / 60);
-				else if (!strcmp(key, "temp") || !strcmp(key, "target") || !strcmp(key, "over") ||
-				         !strcmp(key, "grill_temp") || !strcmp(key, "setpoint") || !strcmp(key, "outdoor_temp") || !strcmp(key, "ambient"))
-					fmt_temp_token(buf, sizeof buf, v.num, units);
-				else if (!strcmp(key, "battery") || !strcmp(key, "hopper")) snprintf(buf, sizeof buf, "%.0f%%", v.num);
+				if (!strcasecmp(key, "eta") || !strcasecmp(key, "eta_step") || !strcasecmp(key, "cook_time")) fmt_dur_token(buf, sizeof buf, v.num);
+				else if (!strcasecmp(key, "eta_min")) snprintf(buf, sizeof buf, "%.0f", v.num / 60);
+				else if (is_temp_tok) fmt_temp_token(buf, sizeof buf, v.num, units);
+				else if (!strcasecmp(key, "battery") || !strcasecmp(key, "hopper")) snprintf(buf, sizeof buf, "%.0f%%", v.num);
 				else snprintf(buf, sizeof buf, "%.0f", v.num);
 			} else if (v.t == VT_BOOL) snprintf(buf, sizeof buf, "%s", v.b ? "on" : "off");
 			else if (v.t == VT_STR) snprintf(buf, sizeof buf, "%s", v.str);
@@ -846,6 +851,9 @@ static bool is_ephemeral_rule(const cJSON *rule, int crit)
 	return crit <= PF_CRIT_INFO;
 }
 
+static void fire_ex(const cJSON *rule, const cJSON *status, const inst *in, const val *matched, bool renotify, bool is_test, double now);
+static int g_rule_depth = 0;
+
 static void exec_action_item(const cJSON *act, const cJSON *rule, const cJSON *status, const inst *in,
                              const val *matched, bool renotify, bool is_test, double now)
 {
@@ -997,6 +1005,25 @@ static void exec_action_item(const cJSON *act, const cJSON *rule, const cJSON *s
 		pf_cmd c = { .type = PF_CMD_SMOKE_PLUS, .flag = en };
 		pf_cmdq_push(&c);
 		LOGI(TAG, "rule '%s' action: smoke_plus %s", rid, en ? "ON" : "OFF");
+		return;
+	}
+
+	if (!strcmp(type, "run_rule")) {
+		const char *target_id = pf_json_str((cJSON *)act, "rule_id", "");
+		if (target_id[0] && g_rule_depth < 4) {
+			cJSON *all = pf_set_dup("notify.rules");
+			cJSON *tr = NULL, *it;
+			cJSON_ArrayForEach(it, all) {
+				if (!strcmp(pf_json_str(it, "id", ""), target_id)) { tr = it; break; }
+			}
+			if (tr) {
+				g_rule_depth++;
+				fire_ex(tr, status, in, matched, true, is_test, now);
+				g_rule_depth--;
+				LOGI(TAG, "rule '%s' action: triggered linked rule '%s'", rid, target_id);
+			}
+			cJSON_Delete(all);
+		}
 		return;
 	}
 }
@@ -1446,6 +1473,7 @@ static const struct trait_def TRAIT_TABLE[] = {
 		{ "step", "any_probe_done", "bool", "", "Any Selected Probe Reached Target", false },
 		{ "step", "prompt", "bool", "", "You Confirmed", false },
 		{ "step", "lid", "bool", "", "Lid Opened", false },
+		{ "step", "probe_heat", "bool", "", "Probe Put On Heat (+10°F / 30s)", false },
 	
 };
 #define N_TRAITS (sizeof TRAIT_TABLE / sizeof TRAIT_TABLE[0])
@@ -1488,7 +1516,7 @@ cJSON *pf_rules_catalogue_json(const cJSON *status)
 			const char *cat = DOMS[d];
 			if (!strcmp(DOMS[d], "step"))
 				cat = !strncmp(TRAITS[i].trait, "food_", 5) ? "Probes"
-				    : (!strcmp(TRAITS[i].trait, "prompt") || !strcmp(TRAITS[i].trait, "lid")) ? "You" : "Step";
+				    : (!strcmp(TRAITS[i].trait, "prompt") || !strcmp(TRAITS[i].trait, "lid") || !strcmp(TRAITS[i].trait, "probe_heat")) ? "You" : "Step";
 			cJSON_AddStringToObject(t, "category", cat);
 			const char *const *ops = !strcmp(TRAITS[i].type, "bool") ? BOOL_OPS
 			                       : (!strcmp(TRAITS[i].type, "string") || !strcmp(TRAITS[i].type, "enum")) ? STR_OPS : NUM_OPS;
@@ -1521,7 +1549,7 @@ cJSON *pf_rules_catalogue_json(const cJSON *status)
 		cJSON_AddItemToArray(domains, dj);
 	}
 
-	static const char *const TOKENS[] = { "probe", "temp", "target", "over", "eta", "eta_min", "step", "eta_step", "battery",
+	static const char *const TOKENS[] = { "probe", "temp", "ambient", "target", "over", "eta", "eta_min", "step", "eta_step", "battery",
 		"signal", "grill", "grill_temp", "setpoint", "mode", "hopper", "outdoor_temp", "cook_time", "value", "time", NULL };
 	cJSON *tk = cJSON_AddArrayToObject(o, "tokens");
 	for (int i = 0; TOKENS[i]; i++) cJSON_AddItemToArray(tk, cJSON_CreateString(TOKENS[i]));
@@ -1671,6 +1699,80 @@ void pf_rules_init(void)
 	cJSON *rules = pf_set_dup("notify.rules");
 	LOGI(TAG, "%d notification rule(s)", cJSON_IsArray(rules) ? cJSON_GetArraySize(rules) : 0);
 	cJSON_Delete(rules);
+}
+
+void pf_rules_trigger_id(const char *rule_id, const char *probe_label)
+{
+	if (!rule_id || !*rule_id || g_rule_depth >= 4) return;
+	cJSON *all = pf_set_dup("notify.rules");
+	if (!cJSON_IsArray(all)) { cJSON_Delete(all); return; }
+	cJSON *tr = NULL, *it;
+	cJSON_ArrayForEach(it, all) {
+		if (!strcmp(pf_json_str(it, "id", ""), rule_id)) { tr = it; break; }
+	}
+	if (!tr) { cJSON_Delete(all); return; }
+
+	pf_status snap;
+	pf_status_get(&snap);
+	cJSON *status = pf_status_to_json(&snap, pf_settings_units());
+	if (!status) { cJSON_Delete(all); return; }
+
+	inst in = { .domain = "grill", .name = "Grill", .label = "grill", .obj = NULL };
+	if (probe_label && *probe_label) {
+		const cJSON *p;
+		cJSON_ArrayForEach(p, jget(status, "probes")) {
+			const char *lbl = pf_json_str((cJSON *)p, "label", "");
+			const char *nm = pf_json_str((cJSON *)p, "name", "");
+			if (!strcasecmp(lbl, probe_label) || !strcasecmp(nm, probe_label)) {
+				in.domain = "probe";
+				in.label = lbl;
+				in.name = nm[0] ? nm : lbl;
+				in.obj = p;
+				break;
+			}
+		}
+	}
+	val none = v_none();
+	g_rule_depth++;
+	fire_ex(tr, status, &in, &none, true, false, pf_now());
+	g_rule_depth--;
+	LOGI(TAG, "triggered rule '%s' (context=%s)", rule_id, in.label ? in.label : "grill");
+	cJSON_Delete(status);
+	cJSON_Delete(all);
+}
+
+void pf_rules_trigger_actions(const cJSON *actions, const char *probe_label)
+{
+	if (!cJSON_IsArray(actions) || cJSON_GetArraySize((cJSON *)actions) == 0 || g_rule_depth >= 4) return;
+	pf_status snap;
+	pf_status_get(&snap);
+	cJSON *status = pf_status_to_json(&snap, pf_settings_units());
+	if (!status) return;
+
+	inst in = { .domain = "grill", .name = "Grill", .label = "grill", .obj = NULL };
+	if (probe_label && *probe_label) {
+		const cJSON *p;
+		cJSON_ArrayForEach(p, jget(status, "probes")) {
+			const char *lbl = pf_json_str((cJSON *)p, "label", "");
+			const char *nm = pf_json_str((cJSON *)p, "name", "");
+			if (!strcasecmp(lbl, probe_label) || !strcasecmp(nm, probe_label)) {
+				in.domain = "probe";
+				in.label = lbl;
+				in.name = nm[0] ? nm : lbl;
+				in.obj = p;
+				break;
+			}
+		}
+	}
+	cJSON *dummy = cJSON_CreateObject();
+	cJSON_AddStringToObject(dummy, "id", probe_label && *probe_label ? probe_label : "inline");
+	cJSON_AddStringToObject(dummy, "name", in.name ? in.name : "Action");
+	val none = v_none();
+	g_rule_depth++;
+	run_action_chain(actions, 0, dummy, status, &in, &none, true, false, pf_now());
+	g_rule_depth--;
+	cJSON_Delete(dummy);
+	cJSON_Delete(status);
 }
 
 void pf_rules_shutdown(void)

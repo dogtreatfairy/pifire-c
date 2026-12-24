@@ -31,6 +31,13 @@ cJSON *pf_rules_catalogue_json(const cJSON *status);
 cJSON *pf_rules_state_json(void);
 /* Render one rule's message against the current status and send it. 0 on success. */
 int pf_rules_test(const cJSON *rule, const cJSON *status, char *err, size_t n);
+/* Trigger a saved notification or automation by ID (from a recipe step, cook step, or another
+ * automation). If probe_label is non-empty, resolves that probe as the active entity context so
+ * {Probe_Name}, {Probe_Temp}, {Probe_Ambient}, {Probe_Target}, {Food} render for that probe. */
+void pf_rules_trigger_id(const char *rule_id, const char *probe_label);
+/* Execute an inline array of actions (notify templates, run_rule, mode, display, etc.) with
+ * optional active probe context. */
+void pf_rules_trigger_actions(const cJSON *actions, const char *probe_label);
 /* Render a rule's title and body without sending anything, for the editor's live preview.
  * Reports how many entities the rule currently selects and how many of them match right now. */
 void pf_rules_preview(const cJSON *rule, const cJSON *status, char *title, size_t tn, char *body, size_t bn,

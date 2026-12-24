@@ -86,6 +86,7 @@ const NUMERIC_CATS = [
   { id: 'grill:pit', section: 'category', icon: 'gauge', entity: 'grill', trait: 'within', label: 'Pit Probe: Temperature', sub: 'Category · Pit Probe (± setpoint or custom)', pill: 'Pit Probe', unit: 'deg', supportsSetpointRef: true },
   { id: 'grill:setpoint', section: 'category', icon: 'crosshair', entity: 'grill', trait: 'setpoint', label: 'Grill: Set Point', sub: 'Category · Grill', pill: 'Set Point', unit: 'deg' },
   { id: 'probe:temp', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'temp', label: 'Food Probes: Temperature', sub: 'Category · Per-probe inline reference', pill: 'Food Probes', unit: 'deg', supportsProbeTargetRef: true },
+  { id: 'probe:food_ambient', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'ambient', label: 'Food Probes: Ambient Temp', sub: 'Category · Active probe ambient sensor', pill: 'Probe Ambient', unit: 'deg' },
   { id: 'probe:ambient', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Ambient', trait: 'ambient', label: 'Ambient Probes: Temperature', sub: 'Category · Ambient / Aux Probe', pill: 'Ambient Probe', unit: 'deg' },
   { id: 'probe:over', section: 'category', icon: 'thermometer', entity: 'probe', role: 'Food', trait: 'over', label: 'Food Probes: Degrees Past Target', sub: 'Category · Per-probe inline reference', pill: 'Food Probes', unit: 'deg' },
   { id: 'probe:eta', section: 'category', icon: 'hourglass', entity: 'probe', role: 'Food', trait: 'eta', label: 'Food Probes: Time To Target (s)', sub: 'Category · Per-probe ETA', pill: 'Food Probes', unit: 's' },
@@ -291,6 +292,10 @@ function actionMeta(a, recipes = []) {
     const rec = recipes.find((x) => Number(x.id) === Number(a.recipe_id));
     return { icon: 'play', title: `Run Recipe: ${rec?.name || `#${a.recipe_id || '?'}`}`, pill: 'Recipe' };
   }
+  if (a.type === 'run_rule') {
+    const label = a.rule_name || a.rule_id || 'Select rule';
+    return { icon: a.rule_kind === 'automation' ? 'zap' : 'bell', title: `Trigger: ${label}`, pill: a.rule_kind === 'automation' ? 'Automation' : 'Notification' };
+  }
   return { icon: 'zap', title: titleCase(a.type || 'Action'), pill: 'Action' };
 }
 
@@ -366,18 +371,28 @@ function summarise(r) {
 
 function isAutomationRule(r) {
   if (!r) return false;
-  if (r.kind === 'automation') return true;
+  if (r.safety === true || r.kind === 'automation') return true;
   if (Array.isArray(r.actions) && r.actions.length) {
     return r.actions.some((a) => a && a.type && a.type !== 'notify' && a.type !== 'display');
   }
   return false;
 }
 
+function hasNotifyAction(r) {
+  if (!r) return false;
+  if (Array.isArray(r.actions) && r.actions.length) {
+    return r.actions.some((a) => a && a.type === 'notify');
+  }
+  return !isAutomationRule(r);
+}
+
 const blankRule = (mode = 'notifications') => {
-  const isAuto = mode === 'automations';
+  const isSafety = mode === 'safety';
+  const isAuto = mode === 'automations' || isSafety;
   return {
     id: `r${Date.now().toString(36)}`,
     kind: isAuto ? 'automation' : 'notification',
+    ...(isSafety ? { safety: true } : {}),
     name: '',
     enabled: true,
     ignore_unavailable: true,
@@ -391,7 +406,7 @@ const blankRule = (mode = 'notifications') => {
       : { type: 'notify', title: '', body: '', level: 'normal', sinks: ['app', 'webpush'], _open: false }],
     title: '',
     body: '',
-    level: 'normal',
+    level: isSafety ? 'critical' : 'normal',
     sinks: ['app', 'webpush'],
     for_s: 0,
     cooldown_s: 60,
@@ -652,6 +667,14 @@ function ruleEditor(rule, isNew, allRules, recipes = [], mode = 'notifications')
         actionClip ? { icon: 'clipboard', label: `Paste: ${actionFullTitle(actionClip, recipes)}`, action: () => { const cp = structuredClone(actionClip); cp._open = true; onAdd(cp); } } : null,
         actionClip ? { sep: true } : null,
         { icon: 'bell', label: 'Send Notification', sub: 'App, Pushover, ntfy, or this device', action: () => onAdd({ type: 'notify', title: r.name || '{grill}', body: '', level: 'normal', sinks: ['app', 'webpush', 'pushover'], _open: true }) },
+        { icon: 'send', label: 'Trigger Linked Notification', sub: 'Fire an existing Notification with active probe context', action: () => {
+          const firstN = (allRules || []).find((x) => x.id !== r.id && !isAutomationRule(x));
+          onAdd({ type: 'run_rule', rule_kind: 'notification', rule_id: firstN?.id || '', rule_name: firstN?.name || '', _open: true });
+        } },
+        { icon: 'zap', label: 'Trigger Linked Automation', sub: 'Run an existing Automation with active context', action: () => {
+          const firstA = (allRules || []).find((x) => x.id !== r.id && isAutomationRule(x));
+          onAdd({ type: 'run_rule', rule_kind: 'automation', rule_id: firstA?.id || '', rule_name: firstA?.name || '', _open: true });
+        } },
         { icon: 'monitor', label: 'Display on Grill Screen', sub: 'Flash alert on ILI9341 display', action: () => onAdd({ type: 'display', text: r.name || 'Alert', _open: true }) },
         { sep: true },
         { icon: 'flame', label: 'Set Grill Mode / E-Stop', sub: 'Emergency Stop, Finish, Hold, Smoke, Startup, Manual', action: () => onAdd({ type: 'mode', mode: 'Stop', setpoint: PF.units === 'C' ? 107 : 225, _open: true }) },
@@ -1064,10 +1087,31 @@ function ruleEditor(rule, isNew, allRules, recipes = [], mode = 'notifications')
 
         let lastFocused = null;
         const track = (inp) => { inp.addEventListener('focus', () => (lastFocused = inp)); return inp; };
-        const titleIn = track(el('input', { type: 'text', value: act.title || '', oninput: (e) => { act.title = e.target.value; touched(); syncActTitle(); } }));
-        const bodyIn = track(el('textarea', { rows: 2, oninput: (e) => { act.body = e.target.value; touched(); syncActTitle(); } }));
+        const tplPreview = el('div', { class: 'help', style: 'margin:0' });
+        const paintTplPreview = () => {
+          const u = degUnit();
+          const ex = {
+            probe_name: 'Probe 1', probe: 'Probe 1', name: 'Probe 1',
+            probe_target: PF.units === 'C' ? '52°C' : '125°F', target: PF.units === 'C' ? '52°C' : '125°F',
+            probe_temp: PF.units === 'C' ? '52°C' : '125°F', temp: PF.units === 'C' ? '52°C' : '125°F',
+            probe_ambient: PF.units === 'C' ? '274°C' : '525°F', ambient: PF.units === 'C' ? '274°C' : '525°F',
+            food: 'Beef · Rare', grill: 'My Grill', grill_name: 'My Grill',
+            pit_temp: PF.units === 'C' ? '107°C' : '225°F', grill_temp: PF.units === 'C' ? '107°C' : '225°F',
+            setpoint: PF.units === 'C' ? '107°C' : '225°F', pit_target: PF.units === 'C' ? '107°C' : '225°F',
+            hopper: '65%', mode: 'Hold', rest: ` · Rest to ${PF.units === 'C' ? '54' : '130'}${u}`,
+          };
+          const sub = (s) => String(s || '').replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => ex[k.toLowerCase()] ?? m);
+          const pt = sub(act.title || '');
+          const pb = sub(act.body || '');
+          tplPreview.textContent = pt || pb ? `Preview: ${pt}${pb ? ` — ${pb}` : ''}` : '';
+          tplPreview.hidden = !(pt || pb);
+        };
+        const titleIn = track(el('input', { type: 'text', value: act.title || '', placeholder: 'e.g. Remove {Probe_Name} from heat!', oninput: (e) => { act.title = e.target.value; paintTplPreview(); touched(); syncActTitle(); } }));
+        const bodyIn = track(el('textarea', { rows: 2, placeholder: 'e.g. {Probe_Name} has reached {Probe_Target}', oninput: (e) => { act.body = e.target.value; paintTplPreview(); touched(); syncActTitle(); } }));
         bodyIn.value = act.body || '';
-        const tokenChips = el('div', { class: 'chips' }, ...(cat().tokens || []).map((t) => el('button', {
+        const primaryTokens = ['Probe_Name', 'Probe_Target', 'Probe_Temp', 'Probe_Ambient', 'Food', 'Pit_Temp', 'Setpoint', 'Grill_Name', 'Hopper'];
+        const extraTokens = (cat().tokens || []).filter((t) => !primaryTokens.some((p) => p.toLowerCase() === t.toLowerCase()));
+        const tokenChips = el('div', { class: 'chips' }, ...[...primaryTokens, ...extraTokens].map((t) => el('button', {
           class: 'chip', type: 'button',
           onclick: () => {
             const inp = lastFocused || titleIn;
@@ -1076,18 +1120,20 @@ function ruleEditor(rule, isNew, allRules, recipes = [], mode = 'notifications')
             if (inp === titleIn) act.title = inp.value; else act.body = inp.value;
             inp.focus();
             inp.selectionStart = inp.selectionEnd = at + t.length + 2;
-            touched(); syncActTitle();
+            paintTplPreview(); touched(); syncActTitle();
           },
         }, `{${t}}`)));
+        paintTplPreview();
 
         aBody.append(
           el('div', { class: 'field' }, el('label', {}, 'Send To'), sinkBox),
-          el('div', { class: 'field' }, el('label', {}, 'Title'), titleIn),
-          el('div', { class: 'field' }, el('label', {}, 'Message'), bodyIn),
+          el('div', { class: 'field' }, el('label', {}, 'Title Template'), titleIn),
+          el('div', { class: 'field' }, el('label', {}, 'Message Template'), bodyIn),
+          tplPreview,
           el('details', { class: 'ha-card', style: 'margin:4px 0' },
             el('summary', { class: 'ha-card-head' },
               el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
-              el('div', { class: 'ha-card-titles' }, el('div', { class: 'ha-card-title', style: 'font-size:13px' }, 'Insert Dynamic Value ({setpoint}, {grill_temp}, …)'))),
+              el('div', { class: 'ha-card-titles' }, el('div', { class: 'ha-card-title', style: 'font-size:13px' }, 'Insert Template Variable ({Probe_Name}, {Probe_Target}, …)'))),
             el('div', { class: 'ha-card-body' }, tokenChips)),
           el('div', { class: 'field' }, el('label', {}, 'Urgency'),
             segmented(LEVELS, act.level || 'normal', (v) => { act.level = v; touched(); syncActTitle(); })));
@@ -1188,6 +1234,34 @@ function ruleEditor(rule, isNew, allRules, recipes = [], mode = 'notifications')
           selectBox(recOpts, String(act.recipe_id || recOpts[0][0]), (v) => {
             act.recipe_id = parseInt(v, 10) || 0; touched(); syncActTitle();
           })));
+      } else if (act.type === 'run_rule') {
+        const wantAuto = act.rule_kind === 'automation';
+        const pool = (allRules || []).filter((x) => x.id !== r.id && (wantAuto ? isAutomationRule(x) : (!isAutomationRule(x) || hasNotifyAction(x))));
+        const opts = pool.length ? pool.map((x) => [x.id, x.name || x.id]) : [['', wantAuto ? 'No other automations' : 'No saved notifications']];
+        const curId = act.rule_id || opts[0][0];
+        if (!act.rule_id && curId) {
+          act.rule_id = curId;
+          act.rule_name = pool.find((x) => x.id === curId)?.name || curId;
+        }
+        aBody.append(
+          el('div', { class: 'field' },
+            el('label', {}, 'Link Type'),
+            segmented([['notification', 'Notification'], ['automation', 'Automation']], wantAuto ? 'automation' : 'notification', (v) => {
+              act.rule_kind = v;
+              act.rule_id = '';
+              act.rule_name = '';
+              touched();
+              redraw();
+            })),
+          el('div', { class: 'field' },
+            el('label', {}, wantAuto ? 'Automation' : 'Notification'),
+            selectBox(opts, curId, (v) => {
+              act.rule_id = v;
+              act.rule_name = pool.find((x) => x.id === v)?.name || v;
+              touched();
+              syncActTitle();
+            })),
+          el('p', { class: 'help', style: 'margin:0' }, 'Passes active probe context ({probe}, {temp}, {ambient}, {target}) to the linked rule.'));
       }
 
       det.append(head, aBody);
@@ -1397,9 +1471,10 @@ function ruleEditor(rule, isNew, allRules, recipes = [], mode = 'notifications')
 // ---- the table ----------------------------------------------------------
 
 export async function renderRules(view, { mode = 'notifications' } = {}) {
-  const isAuto = mode === 'automations';
-  const noun = isAuto ? 'Automation' : 'Notification';
-  const plural = isAuto ? 'Automations' : 'Notifications';
+  const isSafetyView = mode === 'safety';
+  const isAuto = mode === 'automations' || isSafetyView;
+  const noun = isSafetyView ? 'Safety Automation' : isAuto ? 'Automation' : 'Notification';
+  const plural = isSafetyView ? 'Safety & Critical Automations' : isAuto ? 'Automations' : 'Notifications';
   await catalogue();
   const [data, recData] = await Promise.all([
     api('/rules'),
@@ -1421,7 +1496,11 @@ export async function renderRules(view, { mode = 'notifications' } = {}) {
     const r = await ruleEditor(rule, isNew, rules, recipes, mode);
     if (!r) return;
     if (r === 'delete') {
-      if (!await confirmDialog(`Delete ${noun}?`, rule.name, 'Delete', true)) return;
+      const title = rule.safety ? 'Delete Safety Automation?' : `Delete ${noun}?`;
+      const body = rule.safety
+        ? `Deleting "${rule.name || rule.id}" permanently removes an active grill safety protection. Are you sure?`
+        : rule.name;
+      if (!await confirmDialog(title, body, rule.safety ? 'Delete Safety' : 'Delete', true)) return;
       rules = rules.filter((x) => x.id !== rule.id);
     } else if (isNew) rules.push(r);
     else rules = rules.map((x) => (x.id === r.id ? r : x));
@@ -1436,27 +1515,88 @@ export async function renderRules(view, { mode = 'notifications' } = {}) {
   const paintBar = () => filterBar.replaceChildren(segmented(FILTERS, filter, (v) => { filter = v; draw(); }));
   paintBar();
 
+  const renderRow = (r) => {
+    const sw = el('label', { class: 'switch', onclick: (e) => e.stopPropagation() },
+      el('input', {
+        type: 'checkbox',
+        checked: r.enabled !== false,
+        onchange: async (e) => {
+          const next = e.target.checked;
+          if (!next && r.safety) {
+            const ok = await confirmDialog(
+              'Disable Safety Automation?',
+              `Disabling "${r.name || r.id}" turns off a critical grill safety protection. Are you sure you want to disable it?`,
+              'Disable Safety',
+              true);
+            if (!ok) { e.target.checked = true; return; }
+          }
+          r.enabled = next;
+          await save();
+        },
+      }),
+      el('span'));
+    const badges = [];
+    if (r.safety) badges.push(el('span', { class: 'pill sm lvl-critical' }, 'SAFETY'));
+    else badges.push(el('span', { class: `pill sm lvl-${r.level || 'normal'}` }, (r.level || 'normal').toUpperCase()));
+    if (!isAuto && isAutomationRule(r)) {
+      badges.push(el('span', { class: 'pill sm', title: 'Linked to an automation' }, 'AUTOMATION'));
+    } else if (isAuto && hasNotifyAction(r)) {
+      badges.push(el('span', { class: 'pill sm', title: 'Sends a linked notification' }, 'NOTIFY'));
+    }
+    return el('div', { class: `prow rule-row ${r.enabled === false ? 'off' : ''}` },
+      el('div', { class: 'row' },
+        el('button', { class: 'rule-main', type: 'button', onclick: () => edit(r, false) },
+          el('span', { class: 'body' },
+            el('span', { class: 't' }, r.name || r.id, ...badges),
+            el('span', { class: 's' }, summarise(r)))),
+        sw));
+  };
+
+  const sectionsWrap = el('div');
+
+  const notifyGroupOf = (r) => {
+    if (r.safety === true || r.level === 'critical') return 'safety';
+    const dom = r.select?.domain || '';
+    const id = r.id || '';
+    if (dom === 'probe' || dom === 'timer' || dom === 'recipe' || id.startsWith('probe-') || id.startsWith('timer-') || id.startsWith('recipe-')) return 'cook';
+    if (dom === 'grill' || dom === 'hopper' || id.startsWith('grill-') || id.startsWith('hopper-')) return 'grill';
+    return 'system';
+  };
+
   const draw = () => {
-    list.innerHTML = '';
-    const bucket = rules.filter((r) => (isAuto ? isAutomationRule(r) : !isAutomationRule(r)));
+    sectionsWrap.innerHTML = '';
+    const bucket = rules.filter((r) => (isSafetyView
+      ? (r.safety === true || r.level === 'critical')
+      : isAuto ? isAutomationRule(r) : (!isAutomationRule(r) || hasNotifyAction(r))));
     const shown = [...bucket]
       .filter((r) => filter === 'all' || (filter === 'on' ? r.enabled !== false : r.enabled === false))
       .sort(byUrgencyThenName);
-    for (const r of shown) {
-      const sw = el('label', { class: 'switch', onclick: (e) => e.stopPropagation() },
-        el('input', { type: 'checkbox', checked: r.enabled !== false, onchange: async (e) => { r.enabled = e.target.checked; await save(); } }), el('span'));
-      list.append(el('div', { class: `prow rule-row ${r.enabled === false ? 'off' : ''}` },
-        el('div', { class: 'row' },
-          el('button', { class: 'rule-main', type: 'button', onclick: () => edit(r, false) },
-            el('span', { class: 'body' },
-              el('span', { class: 't' }, r.name || r.id,
-                el('span', { class: `pill sm lvl-${r.level || 'normal'}` }, (r.level || 'normal').toUpperCase())),
-              el('span', { class: 's' }, summarise(r)))),
-          sw)));
-    }
+
+    const addGroup = (heading, items) => {
+      if (!items.length) return;
+      const box = el('div', { class: 'ios-list' });
+      for (const r of items) box.append(renderRow(r));
+      sectionsWrap.append(el('h2', {}, heading), box);
+    };
+
     if (!shown.length) {
-      list.append(el('p', { class: 'help', style: 'padding:var(--sp-3)' },
-        bucket.length ? `No ${plural.toLowerCase()} in this filter.` : `No ${plural} yet. Tap Add ${noun} below to create one.`));
+      sectionsWrap.append(el('div', { class: 'ios-list' },
+        el('p', { class: 'help', style: 'padding:var(--sp-3)' },
+          bucket.length ? `No ${plural.toLowerCase()} in this filter.` : `No ${plural} yet. Tap Add ${noun} below to create one.`)));
+      return;
+    }
+
+    if (isSafetyView) {
+      addGroup('Safety Automations', shown.filter((r) => r.safety === true));
+      addGroup('Critical Alerts', shown.filter((r) => !r.safety));
+    } else if (isAuto) {
+      addGroup('Safety Automations', shown.filter((r) => r.safety === true));
+      addGroup('Automations', shown.filter((r) => !r.safety));
+    } else {
+      addGroup('Safety & Critical', shown.filter((r) => notifyGroupOf(r) === 'safety'));
+      addGroup('Cooking & Probes', shown.filter((r) => notifyGroupOf(r) === 'cook'));
+      addGroup('Grill & Hopper', shown.filter((r) => notifyGroupOf(r) === 'grill'));
+      addGroup('System', shown.filter((r) => notifyGroupOf(r) === 'system'));
     }
   };
   draw();
@@ -1480,6 +1620,6 @@ export async function renderRules(view, { mode = 'notifications' } = {}) {
   view.append(
     el('h2', {}, plural),
     filterBar,
-    list);
+    sectionsWrap);
   queueMicrotask(() => (view.closest('main') || view).append(bar));
 }

@@ -149,6 +149,48 @@ bool pf_safety_startup_done(pf_control *c, double now)
 	return s->ss_held || s->filt_c >= s->ss_baseline_c + c->cfg.ss_exit_rise_c;
 }
 
+void pf_safety_start_proving(pf_control *c, double now, const char *why)
+{
+	pf_safety *s = &c->safety;
+	const pf_cfg *cfg = &c->cfg;
+	if (c->mode != PF_MODE_HOLD && c->mode != PF_MODE_SMOKE) return;
+	double work = c->mode == PF_MODE_HOLD ? c->setpoint_c : cfg->smoke_min_c;
+	s->established = false;
+	s->heating = true;
+	s->reached = false;
+	s->stall_said = false;
+	s->fall_since = 0;
+	if (c->pit_valid) {
+		s->peak_c = c->pit_c;
+		s->progress_c = c->pit_c;
+		s->handover_c = c->pit_c;
+	}
+	s->progress_t = now;
+	/* Scenario A: pit is already above target (e.g. 350 F -> Hold 225 F). Coast down without
+	 * over-fueling, then arm a full 5-minute igniter prove the moment it reaches target. */
+	if (c->pit_valid && work > 0 && c->pit_c > work + 2.0) {
+		s->stepdown_armed = true;
+		s->proving = false;
+		pf_outputs_set(PF_OUT_IGNITER, false);
+		LOGI(TAG, "modified startup (%s): pit %.0f C > target %.0f C; coasting, then 5 min igniter prove at target",
+		     why ? why : "unproven", c->pit_c, work);
+		return;
+	}
+	/* Scenario B: pit is at or below target (e.g. 225 F -> Hold 350 F, or cold/warm skip).
+	 * Run the igniter for up to 5 minutes (capped by igniter_max_on_s) and supervise heat gain
+	 * just like startup (E04_STARTUP_FAILED if no rise in prove_s). */
+	double dur = fmin(300.0, cfg->igniter_max_on_s > 0 ? cfg->igniter_max_on_s : 300.0);
+	s->stepdown_armed = false;
+	if (dur > 0 && !s->igniter_locked_out) {
+		s->proving = true;
+		s->prove_until = now + dur;
+		pf_outputs_set(PF_OUT_IGNITER, true);
+		LOGI(TAG, "modified startup (%s): igniter on for %.0f s to prove fire (pit %.0f C -> %.0f C)",
+		     why ? why : "unproven", dur, c->pit_c, work);
+		if (pf_db_handle()) pf_db_event(PF_LVL_INFO, "I04_PROVING", "Modified startup: igniter proving fire");
+	}
+}
+
 void pf_safety_on_run_enter(pf_control *c, pf_mode prev, double now)
 {
 	pf_safety *s = &c->safety;
@@ -438,10 +480,16 @@ int pf_safety_tick(pf_control *c, double now)
 			if (!hold) s->reached = true;
 			else c->target_reached = true;
 			s->peak_c = c->pit_c;
-			if (c->pit_c <= work && cfg->relight_prove_s > 0 && !s->igniter_locked_out) {
+			/* Unproven direct starts (e.g. 350 F -> Hold 225 F from Stop/Finish/Startup skip) run a full
+			 * 5-minute igniter prove at target; already-established mid-cook stepdowns use relight_prove_s. */
+			double prove_s = !s->established
+				? fmin(300.0, cfg->igniter_max_on_s > 0 ? cfg->igniter_max_on_s : 300.0)
+				: cfg->relight_prove_s;
+			if (c->pit_c <= work && prove_s > 0 && !s->igniter_locked_out) {
 				s->proving = true;
-				s->prove_until = now + cfg->relight_prove_s;
-				LOGI(TAG, "pit down to %.0f C: igniter on for %.0f s", work, cfg->relight_prove_s);
+				s->prove_until = now + prove_s;
+				pf_outputs_set(PF_OUT_IGNITER, true);
+				LOGI(TAG, "pit down to %.0f C: igniter on for %.0f s to prove fire", work, prove_s);
 				if (pf_db_handle()) pf_db_event(PF_LVL_INFO, "I04_PROVING", "Coast over: igniter proving the fire");
 			}
 		}

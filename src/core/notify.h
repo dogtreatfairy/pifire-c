@@ -23,6 +23,8 @@ typedef struct {
 	double started_t;
 	double held_since;  /* monotonic time condition first became true */
 	bool fired;
+	char rule_id[48];   /* optional linked notification/automation rule to trigger with active probe context */
+	char actions[512];  /* optional inline actions JSON array (notify templates, run_rule, etc.) */
 } pf_notify_step;
 
 typedef struct {

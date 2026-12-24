@@ -739,6 +739,163 @@ async function saveProbeSteps(label, steps) {
   try { await patchSettings('notify', { probe_steps: all }); } catch (e) { toast(e.message, true); }
 }
 
+async function saveProbeTargetRule(label, ruleId) {
+  const all = { ...(PF.settings?.notify?.probe_target_rules || {}) };
+  if (ruleId) all[label] = ruleId; else delete all[label];
+  try { await patchSettings('notify', { probe_target_rules: all }); } catch (e) { toast(e.message, true); }
+}
+
+async function saveProbeTargetActions(label, actions) {
+  const all = { ...(PF.settings?.notify?.probe_target_actions || {}) };
+  if (Array.isArray(actions) && actions.length) all[label] = actions; else delete all[label];
+  try { await patchSettings('notify', { probe_target_actions: all }); } catch (e) { toast(e.message, true); }
+}
+
+const TEMPLATE_TOKENS = [
+  ['{Probe_Name}', 'Probe 1'],
+  ['{Probe_Target}', '125°F'],
+  ['{Probe_Temp}', '125°F'],
+  ['{Probe_Ambient}', '225°F'],
+  ['{Food}', 'Beef · Rare'],
+  ['{Pit_Temp}', '225°F'],
+];
+
+function previewTemplateText(tpl, ctx = {}) {
+  const u = degUnit();
+  const map = {
+    probe_name: ctx.probe || 'Probe 1',
+    probe: ctx.probe || 'Probe 1',
+    probe_target: ctx.target ? `${ctx.target}${u}` : (PF.units === 'C' ? '52°C' : '125°F'),
+    target: ctx.target ? `${ctx.target}${u}` : (PF.units === 'C' ? '52°C' : '125°F'),
+    probe_temp: ctx.temp ? `${ctx.temp}${u}` : (ctx.target ? `${ctx.target}${u}` : (PF.units === 'C' ? '52°C' : '125°F')),
+    temp: ctx.temp ? `${ctx.temp}${u}` : (ctx.target ? `${ctx.target}${u}` : (PF.units === 'C' ? '52°C' : '125°F')),
+    probe_ambient: PF.units === 'C' ? '107°C' : '225°F',
+    ambient: PF.units === 'C' ? '107°C' : '225°F',
+    food: ctx.food || 'Beef · Rare',
+    pit_temp: PF.units === 'C' ? '107°C' : '225°F',
+    grill_temp: PF.units === 'C' ? '107°C' : '225°F',
+  };
+  return String(tpl || '').replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => map[k.toLowerCase()] ?? m);
+}
+
+/* Unified multi-action "Then do" list builder shared by Recipes and Cooks — identical .ha-card
+   layout to Automations, with {Variable} Notification Templates and composable linked rules. */
+function renderActionListUI(actions, allRules, onChange, sampleCtx = {}) {
+  const wrap = el('div', { class: 'ha-nested-list' });
+  const fld = (label, ctrl) => el('div', { class: 'field' }, el('label', {}, label), ctrl);
+  const notifs = (allRules || []).filter((x) => x.kind !== 'automation');
+  const autos = (allRules || []).filter((x) => x.kind === 'automation');
+
+  const actMeta = (a) => {
+    if (a.type === 'display') return { icon: 'monitor', pill: 'Display', title: `Grill Screen: ${a.text || 'Alert'}`, sub: '' };
+    if (a.type === 'mode') return { icon: a.mode === 'Stop' ? 'octagon-x' : 'flame', pill: 'Mode', title: a.mode === 'Stop' ? 'Emergency Stop' : `Set Mode: ${a.mode || 'Shutdown'}`, sub: '' };
+    if (a.type === 'run_rule') {
+      const ref = (allRules || []).find((x) => x.id === a.rule_id);
+      const isA = a.rule_kind === 'automation' || ref?.kind === 'automation';
+      const refNotify = ref?.actions?.find((x) => x.type === 'notify') || ref;
+      const preview = !isA && refNotify?.title
+        ? previewTemplateText(`${refNotify.title}${refNotify.body ? ` · ${refNotify.body}` : ''}`, sampleCtx)
+        : 'Passes active probe context';
+      return { icon: isA ? 'zap' : 'bell', pill: isA ? 'Automation' : 'Notification', title: ref?.name || a.rule_id || 'Select…', sub: preview };
+    }
+    return { icon: 'zap', pill: 'Action', title: a.type || 'Action', sub: '' };
+  };
+
+  actions.forEach((act, idx) => {
+    const det = el('details', { class: 'ha-card', open: !!act._open });
+    det.addEventListener('toggle', () => { act._open = det.open; });
+    const m = actMeta(act);
+    const titleEl = el('div', { class: 'ha-card-title' }, m.title);
+    const subEl = el('div', { class: 'ha-card-sub' }, m.sub);
+    subEl.hidden = !m.sub;
+    const syncHead = () => {
+      const nm = actMeta(act);
+      titleEl.textContent = nm.title;
+      subEl.textContent = nm.sub;
+      subEl.hidden = !nm.sub;
+    };
+    const head = el('summary', { class: 'ha-card-head' },
+      el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
+      el('span', { class: 'ha-type-ic' }, lucide(m.icon, 'ic')),
+      el('div', { class: 'ha-card-titles' },
+        el('div', { class: 'ha-title-row' }, el('span', { class: 'ha-entity-pill' }, m.pill), titleEl),
+        subEl),
+      el('button', {
+        type: 'button', class: 'ha-hdr-btn', 'aria-label': 'Action options',
+        onclick: (e) => {
+          e.preventDefault(); e.stopPropagation();
+          haMenuDialog(m.title, [
+            { icon: 'chevron-up', label: 'Move Up', disabled: idx === 0, action: () => { const [x] = actions.splice(idx, 1); actions.splice(idx - 1, 0, x); onChange(true); } },
+            { icon: 'chevron-down', label: 'Move Down', disabled: idx === actions.length - 1, action: () => { const [x] = actions.splice(idx, 1); actions.splice(idx + 1, 0, x); onChange(true); } },
+            { sep: true },
+            { icon: 'trash-2', label: 'Delete Action', danger: true, action: () => { actions.splice(idx, 1); onChange(true); } },
+          ]);
+        },
+      }, lucide('ellipsis-vertical', 'ic')));
+
+    const aBody = el('div', { class: 'ha-card-body' });
+    if (act.type === 'run_rule') {
+      const wantA = act.rule_kind === 'automation';
+      const pool = wantA ? autos : notifs;
+      const opts = pool.length ? pool.map((x) => [x.id, x.name || x.id]) : [['', wantA ? 'No saved automations' : 'No saved notifications']];
+      if (!act.rule_id && opts[0][0]) act.rule_id = opts[0][0];
+      const curRef = (allRules || []).find((x) => x.id === act.rule_id);
+      const refNotify = curRef?.actions?.find((x) => x.type === 'notify') || curRef;
+      const tplLine = !wantA && refNotify?.title
+        ? `Template: "${refNotify.title}" → "${previewTemplateText(refNotify.title, sampleCtx)}"`
+        : 'Passes active probe context ({Probe_Name}, {Probe_Temp}, {Probe_Ambient}, {Probe_Target}).';
+      aBody.append(
+        fld('Link Type', segmented([['notification', 'Notification'], ['automation', 'Automation']], wantA ? 'automation' : 'notification', (v) => {
+          act.rule_kind = v;
+          act.rule_id = '';
+          onChange(true);
+        })),
+        fld(wantA ? 'Automation' : 'Notification Template', selectBox(opts, act.rule_id || opts[0][0], (v) => {
+          act.rule_id = v; onChange(true);
+        })),
+        el('p', { class: 'help', style: 'margin:0' }, tplLine),
+        !wantA ? el('a', { href: '#/settings/rules', class: 'help', style: 'color:var(--accent-ink);margin:0' }, 'Edit templates in Settings → Notifications →') : null);
+    } else if (act.type === 'display') {
+      aBody.append(fld('Grill Screen Text', el('input', {
+        type: 'text', value: act.text || '', placeholder: 'e.g. REMOVE MEAT',
+        onchange: (e) => { act.text = e.target.value; syncHead(); onChange(false); },
+      })));
+    } else if (act.type === 'mode') {
+      aBody.append(fld('Grill Mode', selectBox([
+        ['Shutdown', 'Finish (Shutdown)'],
+        ['Hold', 'Hold'],
+        ['Smoke', 'Smoke'],
+        ['Stop', 'Emergency Stop'],
+      ], act.mode || 'Shutdown', (v) => { act.mode = v; syncHead(); onChange(false); })));
+    }
+    det.append(head, aBody);
+    wrap.append(det);
+  });
+
+  wrap.append(el('button', {
+    type: 'button', class: 'ha-add-pill',
+    onclick: () => haMenuDialog('Add Action', [
+      { icon: 'bell', label: 'Trigger Notification Template', sub: 'Link a Notification from Settings → Notifications', action: () => {
+        actions.push({ type: 'run_rule', rule_kind: 'notification', rule_id: notifs[0]?.id || '', _open: true });
+        onChange(true);
+      } },
+      { icon: 'zap', label: 'Trigger Linked Automation', sub: 'Run an Automation from Settings → Automations', action: () => {
+        actions.push({ type: 'run_rule', rule_kind: 'automation', rule_id: autos[0]?.id || '', _open: true });
+        onChange(true);
+      } },
+      { icon: 'monitor', label: 'Display on Grill Screen', sub: 'Flash text on the ILI9341 screen', action: () => {
+        actions.push({ type: 'display', text: 'READY', _open: true });
+        onChange(true);
+      } },
+      { icon: 'flame', label: 'Set Grill Mode', sub: 'Switch grill mode (e.g. Finish / Shutdown)', action: () => {
+        actions.push({ type: 'mode', mode: 'Shutdown', _open: true });
+        onChange(true);
+      } },
+    ]),
+  }, lucide('plus', 'ic'), el('span', {}, 'Add action')));
+  return wrap;
+}
+
 /* Full-width SVG probe history + prediction chart for the Probe Detail screen. */
 function probeDetailChart(q, histPts) {
   const box = el('div', { class: 'cg-pview-chart' });
@@ -1385,9 +1542,13 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
               if (st.trig === 'timer' || st.trig === 'or' || st.trig === 'and') out.duration_s = Math.max(60, Math.round((st.mins || 1) * 60));
               if (st.for_s > 0) out.for_s = Math.round(st.for_s);
               if (st.trig === 'and') out.match_all = true;
+              if (st.rule_id) out.rule_id = st.rule_id;
+              if (Array.isArray(st.actions) && st.actions.length) out.actions = st.actions.map(({ _open, ...rest }) => rest);
               return out;
             }).filter((x) => (x.temp || 0) > 0 || (x.duration_s || 0) > 0);
             await saveProbeSteps(q.label, steps);
+            await saveProbeTargetRule(q.label, (!isCustomMode && selItem?.targetRuleId) ? selItem.targetRuleId : '');
+            await saveProbeTargetActions(q.label, (!isCustomMode && Array.isArray(selItem?.targetActions)) ? selItem.targetActions : []);
             const meatName = !isCustomMode && navPath.length ? navPath[0] : '';
             const doneName = !isCustomMode && selItem ? selItem.name : formCustomLabel.trim();
             await cmd({
@@ -1549,7 +1710,40 @@ const CARRY = [
   ['lid_or', 'Pause Until Lid Open or Confirm'],
   ['lid_and', 'Pause Until Lid Open, Then Confirm'],
 ];
-const HANDOVER = new Set(['prompt', 'lid']);
+const HANDOVER = new Set(['prompt', 'lid', 'probe_heat']);
+const HANDOVER_META = [
+  ['prompt', 'Manual Confirm', 'hand'],
+  ['lid', 'Lid Open', 'door-open'],
+  ['probe_heat', 'Probe on Heat (+10°F / 30s)', 'thermometer'],
+];
+
+function normalizeCarry(c) {
+  if (!c || c === 'auto') return null;
+  if (typeof c === 'string') {
+    if (c === 'prompt') return { op: 'any', traits: ['prompt'] };
+    if (c === 'lid_or') return { op: 'any', traits: ['prompt', 'lid'] };
+    if (c === 'lid_and') return { op: 'all', traits: ['prompt', 'lid'] };
+    if (HANDOVER.has(c)) return { op: 'any', traits: [c] };
+    return null;
+  }
+  const traits = [...new Set((c.traits || []).filter((t) => HANDOVER.has(t)))];
+  if (!traits.length) return null;
+  return { op: c.op === 'all' ? 'all' : 'any', traits };
+}
+
+function carryLabel(c, short = false) {
+  const n = normalizeCarry(c);
+  if (!n) return '';
+  const names = n.traits.map((t) => {
+    if (t === 'prompt') return short ? 'Manual' : 'Manual Confirm';
+    if (t === 'lid') return 'Lid Open';
+    if (t === 'probe_heat') return short ? 'Probe on Heat' : 'Probe on Heat (+10°F / 30s)';
+    return t;
+  });
+  if (names.length === 1) return names[0];
+  const joiner = n.op === 'all' ? ' + ' : ' or ';
+  return names.join(joiner);
+}
 
 /* A step's ending is stored as one condition tree, because that is what the daemon evaluates. The
    editor shows it as two things: the list of conditions, joined by AND or OR, and how it carries
@@ -1566,11 +1760,10 @@ function splitEnding(tree) {
   if (!tree) return out;
   const detectCarry = (h) => {
     if (!h) return 'auto';
-    if (h.trait === 'prompt' || h.trait === 'lid') return 'prompt';
-    const hasP = h.conditions?.some((k) => k.trait === 'prompt');
-    const hasL = h.conditions?.some((k) => k.trait === 'lid');
-    if (hasP && hasL) return h.op === 'all' ? 'lid_and' : 'lid_or';
-    return hasP || hasL ? 'prompt' : 'auto';
+    if (h.trait && HANDOVER.has(h.trait)) return { op: 'any', traits: [h.trait] };
+    const traits = [...new Set((h.conditions || []).map((k) => k.trait).filter((t) => HANDOVER.has(t)))];
+    if (!traits.length) return 'auto';
+    return { op: h.op === 'all' ? 'all' : 'any', traits };
   };
   if (isHandNode(tree)) {
     out.carry = detectCarry(tree);
@@ -1594,10 +1787,11 @@ function splitEnding(tree) {
 }
 function joinEnding(when, carry) {
   const terms = when.conditions || [];
-  const hand = carry === 'prompt' ? { trait: 'prompt', op: 'is_on' }
-    : carry === 'lid_or' || carry === 'lid_and'
-      ? { op: carry === 'lid_and' ? 'all' : 'any', conditions: [{ trait: 'prompt', op: 'is_on' }, { trait: 'lid', op: 'is_on' }] }
-      : null;
+  const norm = normalizeCarry(carry);
+  const hand = !norm ? null
+    : norm.traits.length === 1
+      ? { trait: norm.traits[0], op: 'is_on' }
+      : { op: norm.op, conditions: norm.traits.map((t) => ({ trait: t, op: 'is_on' })) };
   const list = terms.length ? (terms.length === 1 ? terms[0] : { op: when.op || 'all', conditions: terms }) : null;
   if (list && hand) return { op: 'all', conditions: [list, hand] };
   if (hand) return hand;
@@ -1630,6 +1824,7 @@ function endingTerm(n) {
   if (n.trait === 'food_rested') return ['thermometer', `Rest to ${v}${u}`];
   if (n.trait === 'food_eta') return ['hourglass', `${fmtSecs(v)} remaining`];
   if (n.trait === 'food_battery') return ['battery', `Battery ${OP_SYM[n.op] || n.op} ${v}%`];
+  if (n.trait === 'probe_heat') return ['thermometer', 'Probe on heat (+10°F / 30s)'];
   return [condIcon(n, 'step'), describeNode(n, 'step', false)];
 }
 const inl = (name) => lucide(name, 'ic inl');
@@ -1661,12 +1856,14 @@ function stepTitleNodes(s) {
    it waits for. Each is an event on the rail with its own mark -- what is said, the cook's hand,
    the lid. */
 function handoverEvents(s) {
-  const c = splitEnding(s.ends).carry;
+  const c = normalizeCarry(splitEnding(s.ends).carry);
   const out = [];
   if (s.message) out.push({ icons: ['message-square'], text: s.message, cls: 'msg' });
-  if (c === 'prompt') out.push({ icons: ['hand'], text: 'Requires Confirmation', cls: 'wait' });
-  if (c === 'lid_or') out.push({ icons: ['hand'], text: 'Wait for Lid Open or Confirmation', cls: 'wait' });
-  if (c === 'lid_and') out.push({ icons: ['door-open'], text: 'Wait for Lid Open, Then Confirm', cls: 'wait' });
+  if (c) {
+    const ic = c.traits.includes('probe_heat') ? 'thermometer'
+      : (c.traits.length === 1 && c.traits[0] === 'lid') ? 'door-open' : 'hand';
+    out.push({ icons: [ic], text: `Wait for ${carryLabel(c)}`, cls: 'wait' });
+  }
   return out;
 }
 
@@ -1732,6 +1929,8 @@ function parseCondTree(n) {
     return { kind: n.op === 'any' ? 'or' : 'and', children: kids, for_s: fs };
   }
   if (n.trait === 'prompt') return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
+  if (n.trait === 'lid') return { kind: 'lid', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
+  if (n.trait === 'probe_heat') return { kind: 'probe_heat', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
   if (n.trait === 'all_probes_done') return { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125, for_s: fs };
   if (n.trait === 'any_probe_done') return { kind: 'probe', scope: 'first', metric: 'target', mins: 15, temp: isC ? 52 : 125, for_s: fs };
   if (n.trait === 'pit_temp' && n.op === '>=') return { kind: 'pit', pitMode: 'custom', offset: isC ? 5 : 10, scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
@@ -1763,7 +1962,16 @@ function buildCondTree(node, isRoot = true) {
     return grp;
   }
   if (node.kind === 'manual') {
-    return isRoot ? { op: 'all', conditions: [] } : { trait: 'prompt', op: 'is_on' };
+    const leaf = { trait: 'prompt', op: 'is_on' };
+    return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
+  }
+  if (node.kind === 'lid') {
+    const leaf = { trait: 'lid', op: 'is_on' };
+    return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
+  }
+  if (node.kind === 'probe_heat') {
+    const leaf = { trait: 'probe_heat', op: 'is_on' };
+    return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
   }
   let leaf = null;
   if (node.kind === 'pit') {
@@ -1798,6 +2006,8 @@ function describeCondTree(node, nested = false) {
     return `${nested && parts.length > 1 ? `(${s})` : s}${hold}`;
   }
   if (node.kind === 'manual') return 'Manual confirmation';
+  if (node.kind === 'lid') return 'Lid opened';
+  if (node.kind === 'probe_heat') return 'Probe on heat (+10°F / 30s)';
   if (node.kind === 'pit') {
     const pm = node.pitMode || 'custom';
     const off = Math.max(0, Math.round(Math.abs(node.offset ?? (PF.units === 'C' ? 5 : 10))));
@@ -1878,18 +2088,23 @@ function stepsToBlocks(steps) {
       blocks.push({ block: 'mode', mode, setpoint: sp, s_plus: spPlus, message: '' });
       prev = { mode, setpoint: sp, s_plus: spPlus };
     }
-    const e = splitEnding(s.ends);
-    const hasWhen = (e.when?.conditions?.length || 0) > 0;
-    if (hasWhen) {
-      blocks.push({ block: 'cond', node: parseCondTree(e.when) });
-    }
-    if (e.carry !== 'auto') {
+    const hasEnds = s.ends && (s.ends.trait || (Array.isArray(s.ends.conditions) && s.ends.conditions.length > 0));
+    if (hasEnds) {
       blocks.push({
-        block: 'pause',
-        carry: e.carry || 'prompt',
+        block: 'cond',
+        node: parseCondTree(s.ends),
         message: s.message || '',
         lead_min: s.lead_min || 0,
         lead_message: s.lead_message || '',
+        rule_id: s.rule_id || '',
+        actions: Array.isArray(s.actions) ? structuredClone(s.actions) : (s.rule_id ? [{ type: 'run_rule', rule_id: s.rule_id }] : []),
+      });
+    } else if (s.rule_id || (Array.isArray(s.actions) && s.actions.length)) {
+      blocks.push({
+        block: 'rule',
+        rule_id: s.rule_id || '',
+        actions: Array.isArray(s.actions) ? structuredClone(s.actions) : (s.rule_id ? [{ type: 'run_rule', rule_id: s.rule_id }] : []),
+        message: s.message || '',
       });
     } else if (s.message || s.lead_min || s.lead_message) {
       blocks.push({
@@ -1939,23 +2154,38 @@ function blocksToSteps(blocks) {
       const m = pendingMode || cur;
       pendingMode = null;
       const when = buildCondTree(b.node, true);
-      let carry = 'auto', msg = '', leadMin = 0, leadMsg = '';
-      if (blocks[i + 1]?.block === 'pause' || blocks[i + 1]?.block === 'alert') {
+      let msg = b.message || '', leadMin = b.lead_min || 0, leadMsg = b.lead_message || '';
+      if (blocks[i + 1]?.block === 'alert') {
         const p = blocks[++i];
-        carry = p.block === 'pause' ? (p.carry || 'prompt') : 'auto';
-        msg = p.message || '';
-        leadMin = p.lead_min || 0;
-        leadMsg = p.lead_message || '';
+        msg = p.message || msg;
+        leadMin = p.lead_min || leadMin;
+        leadMsg = p.lead_message || leadMsg;
       }
       const st = {
         mode: m.mode,
         setpoint: m.mode === 'Hold' ? m.setpoint : 0,
         s_plus: !!m.s_plus,
-        ends: joinEnding(when, carry),
+        ends: when,
         message: msg,
       };
       if (leadMin) st.lead_min = leadMin;
       if (leadMsg) st.lead_message = leadMsg;
+      const cleanActs = (b.actions || []).map(({ _open, ...rest }) => rest);
+      if (cleanActs.length) st.actions = cleanActs;
+      else if (b.rule_id) st.rule_id = b.rule_id;
+      out.push(st);
+    } else if (b.block === 'rule') {
+      const m = pendingMode || cur;
+      pendingMode = null;
+      const cleanActs = (b.actions || []).map(({ _open, ...rest }) => rest);
+      const st = {
+        mode: m.mode,
+        setpoint: m.mode === 'Hold' ? m.setpoint : 0,
+        s_plus: !!m.s_plus,
+        ends: blankEnds(),
+        message: b.message || '',
+        ...(cleanActs.length ? { actions: cleanActs } : b.rule_id ? { rule_id: b.rule_id } : {}),
+      };
       out.push(st);
     } else if (b.block === 'pause' || b.block === 'alert') {
       const m = pendingMode || cur;
@@ -1985,26 +2215,32 @@ function recipeEditor(rec0, isNew) {
   return pushScreen((close) => {
     const wrap = el('div', { class: 'sheet' });
     let ready = false;
+    let allRules = [];
     const syncAll = () => { rec.steps = blocksToSteps(blocks); };
     const touched = () => { syncAll(); if (ready) wrap.dispatchEvent(new CustomEvent('pf-dirty', { bubbles: true })); };
     const body = el('div');
     let openIdx = isNew ? Math.min(1, blocks.length - 1) : -1;
     const spPresets = PF.units === 'C' ? [80, 107, 120, 135, 150, 175, 205, 230, 260] : [180, 225, 250, 275, 300, 350, 400, 450, 500];
+    api('/rules').then((d) => { allRules = d?.rules || []; draw(); }).catch(() => {});
 
     const condIconName = (node) => {
       if (!node) return 'hand';
       if (node.kind === 'and') return 'ampersand';
       if (node.kind === 'or') return 'logic-or';
       if (node.kind === 'probe') return 'thermometer';
+      if (node.kind === 'probe_heat') return 'thermometer';
       if (node.kind === 'pit') return 'flame';
       if (node.kind === 'timer') return 'timer';
+      if (node.kind === 'lid') return 'door-open';
       if (node.kind === 'manual') return 'hand';
       return 'sliders-horizontal';
     };
 
     const condPill = (node) => (node?.kind === 'probe' ? 'Probes'
+      : node?.kind === 'probe_heat' ? 'Probe'
       : node?.kind === 'pit' ? 'Pit'
       : node?.kind === 'timer' ? 'Timer'
+      : node?.kind === 'lid' ? 'Lid'
       : node?.kind === 'and' ? 'AND'
       : node?.kind === 'or' ? 'OR'
       : node?.kind === 'manual' ? 'Confirm'
@@ -2021,6 +2257,8 @@ function recipeEditor(rec0, isNew) {
       if (node.kind === 'timer') return `Wait ${fmtSecs(Math.max(1, node.mins || 1) * 60)}`;
       if (node.kind === 'pit') return describeCondTree(node, false);
       if (node.kind === 'manual') return 'Manual confirmation';
+  if (node.kind === 'lid') return 'Lid opened';
+  if (node.kind === 'probe_heat') return 'Probe on heat (+10°F / 30s)';
       return describeCondTree(node, false);
     };
 
@@ -2032,13 +2270,21 @@ function recipeEditor(rec0, isNew) {
         return { icon: b.mode === 'Smoke' ? 'cloud' : 'crosshair', pill: 'Mode', main, sub: b.s_plus ? 'Set grill mode · Smoke+' : 'Set grill mode' };
       }
       if (b.block === 'cond') {
-        return { icon: condIconName(b.node), pill: condPill(b.node), main: condTitleText(b.node), sub: '' };
+        return { icon: condIconName(b.node), pill: condPill(b.node), main: condTitleText(b.node), sub: b.message ? `"${b.message}"` : '' };
+      }
+      if (b.block === 'rule') {
+        const ref = allRules.find((x) => x.id === b.rule_id);
+        const isAutoRef = ref?.kind === 'automation';
+        return { icon: isAutoRef ? 'zap' : 'bell', pill: isAutoRef ? 'Automation' : 'Notify', main: `Trigger: ${ref?.name || b.rule_id || 'Select rule'}`, sub: 'Auto-advances after triggering' };
       }
       if (b.block === 'alert') {
         return { icon: 'bell', pill: 'Notify', main: 'Send alert', sub: b.message ? `"${b.message}" · Auto-advances` : 'Alert user · Auto-advances' };
       }
-      const subBits = [b.message ? `"${b.message}"` : null, CARRY_SHORT[b.carry || 'prompt'] || 'Pause until confirmed'].filter(Boolean);
-      return { icon: 'hand', pill: 'Confirm', main: 'Manual confirmation', sub: subBits.join(' · ') };
+      const normC = normalizeCarry(b.carry) || { op: 'any', traits: ['prompt'] };
+      const ic = normC.traits.includes('probe_heat') ? 'thermometer'
+        : (normC.traits.length === 1 && normC.traits[0] === 'lid') ? 'door-open' : 'hand';
+      const subBits = [b.message ? `"${b.message}"` : null].filter(Boolean);
+      return { icon: ic, pill: 'Wait', main: `Wait: ${carryLabel(normC, true)}`, sub: subBits.join(' · ') };
     };
 
     /* Unified Home Assistant–style vertical icon+label menu dialog (shared with Automations & Notifications). */
@@ -2054,6 +2300,8 @@ function recipeEditor(rec0, isNew) {
         return { kind: 'pit', scope: 'all', metric: 'temp', mins: 15, temp: prevMode?.setpoint > 0 ? Math.round(prevMode.setpoint) : (isC ? 205 : 400) };
       }
       if (kind === 'timer') return { kind: 'timer', scope: 'all', metric: 'temp', mins: 15, temp: isC ? 74 : 165 };
+      if (kind === 'lid') return { kind: 'lid', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
+      if (kind === 'probe_heat') return { kind: 'probe_heat', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
       return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
     };
 
@@ -2063,8 +2311,11 @@ function recipeEditor(rec0, isNew) {
       { icon: 'logic-or', label: 'Or', action: () => onPick(makeConditionNode('or', refBlockIdx)) },
       { sep: true },
       { icon: 'thermometer', label: 'Food Probe', action: () => onPick(makeConditionNode('probe', refBlockIdx)) },
+      { icon: 'thermometer', label: 'Probe on Heat (+10°F / 30s)', action: () => onPick(makeConditionNode('probe_heat', refBlockIdx)) },
       { icon: 'flame', label: 'Pit Temperature', action: () => onPick(makeConditionNode('pit', refBlockIdx)) },
       { icon: 'timer', label: 'Timer', action: () => onPick(makeConditionNode('timer', refBlockIdx)) },
+      { icon: 'door-open', label: 'Lid Open', action: () => onPick(makeConditionNode('lid', refBlockIdx)) },
+      { icon: 'hand', label: 'Manual Confirmation', action: () => onPick(makeConditionNode('manual', refBlockIdx)) },
     ];
 
     const pickConditionMenu = (title, refBlockIdx, onPick) => {
@@ -2074,7 +2325,6 @@ function recipeEditor(rec0, isNew) {
         clipNode ? { icon: 'clipboard', label: `Paste (${condTitleText(clipNode)})`, action: () => onPick(clipNode) } : null,
         clipNode ? { sep: true } : null,
         ...conditionMenuItems(refBlockIdx, onPick),
-        { icon: 'hand', label: 'Manual Confirmation', action: () => onPick(makeConditionNode('manual', refBlockIdx)) },
       ]);
     };
 
@@ -2095,10 +2345,10 @@ function recipeEditor(rec0, isNew) {
       openActionMenu('Add Step', [
         clipBlock ? { icon: 'clipboard', label: `Paste (${blockMeta(clipBlock).main})`, action: () => insert(clipBlock) } : null,
         clipBlock ? { sep: true } : null,
-        ...conditionMenuItems(at, (node) => insert({ block: 'cond', node })),
+        ...conditionMenuItems(at, (node) => insert({ block: 'cond', node, message: '', lead_min: 0, lead_message: '' })),
         { sep: true },
         { icon: 'sliders-horizontal', label: 'Grill Mode', action: () => insert({ block: 'mode', mode: 'Hold', setpoint: isC ? 110 : 225, s_plus: false, message: '' }) },
-        { icon: 'hand', label: 'Manual Confirmation', action: () => insert({ block: 'pause', carry: 'prompt', message: '', lead_min: 0, lead_message: '' }) },
+        { icon: 'zap', label: 'Trigger Notification / Automation', action: () => insert({ block: 'rule', rule_id: allRules[0]?.id || '', message: '' }) },
         { icon: 'bell', label: 'Send Alert', action: () => insert({ block: 'alert', message: '', lead_min: 0, lead_message: '' }) },
       ]);
     };
@@ -2370,12 +2620,16 @@ function recipeEditor(rec0, isNew) {
                 changed(); drawInner();
               }, { label: 'Duration' }));
             } else if (node.kind === 'manual') {
-              container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers on user confirmation.'));
+              container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers when you tap Continue.'));
+            } else if (node.kind === 'lid') {
+              container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers when the grill lid is opened.'));
+            } else if (node.kind === 'probe_heat') {
+              container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers when any food probe ambient temperature rises +10°F (+5.6°C) within 30 seconds.'));
             } else if (node.kind === 'raw') {
               container.append(el('div', { class: 'field' }, el('label', {}, 'Custom Condition'),
-                condNode(node.raw, 'step', changed, null, 0, { flat: true, exclude: ['prompt', 'lid'] })));
+                condNode(node.raw, 'step', changed, null, 0, { flat: true })));
             }
-            if (node.kind !== 'timer' && node.kind !== 'manual') {
+            if (node.kind !== 'timer' && node.kind !== 'manual' && node.kind !== 'lid' && node.kind !== 'probe_heat') {
               container.append(forDurationField(node, 'for_s', () => { changed(); drawInner(); }, {
                 label: node.kind === 'and' || node.kind === 'or' ? 'Group Held For' : 'For',
               }));
@@ -2383,6 +2637,28 @@ function recipeEditor(rec0, isNew) {
           };
 
           renderCondBody(b.node, inner);
+          b.actions ||= [];
+          inner.append(
+            el('details', { class: 'fold cg-ha-sub' }, el('summary', {}, el('span', {}, `Then Do · Actions & Warning${b.actions.length ? ` (${b.actions.length})` : ''}`)),
+              el('div', { class: 'cg-ha-sub-body' },
+                renderActionListUI(b.actions, allRules, (redrawIt) => { changed(); if (redrawIt) drawInner(); }, {
+                  defaultTitle: '{Grill_Name}: Step Complete',
+                  defaultBody: b.message || 'Ready for next recipe step.',
+                }),
+                field('Prompt / Alert Message', el('input', {
+                  type: 'text', value: b.message || '', placeholder: 'e.g., Put ribs on / Wrap ribs in foil',
+                  onchange: (e) => { b.message = e.target.value; changed(); },
+                })),
+                field('Warning Minutes Before', num(() => b.lead_min, (v) => (b.lead_min = v), { placeholder: '0' })),
+                field('Warning Message', el('input', { type: 'text', value: b.lead_message || '', placeholder: 'e.g., Prep foil or tray',
+                  onchange: (e) => { b.lead_message = e.target.value; changed(); } })))));
+        } else if (b.block === 'rule') {
+          b.actions ||= [];
+          inner.append(
+            renderActionListUI(b.actions, allRules, (redrawIt) => { changed(); if (redrawIt) drawInner(); }, {
+              defaultTitle: '{Grill_Name}: Recipe Alert',
+              defaultBody: '',
+            }));
         } else if (b.block === 'alert') {
           inner.append(
             field('Alert Message', el('input', {
@@ -2390,14 +2666,48 @@ function recipeEditor(rec0, isNew) {
               onchange: (e) => { b.message = e.target.value; changed(); },
             }), 'Sends this notification and automatically advances to the next step.'));
         } else if (b.block === 'pause') {
+          const curC = normalizeCarry(b.carry) || { op: 'any', traits: ['prompt'] };
+          b.carry = curC;
+          const toggleTrait = (tr) => {
+            const set = new Set(curC.traits);
+            if (set.has(tr)) {
+              if (set.size <= 1) { toast('Select at least one trigger'); return; }
+              set.delete(tr);
+            } else {
+              set.add(tr);
+            }
+            curC.traits = HANDOVER_META.map(([k]) => k).filter((k) => set.has(k));
+            b.carry = { op: curC.op, traits: [...curC.traits] };
+            changed();
+            drawInner();
+          };
+          const chipRow = el('div', { class: 'chips', style: 'display:flex;flex-wrap:wrap;gap:6px' },
+            ...HANDOVER_META.map(([tr, lbl, ic]) => {
+              const on = curC.traits.includes(tr);
+              return el('button', {
+                type: 'button',
+                class: `btn sm${on ? ' primary' : ''}`,
+                'aria-pressed': on ? 'true' : 'false',
+                onclick: () => toggleTrait(tr),
+              }, lucide(ic, 'ic'), el('span', {}, lbl));
+            }));
+          const waitHelp = curC.traits.length > 1
+            ? (curC.op === 'all'
+              ? `All selected events must occur: ${carryLabel(curC)}.`
+              : `Advances as soon as any selected event occurs: ${carryLabel(curC)}.`)
+            : `Pauses the recipe until ${carryLabel(curC)}.`;
           inner.append(
-            field('Continue On', selectBox([
-              ['prompt', 'Confirm Button'],
-              ['lid_or', 'Lid Open or Confirm Button'],
-              ['lid_and', 'Lid Open, Then Confirm Button'],
-            ], b.carry || 'prompt', (v) => { b.carry = v; changed(); }), 'Pauses the recipe here until you confirm.'),
+            field('Continue On', chipRow, waitHelp),
+            curC.traits.length > 1
+              ? field('Match', segmented([['any', 'Any (OR)'], ['all', 'All (AND)']], curC.op, (v) => {
+                curC.op = v;
+                b.carry = { op: v, traits: [...curC.traits] };
+                changed();
+                drawInner();
+              }))
+              : null,
             field('Prompt Message', el('input', {
-              type: 'text', value: b.message || '', placeholder: 'e.g., Flip steaks / Wrap ribs in foil',
+              type: 'text', value: b.message || '', placeholder: 'e.g., Put ribs on / Wrap ribs in foil',
               onchange: (e) => { b.message = e.target.value; changed(); },
             })),
             el('details', { class: 'fold cg-ha-sub' }, el('summary', {}, el('span', {}, 'Pre-Step Warning')),
@@ -2816,6 +3126,10 @@ export function renderCook(view) {
       restMethod: orig.restMethod === 'foil' ? 'foil' : 'board',
       thick: orig.thick > 0 ? orig.thick : 1.25,
       learn: orig.learn !== false,
+      targetRuleId: orig.targetRuleId || '',
+      targetActions: Array.isArray(orig.targetActions) && orig.targetActions.length
+        ? structuredClone(orig.targetActions)
+        : [{ type: 'run_rule', rule_kind: 'notification', rule_id: orig.targetRuleId || 'probe-target' }],
       steps: (orig.steps || []).map((st) => {
         const hasT = (st.temp || 0) > 0;
         const hasD = (st.duration_s || 0) > 0;
@@ -2825,14 +3139,18 @@ export function renderCook(view) {
           temp: hasT ? Math.round(st.temp) : toUser(100),
           mins: hasD ? Math.max(1, Math.round(st.duration_s / 60)) : 2,
           for_s: Math.max(0, Math.round(Number(st.for_s) || 0)),
+          rule_id: st.rule_id || '',
+          actions: Array.isArray(st.actions) ? structuredClone(st.actions) : (st.rule_id ? [{ type: 'run_rule', rule_id: st.rule_id }] : []),
           _open: false,
         };
       }),
     };
 
+    let cookRules = [];
     const res = await pushScreen((close) => {
       const wrap = el('div', { class: 'sheet' });
       const body = el('div', { class: 'sheet-body' });
+      api('/rules').then((d) => { cookRules = d?.rules || []; draw(); }).catch(() => {});
 
       const draw = () => {
         body.innerHTML = '';
@@ -2973,7 +3291,17 @@ export function renderCook(view) {
               onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); },
             })));
           }
-          sBody.append(forDurationField(st, 'for_s', () => { sTitleEl.textContent = stepTitle(st); }, { label: 'Hold For' }));
+          st.actions ||= [];
+          sBody.append(
+            forDurationField(st, 'for_s', () => { sTitleEl.textContent = stepTitle(st); }, { label: 'Hold For' }),
+            el('div', { class: 'field' },
+              el('label', {}, 'Then Do (Notifications & Automations)'),
+              renderActionListUI(st.actions, cookRules, (redrawIt) => { if (redrawIt) draw(); }, {
+                target: st.temp || draft.to,
+                food: `${selPath[0] || 'Food'} · ${draft.name || 'Target'}`,
+                defaultTitle: `{Probe_Name}: ${st.name || 'Step'}`,
+                defaultBody: '{Probe_Name} is at {Probe_Temp}',
+              })));
           sDet.append(sHead, sBody);
           seqList.append(sDet);
         });
@@ -2983,7 +3311,7 @@ export function renderCook(view) {
             el('button', {
               type: 'button', class: 'ha-add-pill',
               onclick: () => {
-                draft.steps.push({ name: 'Flip', trig: 'or', temp: Math.max(toUser(85), Math.round(draft.to - deltaUser(35))), mins: 2, _open: true });
+                draft.steps.push({ name: 'Flip', trig: 'or', temp: Math.max(toUser(85), Math.round(draft.to - deltaUser(35))), mins: 2, actions: [], _open: true });
                 draw();
               },
             }, lucide('plus', 'ic'), el('span', {}, 'Add step')),
@@ -2992,17 +3320,32 @@ export function renderCook(view) {
               onclick: () => { seqClip._open = true; draft.steps.push(seqClip); draw(); },
             }, lucide('clipboard', 'ic'), el('span', {}, `Paste (${seqClip.name || 'Step'})`)) : null));
         }
-        // Final target card — mirrors the Automations When -> Then do flow for any linked probe
-        seqList.append(el('div', { class: 'ha-card', style: 'padding:10px 12px' },
-          el('div', { class: 'ha-card-head', style: 'padding:0;cursor:default' },
+        // Final target card — composable Then Do list linking to Notification Templates & Automations
+        draft.targetActions ||= [];
+        const firstTgtAct = draft.targetActions[0];
+        const firstRef = firstTgtAct?.type === 'run_rule' ? cookRules.find((x) => x.id === firstTgtAct.rule_id) : null;
+        const tgtSummary = draft.targetActions.length === 1 && firstRef
+          ? firstRef.name
+          : `${draft.targetActions.length} action${draft.targetActions.length === 1 ? '' : 's'}`;
+        const tgtDet = el('details', { class: 'ha-card', open: !!draft._tgtOpen });
+        tgtDet.addEventListener('toggle', () => { draft._tgtOpen = tgtDet.open; });
+        tgtDet.append(
+          el('summary', { class: 'ha-card-head' },
+            el('span', { class: 'ha-chev' }, lucide('chevron-down', 'ic')),
             el('span', { class: 'ha-type-ic' }, lucide('bell', 'ic')),
             el('div', { class: 'ha-card-titles' },
               el('div', { class: 'ha-title-row' },
                 el('span', { class: 'ha-entity-pill' }, draft.restType === 'rest_to' ? 'Rest To' : 'Remove At'),
-                el('div', { class: 'ha-card-title' }, `${Math.round(draft.to)}${u} · Notify Devices & Grill Screen`)),
-              el('div', { class: 'ha-card-sub' }, draft.restType === 'rest_to'
-                ? 'Triggers early when carryover will reach target · marks probe complete for recipes'
-                : 'Triggers when linked probe reaches target · marks probe complete for recipes')))));
+                el('div', { class: 'ha-card-title' }, `${Math.round(draft.to)}${u} · ${tgtSummary}`)),
+              el('div', { class: 'ha-card-sub' }, `${draft.targetActions.length} action${draft.targetActions.length === 1 ? '' : 's'} · passes active probe context`))),
+          el('div', { class: 'ha-card-body' },
+            renderActionListUI(draft.targetActions, cookRules, (redrawIt) => { if (redrawIt) draw(); }, {
+              target: Math.round(draft.to),
+              food: `${selPath[0] || 'Food'} · ${draft.name || 'Target'}`,
+              defaultTitle: 'Remove {Probe_Name} from heat!',
+              defaultBody: '{Probe_Name} has reached {Probe_Target}',
+            })));
+        seqList.append(tgtDet);
 
         const learnCard = el('div', { class: 'card tight cg-set-card' },
           el('label', { class: 'toggle' },
@@ -3050,12 +3393,14 @@ export function renderCook(view) {
               restMethod: draft.restMethod,
               thick: draft.thick,
               learn: draft.learn !== false,
+              ...(draft.targetActions?.length ? { targetActions: draft.targetActions.map(({ _open, ...rest }) => rest) } : {}),
               steps: draft.steps.map((st) => {
                 const o = { name: st.name || 'Step' };
                 if (st.trig !== 'timer') o.temp = Math.round(st.temp || 0);
                 if (st.trig !== 'temp') o.duration_s = Math.max(60, Math.round((st.mins || 1) * 60));
                 if (st.for_s > 0) o.for_s = Math.round(st.for_s);
                 if (st.trig === 'and') o.match_all = true;
+                if (Array.isArray(st.actions) && st.actions.length) o.actions = st.actions.map(({ _open, ...rest }) => rest);
                 return o;
               }).filter((x) => (x.temp || 0) > 0 || (x.duration_s || 0) > 0),
             },

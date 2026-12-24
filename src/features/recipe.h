@@ -56,6 +56,8 @@ typedef struct {
 	 * at the grill when it does rather than being told at the moment it is already due. */
 	double lead_s;           /* 0 = no warning */
 	char lead_message[128];
+	char rule_id[48];        /* optional linked notification/automation rule to trigger when step completes */
+	char actions[PF_RECIPE_ENDS_LEN]; /* optional inline actions JSON array (notify templates, run_rule, etc.) */
 } pf_recipe_step;
 
 typedef struct {

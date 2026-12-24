@@ -787,30 +787,82 @@ export function screenActions({ onDelete, deleteTitle = 'Delete', onCancel, onSa
      save]);
 }
 
-/* An install that restarts PiFire is followed on the console page (Settings > Software Updates),
-   never behind a full-screen cover. What every page still does: notice the daemon coming back on a
-   newer version after an install and reload itself, so nobody runs the old interface against the
-   new daemon, landing back on whatever page it was on. `PF.updating` lets the connection banner say
-   what the gap is. */
-let updWasBusy = false, updBootVersion = null;
+/* Full-screen dismissible update overlay + reload watcher.
+   Shows clear Downloading / Verifying / Installing / Restarting progress while letting the user
+   close/minimize it at any time. Never marks the changelog seen until the user actually dismisses
+   the changelog modal on the reloaded new version. */
+let updWasBusy = false, updBootVersion = null, updOverlayDismissed = false, updOverlayEl = null;
+function hideUpdateOverlay() {
+  if (updOverlayEl) { updOverlayEl.remove(); updOverlayEl = null; }
+}
+function showUpdateOverlay(stageTitle, stageSub) {
+  if (updOverlayDismissed) { hideUpdateOverlay(); return; }
+  if (!updOverlayEl) {
+    const close = () => { updOverlayDismissed = true; hideUpdateOverlay(); };
+    const titleEl = el('h2', { class: 'pf-upd-title' }, stageTitle);
+    const subEl = el('p', { class: 'pf-upd-sub' }, stageSub);
+    updOverlayEl = el('div', { class: 'pf-upd-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Updating PiFire' },
+      el('div', { class: 'pf-upd-card' },
+        el('button', { type: 'button', class: 'pf-upd-close', 'aria-label': 'Close update overlay', onclick: close }, lucide('x', 'ic')),
+        el('div', { class: 'pf-upd-spin', 'aria-hidden': 'true' }),
+        titleEl,
+        subEl,
+        el('div', { class: 'pf-upd-bar' }, el('i')),
+        el('button', { type: 'button', class: 'btn ghost block', style: 'margin-top:6px', onclick: close }, 'Hide')));
+    updOverlayEl._title = titleEl;
+    updOverlayEl._sub = subEl;
+    document.body.append(updOverlayEl);
+  } else {
+    updOverlayEl._title.textContent = stageTitle;
+    updOverlayEl._sub.textContent = stageSub;
+  }
+}
+export function reopenUpdateOverlay() {
+  updOverlayDismissed = false;
+  if (PF.updating) showUpdateOverlay('Updating PiFire…', 'Restarting and reconnecting automatically.');
+}
+
 function watchUpdate(s) {
   const st = s?.update?.state;
   if (updBootVersion == null && s?.version) updBootVersion = s.version;
-  /* only an install leads to a restart: a routine check followed by a sleeping phone is not one */
-  if (st === 'verifying' || st === 'installing') updWasBusy = true;
+  const activeStage = st === 'downloading' || st === 'verifying' || st === 'installing' || st === 'restarting';
+  if (activeStage) {
+    if (!updWasBusy) updOverlayDismissed = false;
+    updWasBusy = true;
+  }
   if (updWasBusy && s?.version && updBootVersion && s.version !== updBootVersion) {
     updWasBusy = false;
+    PF.updating = false;
+    showUpdateOverlay('Update Complete', `Reloading into v${String(s.version).replace(/^v/, '')}…`);
     (async () => {
       try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { /* no worker */ }
       setTimeout(() => {
         /* Return to the main cook/home page so the changelog announcement appears automatically. */
-        location.hash = '#/home';
+        if (location.hash !== '#/home' && location.hash !== '#/' && location.hash !== '') location.hash = '#/home';
         location.reload();
-      }, 1200);
+      }, 900);
     })();
+    return;
   }
-  if (updWasBusy && PF.connected && (st === 'idle' || st === 'error' || !st) && s?.version === updBootVersion) updWasBusy = false;
+  if (updWasBusy && PF.connected && (st === 'idle' || st === 'error' || !st) && s?.version === updBootVersion) {
+    updWasBusy = false;
+    hideUpdateOverlay();
+  }
   PF.updating = updWasBusy;
+  if (updWasBusy) {
+    const ver = s?.update?.latest ? `v${String(s.update.latest).replace(/^v/, '')}` : 'new release';
+    const label = !PF.connected || PF.lost || st === 'restarting'
+      ? 'Restarting PiFire…'
+      : st === 'downloading'
+        ? `Downloading ${ver}…`
+        : st === 'verifying'
+          ? `Verifying ${ver}…`
+          : `Installing ${ver}…`;
+    const sub = !PF.connected || PF.lost || st === 'restarting'
+      ? 'Waiting for the grill to come back online. You can close this screen anytime.'
+      : 'Updating PiFire in the background. You can close this screen anytime.';
+    showUpdateOverlay(label, sub);
+  }
 }
 onStatus(watchUpdate);
 
@@ -853,16 +905,22 @@ export function updatedDialog(u) {
 /* What the last install left: shown once, on whichever device opens the app first afterwards,
    whether the install was asked for on the update page or happened on its own overnight. The
    daemon holds the record and forgets it the moment one screen has shown it. */
+let announceInFlight = false;
 async function announceInstall() {
-  /* on the console the install's story is the announcement */
+  /* Never consume the changelog while an update/reload is still in progress or on the update console. */
+  if (announceInFlight || PF.updating || updWasBusy) return;
   if (location.hash.startsWith('#/settings/updates/console')) return;
+  announceInFlight = true;
   try {
     const u = await api('/update', { timeout: 5000 });
     const inst = u?.installed;
-    if (!inst?.ts) return;
+    if (!inst?.ts || PF.updating || updWasBusy) return;
+    /* Wait until the user actually dismisses the changelog before marking it seen on the daemon,
+       so a concurrent reload or manual navigation to Home can never lose the release notes. */
+    await updatedDialog({ to: u.current || inst.tag, from: inst.from, notes: inst.notes });
     api('/update/seen', { body: {} }).catch(() => {});
-    updatedDialog({ to: u.current || inst.tag, from: inst.from, notes: inst.notes });
   } catch { /* offline: next time */ }
+  finally { announceInFlight = false; }
 }
 
 export function confirmDialog(title, text, okLabel = 'Confirm', danger = false) {
@@ -1197,6 +1255,9 @@ function paintNet() {
     return;
   }
   const routePrefix = ts ? 'Tailscale · ' : cf ? 'Cloudflare · ' : '';
+  const sigEl = (n) => (ts
+    ? el('span', { class: 'sig-ts-wrap' }, el('span', { class: 'sig-t', 'aria-hidden': 'true' }, 'T'), bars(n, 'wifi'))
+    : bars(n, 'wifi'));
 
   if (net.hotspot) {
     wifi.className = 'tb-ind warn';
@@ -1205,15 +1266,15 @@ function paintNet() {
   } else if (net.signal > 0) {
     wifi.className = 'tb-ind';
     wifi.title = `${routePrefix}${net.ssid || 'Wi-Fi'} · ${net.signal}%`;
-    wifi.replaceChildren(bars(wifiBars(net.signal), 'wifi'));
+    wifi.replaceChildren(sigEl(wifiBars(net.signal)));
   } else if (net.ip) {
     wifi.className = 'tb-ind';
     wifi.title = `${routePrefix}Wired · ${net.ip}`;
-    wifi.replaceChildren(el('span', { class: 'tb-tag' }, 'LAN'));
+    wifi.replaceChildren(ts ? sigEl(4) : el('span', { class: 'tb-tag' }, 'LAN'));
   } else {
     wifi.className = 'tb-ind';
     wifi.title = routePrefix ? `Connected via ${ts ? 'Tailscale' : 'Cloudflare'}` : 'Connected';
-    wifi.replaceChildren(bars(4, 'wifi'));
+    wifi.replaceChildren(sigEl(4));
   }
 }
 
@@ -1519,7 +1580,14 @@ onStatus((s) => {
   const navSub = document.getElementById('nav-grill-sub');
   if (navSub) navSub.textContent = !PF.connected ? 'Offline' : modeName === 'Stop' ? 'Ready' : `${modeName}${value && value !== '—' && s.mode !== 'Stop' ? ' · ' + value : ''}`;
 
-  if (PF.lost && PF.updating) { b.hidden = false; b.className = 'banner warn'; b.textContent = 'Restarting After Update…'; return; }
+  if (PF.lost && PF.updating) {
+    b.hidden = false;
+    b.className = 'banner warn';
+    b.replaceChildren(
+      el('span', {}, 'Restarting After Update…'),
+      el('button', { type: 'button', class: 'btn xs', onclick: reopenUpdateOverlay }, 'View'));
+    return;
+  }
   if (PF.lost) { b.hidden = false; b.className = 'banner warn'; b.textContent = 'Offline · Reconnecting…'; return; }
   if (s.safety.error_code) {
     b.hidden = false; b.className = 'banner';

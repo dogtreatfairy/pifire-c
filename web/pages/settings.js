@@ -114,6 +114,7 @@ const PAGES = [
       I('manual_override_time', 'Manual override lasts (s)', 'Then the grill takes the output back', { min: 5 }),
     ] },
   ] },
+  { key: 'safety_rules', title: 'Safety & Critical Automations', sub: 'Overheat, flame-out, probe fault, ignition & alerts', section: 'Safety', icon: 'triangle-alert', color: '#ff453a', custom: (v) => renderRules(v, { mode: 'safety' }) },
   // ---- Cook
   /* There was a Misc page here: auger rate, lid-open detection, rest-to targets, keep warm. A page
      named for having no subject is where settings go to be lost. The auger's feed rate is with the
@@ -229,7 +230,7 @@ const ORDER = {
   Cooking: ['startup', 'controller', 'smoke', 'targets', 'pellets'],
   /* the board, what is bolted to it, then what is plugged into it */
   Hardware: ['hardware', 'fan', 'probesetup', 'probeprofiles'],
-  Safety: ['safety', 'recovery', 'limits'],
+  Safety: ['safety', 'recovery', 'limits', 'safety_rules'],
   /* the grill itself, how the app looks, then what it keeps and how it is kept up to date */
   System: ['general', 'appearance', 'history', 'backup', 'updates'],
   /* what the grill does, what it says, then where alerts go */

@@ -636,8 +636,7 @@ static void apply_request(pf_control *c, double now)
 			c->s_plus = c->s_plus || c->cfg.splus_default;
 			LOGI(TAG, "hot start at %.1f C above target %.1f C: coasting directly into %s", c->pit_c, work, pf_mode_name(m));
 			enter_mode(c, m, now);
-			c->safety.established = false;
-			c->safety.stepdown_armed = true;
+			pf_safety_start_proving(c, now, "direct hot start");
 			return;
 		}
 		c->next_mode = m;
@@ -686,6 +685,7 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 			LOGW(TAG, "startup ended by user at %.0f C", c->pit_c);
 			event(PF_LVL_WARN, "W09_STARTUP_SKIPPED", "Startup ended early by the user");
 			enter_mode(c, cmd->mode, now);
+			pf_safety_start_proving(c, now, "startup skipped");
 			break;
 		}
 		pf_control_request(c, cmd->mode, cmd->num > 0 ? pf_to_c(cmd->num, u) : 0);
@@ -845,12 +845,16 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 	case PF_CMD_RECIPE_SKIP:
 		if (c->recipe.active) {
 			const pf_recipe_step *rs = &c->recipe.r.steps[c->recipe.step];
-			if ((rs->mode == PF_MODE_STARTUP || c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE) && !can_skip_startup(c)) {
+			bool skipped_su = (rs->mode == PF_MODE_STARTUP || c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE);
+			if (skipped_su) {
 				LOGW(TAG, "recipe '%s': user confirmed skipping Startup at %.0f C", c->recipe.r.name, c->pit_c);
 				pf_safety_on_startup_exit(c, now);
 			}
 			LOGI(TAG, "recipe '%s' step %d skipped by user", c->recipe.r.name, c->recipe.step + 1);
 			recipe_advance(c, now);
+			if (skipped_su && (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE)) {
+				pf_safety_start_proving(c, now, "recipe startup skipped");
+			}
 		}
 		break;
 	case PF_CMD_RECIPE_FLAG: {
@@ -869,13 +873,17 @@ static void handle_cmd(pf_control *c, const pf_cmd *cmd, double now)
 		int target = (int)cmd->num;
 		if (c->recipe.active && target >= 0 && target < c->recipe.r.nsteps) {
 			const pf_recipe_step *rs = &c->recipe.r.steps[c->recipe.step];
-			if (target > c->recipe.step && (rs->mode == PF_MODE_STARTUP || c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE) && !can_skip_startup(c)) {
+			bool skipped_su = target > c->recipe.step && (rs->mode == PF_MODE_STARTUP || c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE);
+			if (skipped_su) {
 				LOGW(TAG, "recipe '%s': user confirmed jumping past Startup to step %d at %.0f C", c->recipe.r.name, target + 1, c->pit_c);
 				pf_safety_on_startup_exit(c, now);
 			}
 			c->recipe.step = target;
 			LOGI(TAG, "recipe '%s' jumped to step %d by user", c->recipe.r.name, target + 1);
 			recipe_begin_step(c, now);
+			if (skipped_su && (c->mode == PF_MODE_HOLD || c->mode == PF_MODE_SMOKE)) {
+				pf_safety_start_proving(c, now, "recipe jumped past startup");
+			}
 		}
 		break;
 	}
@@ -1043,6 +1051,7 @@ static cJSON *step_facts(pf_control *c, double now, bool as_if_answered)
 	cJSON_AddBoolToObject(st, "any_probe_done", f.any_done);
 	cJSON_AddBoolToObject(st, "prompt", as_if_answered || c->recipe.prompt_given);
 	cJSON_AddBoolToObject(st, "lid", as_if_answered || c->recipe.lid_seen);
+	cJSON_AddBoolToObject(st, "probe_heat", as_if_answered || c->recipe.probe_heat_seen);
 	return o;
 }
 
@@ -1168,16 +1177,21 @@ static void recipe_begin_step(pf_control *c, double now)
 	c->recipe.said = false;
 	c->recipe.eta_s = -1;
 	c->recipe.last_eval = 0;
-	/* The two signals only a person can give, cleared with the step: the lid that was opened to
-	 * put the food on must not answer the step that is waiting for it to come off. */
+	/* The signals only a person or food-load can give, cleared with the step: the lid that was
+	 * opened or heat spike from putting food on must not answer the next step. */
 	c->recipe.prompt_given = false;
 	c->recipe.lid_seen = false;
+	c->recipe.probe_heat_seen = false;
+	c->recipe.needs_lid = false;
+	memset(&c->recipe.heat_hist, 0, sizeof c->recipe.heat_hist);
 	/* When this step ends, parsed once. Its clocks start from here, so a "for ten minutes" inside
 	 * it counts from the step beginning rather than from whenever the last one did. */
 	cJSON_Delete(c->recipe.ends);
 	c->recipe.ends = s->ends[0] ? cJSON_Parse(s->ends) : NULL;
 	memset(&c->recipe.clocks, 0, sizeof c->recipe.clocks);
-	c->recipe.wants_prompt = tree_mentions(c->recipe.ends, "prompt") || tree_mentions(c->recipe.ends, "lid");
+	c->recipe.wants_prompt = tree_mentions(c->recipe.ends, "prompt")
+	                         || tree_mentions(c->recipe.ends, "lid")
+	                         || tree_mentions(c->recipe.ends, "probe_heat");
 	if (s->setpoint_c > 0) c->setpoint_c = s->setpoint_c;
 	c->s_plus = s->s_plus;
 	LOGI(TAG, "recipe '%s' step %d/%d: %s", c->recipe.r.name, c->recipe.step + 1, c->recipe.r.nsteps, pf_mode_name(s->mode));
@@ -1216,6 +1230,11 @@ static void recipe_advance(pf_control *c, double now)
 	{
 		const pf_recipe_step *done = &c->recipe.r.steps[c->recipe.step];
 		if (done->message[0] && !c->recipe.said) pf_events_emit("Recipe_Step_Message", c->recipe.r.name, "%s", done->message);
+		if (done->rule_id[0]) pf_rules_trigger_id(done->rule_id, NULL);
+		if (done->actions[0]) {
+			cJSON *acts = cJSON_Parse(done->actions);
+			if (acts) { pf_rules_trigger_actions(acts, NULL); cJSON_Delete(acts); }
+		}
 	}
 	if (++c->recipe.step >= c->recipe.r.nsteps) {
 		pf_events_emit("Recipe_Complete", c->recipe.r.name, "Recipe complete.");
@@ -1302,6 +1321,43 @@ static void run_recipe(pf_control *c, double now)
 		LOGI(TAG, "recipe '%s' step %d: the lid was opened", c->recipe.r.name, c->recipe.step + 1);
 	}
 
+	/* Probe placed onto heat: detect a >= 10 F (5.556 C) rise within 30 s on any enabled Food
+	 * probe's ambient sensor (falling back to the food sensor for single-sensor probes). */
+	if (!c->recipe.probe_heat_seen && tree_mentions(c->recipe.ends, "probe_heat")
+	    && now - c->recipe.heat_hist.last_t >= 1.0) {
+		c->recipe.heat_hist.last_t = now;
+		int idx = c->recipe.heat_hist.head;
+		c->recipe.heat_hist.times[idx] = now;
+		for (int i = 0; i < PF_MAX_PROBES; i++) c->recipe.heat_hist.temps[i][idx] = NAN;
+		const double thresh_c = 10.0 * 5.0 / 9.0; /* 10 F in Celsius */
+		for (int i = 0; i < c->sensors.n && i < PF_MAX_PROBES; i++) {
+			const pf_probe_reading *p = &c->sensors.p[i];
+			if (p->role != PF_PROBE_FOOD || !p->enabled || p->is_companion) continue;
+			double cur = NAN;
+			if (p->companion >= 0 && p->companion < c->sensors.n && c->sensors.p[p->companion].valid)
+				cur = c->sensors.p[p->companion].temp_c;
+			else if (p->valid)
+				cur = p->temp_c;
+			c->recipe.heat_hist.temps[i][idx] = cur;
+			if (!isfinite(cur)) continue;
+			for (int k = 0; k < c->recipe.heat_hist.count; k++) {
+				int slot = (idx - 1 - k + 32) % 32;
+				double dt = now - c->recipe.heat_hist.times[slot];
+				if (dt < 0 || dt > 30.5) continue;
+				double prev = c->recipe.heat_hist.temps[i][slot];
+				if (isfinite(prev) && (cur - prev) >= thresh_c) {
+					c->recipe.probe_heat_seen = true;
+					LOGI(TAG, "recipe '%s' step %d: probe '%s' sensed heat (+%.1f C in %.0fs)",
+					     c->recipe.r.name, c->recipe.step + 1, p->name[0] ? p->name : p->label, cur - prev, dt);
+					break;
+				}
+			}
+			if (c->recipe.probe_heat_seen) break;
+		}
+		c->recipe.heat_hist.head = (idx + 1) % 32;
+		if (c->recipe.heat_hist.count < 32) c->recipe.heat_hist.count++;
+	}
+
 	/* The steps that are about the grill's own mode end when the mode does, not on a condition:
 	 * "light it" is over when it is lit. Everything else is decided by the step's tree. */
 	bool mode_step = s->mode == PF_MODE_STARTUP || s->mode == PF_MODE_SHUTDOWN || s->mode == PF_MODE_STOP;
@@ -1361,6 +1417,18 @@ static void run_recipe(pf_control *c, double now)
 		cJSON_Delete(again);
 	}
 	c->recipe.waiting = ready && !done;
+	/* Only mark needs_lid when waiting on a lid that is REQUIRED (i.e. tapping Continue alone
+	 * would not satisfy the step's condition tree). */
+	c->recipe.needs_lid = false;
+	if (c->recipe.waiting && !c->recipe.lid_seen && tree_mentions(c->recipe.ends, "lid")) {
+		cJSON *try_prompt = step_facts(c, now, false);
+		cJSON *st_obj = cJSON_GetObjectItem(try_prompt, "step");
+		if (st_obj) cJSON_ReplaceItemInObject(st_obj, "prompt", cJSON_CreateTrue());
+		pf_rules_clocks spare = c->recipe.clocks;
+		bool prompt_alone_ok = pf_rules_eval_tree(c->recipe.ends, try_prompt, "step", &spare, now);
+		cJSON_Delete(try_prompt);
+		c->recipe.needs_lid = !prompt_alone_ok;
+	}
 
 	if (c->recipe.waiting && !c->recipe.said) {
 		c->recipe.said = true;
@@ -3380,8 +3448,7 @@ static void publish(pf_control *c, double now)
 		pf_strlcpy(s.recipe.message, rs->message, sizeof s.recipe.message);
 		/* Waiting on both signals with the lid still shut: the app says which half is missing
 		 * rather than offering a button that does nothing. */
-		s.recipe.needs_lid = c->recipe.waiting && !c->recipe.lid_seen
-		                     && tree_mentions(c->recipe.ends, "lid") && tree_mentions(c->recipe.ends, "prompt");
+		s.recipe.needs_lid = c->recipe.needs_lid;
 	}
 	pf_status_publish(&s);
 	pf_history_record(&s, now, c->cfg.history_sample_s);

@@ -292,6 +292,13 @@ int pf_recipe_load(int id, pf_recipe *out)
 		pf_strlcpy(rs->message, pf_json_str(s, "message", ""), sizeof rs->message);
 		rs->lead_s = pf_json_num(s, "lead_min", 0) * 60;
 		pf_strlcpy(rs->lead_message, pf_json_str(s, "lead_message", ""), sizeof rs->lead_message);
+		pf_strlcpy(rs->rule_id, pf_json_str(s, "rule_id", ""), sizeof rs->rule_id);
+		cJSON *acts = cJSON_GetObjectItem(s, "actions");
+		if (cJSON_IsArray(acts) && cJSON_GetArraySize(acts) > 0) {
+			char *atxt = cJSON_PrintUnformatted(acts);
+			if (atxt && strlen(atxt) < sizeof rs->actions) pf_strlcpy(rs->actions, atxt, sizeof rs->actions);
+			free(atxt);
+		}
 
 		/* The step's own tree if it has one, otherwise the tree its older fields amount to. Either
 		 * way the numbers in it are in the unit the recipe was written in, and are converted to
@@ -336,7 +343,10 @@ int pf_recipe_load(int id, pf_recipe *out)
 static const char *RIBS_321 =
 "{\"name\":\"3-2-1 Ribs\",\"units\":\"F\",\"description\":\"Three hours of smoke, two wrapped,"
 " one sauced. Waits for you at each handover.\",\"steps\":[{\"mode\":\"Startup\",\"setpoint\":180,"
-"\"message\":\"Lighting, then holding at 180 F.\"},{\"mode\":\"Hold\",\"setpoint\":180,\"ends\":{\"op\":\"all\","
+"\"message\":\"Lighting, then holding at 180 F.\"},{\"mode\":\"Hold\",\"setpoint\":180,\"ends\":{\"op\":\"any\","
+"\"conditions\":[{\"trait\":\"probe_heat\",\"op\":\"is_on\"},{\"trait\":\"prompt\",\"op\":\"is_on\"}]},"
+"\"message\":\"Put the ribs on the grill. The 3-hour smoke starts automatically when a probe senses heat (+10 F in 30s), or tap Continue.\"},"
+"{\"mode\":\"Hold\",\"setpoint\":180,\"ends\":{\"op\":\"all\","
 "\"conditions\":[{\"op\":\"any\",\"conditions\":[{\"trait\":\"elapsed\",\"op\":\">=\",\"value\":10800},"
 "{\"trait\":\"food_max\",\"op\":\">=\",\"value\":160}]},{\"op\":\"any\",\"conditions\":[{\"trait\":\"prompt\","
 "\"op\":\"is_on\"},{\"trait\":\"lid\",\"op\":\"is_on\"}]}]},\"lead_min\":10,\"lead_message\":\"Ribs come off to wrap in about 10 minutes. Get the foil out.\","
@@ -354,7 +364,7 @@ static const char *RIBS_321 =
 void pf_recipes_seed(void)
 {
 	char buf[16];
-	if (pf_db_kv_get("recipes", "seeded_v2", buf, sizeof buf) == 0) return;
+	if (pf_db_kv_get("recipes", "seeded_v3", buf, sizeof buf) == 0) return;
 	/* The first shape of this recipe had seven steps, two of them a wait for the cook that read as
 	 * a stage of the cook. A copy nobody has edited -- same name, same description -- is replaced;
 	 * one that has been changed is theirs and is left beside the new one. */
@@ -365,6 +375,6 @@ void pf_recipes_seed(void)
 	}
 	char err[128];
 	if (pf_recipe_save(RIBS_321, err, sizeof err) < 0) { LOGW("recipe", "built-in 3-2-1 ribs: %s", err); return; }
-	pf_db_kv_put("recipes", "seeded_v2", "true");
+	pf_db_kv_put("recipes", "seeded_v3", "true");
 	LOGI("recipe", "added the built-in 3-2-1 Ribs recipe");
 }
