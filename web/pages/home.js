@@ -551,17 +551,22 @@ function positionDockThumb(remote, targetBtn, animate = true) {
   }
 }
 
-export function buildDock(s) {
+export function buildDock(s, onOpt = null) {
   const pm = PF.settings?.cycle_data?.PMode ?? 2;
-  const key = (cls, ic, label, sub, onclick, opts = {}) => el('button', {
-    class: `cg-rm-key ${cls}`.trim(), type: 'button', disabled: !!opts.disabled,
-    'data-mode': opts.mode || '',
-    'aria-label': opts.aria || label, 'aria-pressed': opts.active ? 'true' : undefined, onclick,
-  },
-    ic ? lucide(ic, 'ic') : null,
-    el('span', { class: 'cg-rm-lbl' }, label),
-    sub ? el('span', { class: 'cg-rm-sub' }, sub) : null,
-    opts.caret ? lucide('chevron-up', 'ic cg-rm-caret') : null);
+  const key = (cls, ic, label, sub, onclick, opts = {}) => {
+    const btn = el('button', {
+      class: `cg-rm-key ${cls}`.trim(), type: 'button', disabled: !!opts.disabled,
+      'data-mode': opts.mode || '',
+      'aria-label': opts.aria || label, 'aria-pressed': opts.active ? 'true' : undefined,
+    },
+      ic ? lucide(ic, 'ic') : null,
+      el('span', { class: 'cg-rm-lbl' }, label),
+      sub ? el('span', { class: 'cg-rm-sub' }, sub) : null,
+      opts.caret ? lucide('chevron-up', 'ic cg-rm-caret') : null);
+    btn._onTap = onclick || null;
+    btn.addEventListener('click', (e) => { btn._onTap?.(e); });
+    return btn;
+  };
   const thumb = () => el('span', { class: 'cg-rm-thumb', 'aria-hidden': 'true' });
 
   switch (s.mode) {
@@ -574,9 +579,9 @@ export function buildDock(s) {
       return [el('div', { class: 'cg-remote has-thumb cols-4', role: 'group', 'aria-label': 'Grill Mode Slider' },
         thumb(),
         key(isStop ? 'active danger' : '', null, 'Stop', null,
-          () => (!isStop ? cmd({ cmd: 'stop' }) : null), { active: isStop, mode: 'Stop' }),
+          () => { if (!isStop) { onOpt?.('Stop'); cmd({ cmd: 'stop' }); } }, { active: isStop, mode: 'Stop' }),
         key(isMon ? 'active' : '', null, 'Monitor', null,
-          () => (!isMon ? cmd({ cmd: 'mode', mode: 'Monitor' }) : null), { active: isMon, mode: 'Monitor' }),
+          () => { if (!isMon) { onOpt?.('Monitor'); cmd({ cmd: 'mode', mode: 'Monitor' }); } }, { active: isMon, mode: 'Monitor' }),
         key(isPrime ? 'active' : '', null, isPrime ? `Prime ${s.timers?.prime_amount || ''}g` : 'Prime', null,
           (e) => primeMenu(e.currentTarget), { active: isPrime, caret: true, mode: 'Prime' }),
         key('cta', null, 'Startup', null, (e) => startupMenu(e.currentTarget), { caret: true, mode: 'Startup' }))];
@@ -594,7 +599,7 @@ export function buildDock(s) {
       return [el('div', { class: 'cg-remote has-thumb cols-4', role: 'group', 'aria-label': 'Grill Mode Slider' },
         thumb(),
         key('active', null, suLbl, null, null, { active: true, mode: 'Startup' }),
-        key('', null, 'Smoke', null, () => askSkip('Smoke').then((ok) => ok && cmd({ cmd: 'mode', mode: 'Smoke', force: true })), { mode: 'Smoke' }),
+        key('', null, 'Smoke', null, () => askSkip('Smoke').then((ok) => { if (ok) { onOpt?.('Smoke'); cmd({ cmd: 'mode', mode: 'Smoke', force: true }); } }), { mode: 'Smoke' }),
         key('', null, toHold ? `Hold ${fmtTemp(s.setpoint)}°` : 'Hold', null,
           (e) => {
             const btn = e.currentTarget;
@@ -611,7 +616,7 @@ export function buildDock(s) {
     case 'Hold':
       return [el('div', { class: 'cg-remote has-thumb', role: 'group', 'aria-label': 'Grill Mode Slider' },
         thumb(),
-        key('', MODE_ICON.Smoke, 'Smoke', null, () => cmd({ cmd: 'mode', mode: 'Smoke' }), { mode: 'Smoke' }),
+        key('', MODE_ICON.Smoke, 'Smoke', null, () => { onOpt?.('Smoke'); cmd({ cmd: 'mode', mode: 'Smoke' }); }, { mode: 'Smoke' }),
         key('active', MODE_ICON.Hold, `Hold ${fmtTemp(s.setpoint)}°`, null, (e) => holdAt(s, true, false, null, e.currentTarget), { active: true, caret: true, mode: 'Hold' }),
         key('', MODE_ICON.Shutdown, 'Finish', null, () => shutdown(s), { mode: 'Shutdown' }))];
     case 'Shutdown': {
@@ -620,7 +625,7 @@ export function buildDock(s) {
         key('active cool', null, 'Finish', null, null, { active: true, mode: 'Shutdown' }),
         key('danger', null, 'Stop', null, () => stopGrill(s), { aria: 'Emergency Stop', mode: 'Stop' }),
         key('', null, 'Startup', null, (e) => startupMenu(e.currentTarget), { caret: true, mode: 'Startup' }),
-        key('', null, 'Smoke', null, () => cmd({ cmd: 'mode', mode: 'Smoke' }), { mode: 'Smoke' }),
+        key('', null, 'Smoke', null, () => { onOpt?.('Smoke'); cmd({ cmd: 'mode', mode: 'Smoke' }); }, { mode: 'Smoke' }),
         key('', null, 'Hold', null, (e) => holdAt(s, false, false, null, e.currentTarget), { caret: true, mode: 'Hold' }))];
     }
     case 'Manual':
@@ -791,11 +796,87 @@ export function renderHome(view) {
   let dockShiftTimer = null;
   let dockShiftTarget = '';
   let latestDockStatus = null;
+  let optMode = '';
+  let optUntil = 0;
   let lastFanSliderKey = '';
   let lastTicksUnit = '';
 
+  const applyDockStatus = (s) => {
+    const pm = PF.settings?.cycle_data?.PMode ?? 2;
+    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${(s.mode === 'Startup' || s.mode === 'Relight') ? (canSkipStartup(s) ? 1 : 0) : 0}`;
+    if (dk === lastDockKey) return;
+    lastDockKey = dk;
+    const nextFam = dockFamily(s.mode);
+    const curRemote = dock.querySelector('.cg-remote');
+
+    if (dockShiftTimer && dockShiftTarget === s.mode) return;
+    if (dockShiftTimer) {
+      clearTimeout(dockShiftTimer);
+      dockShiftTimer = null;
+      dockShiftTarget = '';
+    }
+
+    if (!curRemote || !lastDockFamily) {
+      mountDock(s, false);
+    } else if (nextFam === lastDockFamily) {
+      // Same bar family: update button DOM & _onTap handlers in-place so thumb glides smoothly
+      const fresh = buildDock(s, triggerOptimistic)[0];
+      const curKeys = [...curRemote.querySelectorAll(':scope > .cg-rm-key')];
+      const newKeys = fresh ? [...fresh.querySelectorAll(':scope > .cg-rm-key')] : [];
+      if (fresh && curKeys.length === newKeys.length) {
+        for (let i = 0; i < curKeys.length; i++) {
+          curKeys[i].className = newKeys[i].className;
+          curKeys[i].disabled = newKeys[i].disabled;
+          curKeys[i].dataset.mode = newKeys[i].dataset.mode;
+          curKeys[i].setAttribute('aria-label', newKeys[i].getAttribute('aria-label') || '');
+          if (newKeys[i].hasAttribute('aria-pressed')) curKeys[i].setAttribute('aria-pressed', 'true');
+          else curKeys[i].removeAttribute('aria-pressed');
+          curKeys[i]._onTap = newKeys[i]._onTap;
+          curKeys[i].replaceChildren(...newKeys[i].childNodes);
+        }
+        const act = curRemote.querySelector('.cg-rm-key.active');
+        requestAnimationFrame(() => positionDockThumb(curRemote, act, true));
+        lastDockMode = s.mode;
+      } else {
+        mountDock(s, false);
+      }
+    } else {
+      // Cross-family transition: glide thumb to target button first, then shift bar left into new layout
+      const matchMode = s.mode === 'Relight' ? 'Startup' : s.mode;
+      const targetBtn = curRemote.querySelector(`:scope > .cg-rm-key[data-mode="${matchMode}"]`);
+      if (targetBtn && curRemote.classList.contains('has-thumb')) {
+        curRemote.querySelectorAll(':scope > .cg-rm-key.active').forEach((b) => {
+          b.classList.remove('active', 'cool', 'danger');
+          b.removeAttribute('aria-pressed');
+        });
+        targetBtn.classList.add('active');
+        if (s.mode === 'Shutdown') targetBtn.classList.add('cool');
+        if (s.mode === 'Stop') targetBtn.classList.add('danger');
+        targetBtn.setAttribute('aria-pressed', 'true');
+        positionDockThumb(curRemote, targetBtn, true);
+        dockShiftTarget = s.mode;
+        dockShiftTimer = setTimeout(() => {
+          dockShiftTimer = null;
+          dockShiftTarget = '';
+          mountDock(latestDockStatus || s, true);
+        }, 165);
+      } else {
+        mountDock(s, true);
+      }
+    }
+  };
+
+  const triggerOptimistic = (mode) => {
+    if (!latestDockStatus) return;
+    optMode = mode;
+    optUntil = Date.now() + 2500;
+    const fake = { ...latestDockStatus, mode };
+    latestDockStatus = fake;
+    applyDockStatus(fake);
+  };
+
   const mountDock = (s, shiftLeft = false) => {
-    const built = buildDock(s);
+    const built = buildDock(s, triggerOptimistic);
     dock.replaceChildren(...built);
     const remote = dock.querySelector('.cg-remote');
     if (remote) {
@@ -803,7 +884,7 @@ export function renderHome(view) {
       requestAnimationFrame(() => positionDockThumb(remote, act, false));
       if (shiftLeft) {
         remote.classList.add('shift-left');
-        setTimeout(() => remote.classList.remove('shift-left'), 260);
+        setTimeout(() => remote.classList.remove('shift-left'), 210);
       }
     }
     lastDockFamily = dockFamily(s.mode);
@@ -1141,75 +1222,18 @@ export function renderHome(view) {
     probesHdr.hidden = probeGrid.hidden;
     probesPanel.hidden = probeGrid.hidden;
 
-    // Pinned Bottom Mode Control Bar with smooth sliding thumb + cross-family shift-left
-    latestDockStatus = s;
-    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${(s.mode === 'Startup' || s.mode === 'Relight') ? (canSkipStartup(s) ? 1 : 0) : 0}`;
-    if (dk !== lastDockKey) {
-      lastDockKey = dk;
-      const nextFam = dockFamily(s.mode);
-      const curRemote = dock.querySelector('.cg-remote');
-
-      // If we are mid-glide into this exact mode, let the timer finish with latestDockStatus.
-      if (dockShiftTimer && dockShiftTarget === s.mode) {
-        // timer callback will mount latestDockStatus
+    // Pinned Bottom Mode Control Bar with instant optimistic thumb glide + cross-family shift-left
+    if (optMode) {
+      if (s.mode === optMode || Date.now() > optUntil) {
+        optMode = '';
+        optUntil = 0;
       } else {
-        if (dockShiftTimer) {
-          clearTimeout(dockShiftTimer);
-          dockShiftTimer = null;
-          dockShiftTarget = '';
-        }
-
-        if (!curRemote || !lastDockFamily) {
-          mountDock(s, false);
-        } else if (nextFam === lastDockFamily) {
-          // Same bar family: update button DOM in-place so the thumb glides smoothly without moving the bar
-          const fresh = buildDock(s)[0];
-          const curKeys = [...curRemote.querySelectorAll(':scope > .cg-rm-key')];
-          const newKeys = fresh ? [...fresh.querySelectorAll(':scope > .cg-rm-key')] : [];
-          if (fresh && curKeys.length === newKeys.length) {
-            for (let i = 0; i < curKeys.length; i++) {
-              curKeys[i].className = newKeys[i].className;
-              curKeys[i].disabled = newKeys[i].disabled;
-              curKeys[i].dataset.mode = newKeys[i].dataset.mode;
-              curKeys[i].setAttribute('aria-label', newKeys[i].getAttribute('aria-label') || '');
-              if (newKeys[i].hasAttribute('aria-pressed')) curKeys[i].setAttribute('aria-pressed', 'true');
-              else curKeys[i].removeAttribute('aria-pressed');
-              curKeys[i].onclick = newKeys[i].onclick;
-              curKeys[i].replaceChildren(...newKeys[i].childNodes);
-            }
-            const act = curRemote.querySelector('.cg-rm-key.active');
-            requestAnimationFrame(() => positionDockThumb(curRemote, act, true));
-            lastDockMode = s.mode;
-          } else {
-            mountDock(s, false);
-          }
-        } else {
-          // Cross-family transition: if the current bar has a button for the target mode,
-          // slide the thumb over to it first, then shift the whole bar left into the new layout.
-          const matchMode = s.mode === 'Relight' ? 'Startup' : s.mode;
-          const targetBtn = curRemote.querySelector(`:scope > .cg-rm-key[data-mode="${matchMode}"]`);
-          if (targetBtn && curRemote.classList.contains('has-thumb')) {
-            curRemote.querySelectorAll(':scope > .cg-rm-key.active').forEach((b) => {
-              b.classList.remove('active', 'cool');
-              b.removeAttribute('aria-pressed');
-            });
-            targetBtn.classList.add('active');
-            if (s.mode === 'Shutdown') targetBtn.classList.add('cool');
-            if (s.mode === 'Stop') targetBtn.classList.add('danger');
-            targetBtn.setAttribute('aria-pressed', 'true');
-            positionDockThumb(curRemote, targetBtn, true);
-            dockShiftTarget = s.mode;
-            dockShiftTimer = setTimeout(() => {
-              dockShiftTimer = null;
-              dockShiftTarget = '';
-              mountDock(latestDockStatus || s, true);
-            }, 210);
-          } else {
-            mountDock(s, true);
-          }
-        }
+        // Ignore stale pre-command WS ticks while optimistic transition is in flight
+        return;
       }
     }
+    latestDockStatus = s;
+    applyDockStatus(s);
   };
 
   update(PF.status);
