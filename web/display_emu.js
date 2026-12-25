@@ -342,7 +342,13 @@ function drawDatablock(ctx, th, s, settings, mode, blink, phase2s, x, y, w, h, c
     const col = lidOpen ? th.danger : th.info;
     const lbl = lidOpen ? 'LID OPEN' : 'RECOVER';
     fitFont(ctx, lbl, 16, 11, w - 10, 700);
-    if (!blink) drawTextCenter(ctx, lbl, cx, botY + botH / 2 + 1, col);
+    if (!blink) {
+      ctx.fillStyle = col;
+      ctx.fillRect(x, botY, w, botH);
+      drawTextCenter(ctx, lbl, cx, botY + botH / 2 + 1, th.onFillLight);
+    } else {
+      drawTextCenter(ctx, lbl, cx, botY + botH / 2 + 1, col);
+    }
   } else if (vstr) {
     const iconW = showCountdown ? 16 : 0;
     fitFont(ctx, vstr, compact ? 36 : 42, 16, w - 10 - iconW, 700);

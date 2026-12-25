@@ -344,7 +344,7 @@ function vertBattSvg(pct) {
   return svg;
 }
 
-function probeCard(label) {
+export function probeCard(label) {
   const c = {};
   c.name = el('span', { class: 'cg-pname' });
   c.links = el('span', { class: 'cg-plinks' });
@@ -358,7 +358,7 @@ function probeCard(label) {
   return c;
 }
 
-function updateProbeCard(c, p, cyclePhase = false) {
+export function updateProbeCard(c, p, cyclePhase = false) {
   const hit = p.target > 0 && p.valid && p.temp >= p.target;
   const step = PF.units === 'C' ? 3 : 5;
   const over = hit ? p.temp - p.target : 0;

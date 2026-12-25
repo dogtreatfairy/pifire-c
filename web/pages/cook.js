@@ -1139,6 +1139,69 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
       const u = degUnit();
       bodySlot.innerHTML = '';
 
+      const appendProbeSettings = () => {
+        const pmap = PF.settings?.probe_settings?.probe_map;
+        const pinfo = pmap?.probe_info?.find((x) => x.label === q.label);
+        if (!pinfo) return;
+        const isFoodDef = (pinfo.type || 'Food') === 'Food' && !/ambient/i.test(pinfo.port || '');
+        const saveProbeMap = async (msg = 'Probe settings saved') => {
+          try {
+            await patchSettings('probe_settings', {
+              probe_map: { probe_devices: pmap.probe_devices || [], probe_info: pmap.probe_info },
+            });
+            toast(msg);
+            drawBody();
+          } catch (err) { toast(err.message, true); }
+        };
+        const visRow = (title, sub, key, checked) => el('label', { class: 'toggle', style: 'padding:10px 14px;border-bottom:1px solid var(--line)' },
+          el('div', {}, el('div', { style: 'font-weight:600' }, title), el('div', { class: 'help' }, sub)),
+          el('span', { class: 'switch' },
+            el('input', { type: 'checkbox', checked, onchange: (e) => { pinfo[key] = e.target.checked; saveProbeMap('Visibility saved'); } }),
+            el('span')));
+        const roleSeg = segmented([
+          ['Food', 'Food'],
+          ['Primary', 'Pit'],
+          ['Aux', 'Ambient'],
+        ], pinfo.type || 'Food', (v) => {
+          if (pinfo.type === 'Primary' && v !== 'Primary' && pmap.probe_info.filter((x) => x.type === 'Primary' && x.enabled !== false).length <= 1) {
+            toast('At least one enabled Pit probe is required', true);
+            drawBody();
+            return;
+          }
+          pinfo.type = v;
+          saveProbeMap('Probe type saved');
+        });
+        const settingsRows = [
+          el('div', { class: 'field', style: 'padding:10px 14px;border-bottom:1px solid var(--line)' },
+            el('label', {}, 'Probe Type'),
+            roleSeg),
+        ];
+        if ((pinfo.type || 'Food') === 'Primary') {
+          const curCombine = PF.settings?.globals?.pit_combine || 'avg';
+          settingsRows.push(el('div', { class: 'field', style: 'padding:10px 14px;border-bottom:1px solid var(--line)' },
+            el('label', {}, 'Pit Control Mode'),
+            el('div', { class: 'help' }, 'When multiple Pit probes are enabled, control temperature off the average, highest, or lowest reading.'),
+            segmented([
+              ['avg', 'Average'],
+              ['max', 'Highest'],
+              ['min', 'Lowest'],
+            ], curCombine, async (v) => {
+              try { await patchSettings('globals', { pit_combine: v }); toast('Pit control mode saved'); }
+              catch (err) { toast(err.message, true); }
+            })));
+        }
+        settingsRows.push(
+          visRow('Show on Home Screen', 'Display on the Home dashboard', 'show_on_home',
+            typeof pinfo.show_on_home === 'boolean' ? pinfo.show_on_home : isFoodDef),
+          visRow('Show on Grill Screen', 'Display on the physical & emulated grill screen', 'show_on_display',
+            typeof pinfo.show_on_display === 'boolean' ? pinfo.show_on_display : (isFoodDef ? pinfo.show_on_home !== false : false)),
+          visRow('Show on Probes Screen', 'Display on the Probes tab', 'show_on_probes',
+            pinfo.show_on_probes !== false));
+        bodySlot.append(el('div', { class: 'ios-group' },
+          el('h2', {}, 'Probe Settings'),
+          el('div', { class: 'ios-list' }, ...settingsRows)));
+      };
+
       if (q.role === 'Primary') {
         const st = PF.status || {};
         const mode = st.mode || 'Stop';
@@ -1194,6 +1257,8 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
             el('div', { class: 'presets pad', style: 'margin:0' }, ...pitPresets.map((v) =>
               el('button', { class: `btn sm${Math.round(curSp) === v ? ' primary' : ''}`, type: 'button', onclick: () => applySp(v) }, `${v}°`)))));
         }
+
+        appendProbeSettings();
 
         // Exact same bottom action dock as the main Cook page for full UI consistency
         const pitDock = el('div', { class: 'cg-dock cg-pview-dock' }, ...buildDock(st));
@@ -1624,35 +1689,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
         el('h2', {}, 'Alarms'),
         el('div', { class: 'ios-list' }, ...alarmRows)));
 
-      /* Visibility toggles: control whether this probe appears on Home, Grill Screen, or Probes screen */
-      const pmap = PF.settings?.probe_settings?.probe_map;
-      const pinfo = pmap?.probe_info?.find((x) => x.label === q.label);
-      if (pinfo) {
-        const isFoodDef = (pinfo.type || 'Food') === 'Food' && !/ambient/i.test(pinfo.port || '');
-        const saveVis = async (key, val) => {
-          pinfo[key] = val;
-          try {
-            await patchSettings('probe_settings', {
-              probe_map: { probe_devices: pmap.probe_devices || [], probe_info: pmap.probe_info },
-            });
-            toast('Visibility saved');
-          } catch (err) { toast(err.message, true); }
-        };
-        const visRow = (title, sub, key, checked) => el('label', { class: 'toggle', style: 'padding:10px 14px;border-bottom:1px solid var(--line)' },
-          el('div', {}, el('div', { style: 'font-weight:600' }, title), el('div', { class: 'help' }, sub)),
-          el('span', { class: 'switch' },
-            el('input', { type: 'checkbox', checked, onchange: (e) => saveVis(key, e.target.checked) }),
-            el('span')));
-        bodySlot.append(el('div', { class: 'ios-group' },
-          el('h2', {}, 'Display'),
-          el('div', { class: 'ios-list' },
-            visRow('Show on Home Screen', 'Display on the Home dashboard', 'show_on_home',
-              typeof pinfo.show_on_home === 'boolean' ? pinfo.show_on_home : isFoodDef),
-            visRow('Show on Grill Screen', 'Display on the physical & emulated grill screen', 'show_on_display',
-              typeof pinfo.show_on_display === 'boolean' ? pinfo.show_on_display : (isFoodDef ? pinfo.show_on_home !== false : false)),
-            visRow('Show on Probes Screen', 'Display on the Probes tab', 'show_on_probes',
-              pinfo.show_on_probes !== false))));
-      }
+      appendProbeSettings();
     };
 
     const head = el('div', { class: 'cg-pview-head' },

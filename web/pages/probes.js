@@ -23,6 +23,7 @@ export function pickFoodProbes(title = 'Food Probes', sub = '') {
       el('button', { class: 'btn primary', type: 'button', onclick: () => close([...chosen]) }, chosen.size ? 'Start' : 'Start (None)'))));
 }
 import { targetDialog, limitsDialog, openProbe } from './cook.js';
+import { probeCard, updateProbeCard } from './home.js';
 import { icon as lucide, MODE_ICON } from '../icons.js';
 
 // One place for everything probe-related: the probe table (tap a row to edit), adding probes to free
@@ -77,7 +78,7 @@ export async function renderProbes(view, opts = {}) {
   const profName = (p) => profiles[p.profile?.id || p.profile]?.name || p.profile?.name || String(p.profile || '—');
 
   const save = async () => {
-    if (map.probe_info.filter((p) => p.type === 'Primary' && p.enabled).length !== 1) { toast('One enabled Primary (pit) probe required', true); return false; }
+    if (map.probe_info.filter((p) => p.type === 'Primary' && p.enabled).length < 1) { toast('At least one enabled Pit probe required', true); return false; }
     // a Bluetooth device without readings is an unpaired probe: never keep it (it would hide that address from pairing)
     map.probe_devices = map.probe_devices.filter((d) => !WIRELESS_MODULES.includes(d.module) || map.probe_info.some((p) => p.device === d.device));
     const labels = new Set();
@@ -117,9 +118,26 @@ export async function renderProbes(view, opts = {}) {
     /* Only an Aux probe can be the ambient reference, so the switch is only there when the type says
        so -- rather than sitting greyed out, or on, under a note explaining when it counts. */
     const auxOnly = el('div');
-    const paintAux = () => { auxOnly.innerHTML = ''; if (draft.type === 'Aux') auxOnly.append(tog('Ambient Reference', 'ambient', 'Used by learning and cold start')); };
-    const typeSeg = segmented([['Primary', 'Pit'], ['Food', 'Food'], ['Aux', 'Aux']], draft.type || 'Food', (v) => { draft.type = v; paintAux(); });
-    paintAux();
+    const pitOnly = el('div');
+    let pitCombine = PF.settings?.globals?.pit_combine || 'avg';
+    const paintRoleExtras = () => {
+      auxOnly.innerHTML = '';
+      pitOnly.innerHTML = '';
+      if (draft.type === 'Aux') auxOnly.append(tog('Ambient Reference', 'ambient', 'Used by learning and cold start'));
+      if (draft.type === 'Primary') {
+        pitOnly.append(f('Pit Control Mode', segmented([
+          ['avg', 'Average'],
+          ['max', 'Highest'],
+          ['min', 'Lowest'],
+        ], pitCombine, async (v) => {
+          pitCombine = v;
+          try { await patchSettings('globals', { pit_combine: v }); toast('Pit control mode saved'); }
+          catch (err) { toast(err.message, true); }
+        }), 'How multiple Pit probes are combined for temperature control'));
+      }
+    };
+    const typeSeg = segmented([['Food', 'Food'], ['Primary', 'Pit'], ['Aux', 'Ambient']], draft.type || 'Food', (v) => { draft.type = v; paintRoleExtras(); });
+    paintRoleExtras();
 
     const wireless = isWireless(p.device);
     const l = live();
@@ -143,6 +161,7 @@ export async function renderProbes(view, opts = {}) {
         tog('Show on Probes Screen', 'show_on_probes', 'Display on the Probes tab'),
         tog('Show on Home Screen', 'show_on_home', 'Display on the Home dashboard'),
         tog('Show on Grill Screen', 'show_on_display', 'Display on the physical & emulated grill screen'),
+        pitOnly,
         auxOnly,
 
         ),
@@ -333,18 +352,6 @@ export async function renderProbes(view, opts = {}) {
       });
     }
 
-    const fmtShort = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`; };
-    const vertBatt = (pct) => {
-      const fillH = pct > 0 ? Math.max(1, Math.min(7, Math.round((7 * Math.min(100, pct)) / 100))) : 0;
-      const ns = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(ns, 'svg');
-      svg.setAttribute('viewBox', '0 0 8 13');
-      svg.setAttribute('class', 'cg-vbatt');
-      svg.setAttribute('aria-hidden', 'true');
-      svg.innerHTML = `<rect x="2" y="0" width="4" height="2" fill="currentColor"/><rect x="0.5" y="2.5" width="7" height="10" fill="none" stroke="currentColor" stroke-width="1"/>${fillH > 0 ? `<rect x="2" y="${4 + (7 - fillH)}" width="4" height="${fillH}" fill="currentColor"/>` : ''}`;
-      return svg;
-    };
-
     const renderGroup = (title, list) => {
       if (!list.length) return;
       const hdr = el('div', { class: 'cg-sec-hdr', style: 'margin-top:10px;margin-bottom:6px' },
@@ -353,89 +360,24 @@ export async function renderProbes(view, opts = {}) {
       table.append(hdr, grid);
 
       for (const p of list) {
-        const wireless = isWireless(p.device);
-        const nameEl = el('span', { class: 'cg-pname' }, (p.name || '?').toUpperCase());
-        const linksSlot = el('span', { class: 'cg-plinks' });
-        const tempEl = el('div', { class: 'cg-ptemp' }, '--');
-        const blEl = el('span', { class: 'cg-pbl' });
-        const brEl = el('span', { class: 'cg-pbr' });
-
-        const card = el('button', {
-          class: `cg-pcard${p.enabled === false ? ' invalid' : ''}`,
-          type: 'button',
-          style: p.enabled === false ? 'opacity:0.5' : null,
-          onclick: () => (p.enabled === false ? editProbe(p) : openProbe(p.label)),
-        },
-          el('div', { class: 'cg-pcard-head' }, nameEl, linksSlot),
-          tempEl,
-          el('div', { class: 'cg-pfoot' }, blEl, brEl));
-        grid.append(card);
+        const c = probeCard(p.label);
+        if (p.enabled === false) {
+          c.root.className = 'cg-pcard invalid';
+          c.root.style.opacity = '0.5';
+          c.root.onclick = () => editProbe(p);
+          c.name.textContent = (p.name || '?').toUpperCase();
+          c.tempVal.textContent = 'Off';
+          c.bl.textContent = 'Disabled';
+          c.br.textContent = '';
+        } else {
+          c.root.onclick = () => openProbe(p.label);
+        }
+        grid.append(c.root);
 
         updaters.push(() => {
+          if (p.enabled === false) return;
           const live = PF.status?.probes?.find((x) => x.label === p.label);
-          if (p.enabled === false) {
-            tempEl.textContent = 'Off';
-            blEl.textContent = 'Disabled';
-            blEl.className = 'cg-pbl';
-            brEl.textContent = '';
-            return;
-          }
-          const valid = !!live?.valid;
-          const has = live?.target > 0;
-          const hit = has && valid && live.temp >= live.target;
-          const step = PF.units === 'C' ? 3 : 5;
-          const over = hit ? live.temp - live.target : 0;
-          const level = !hit ? '' : over >= 2 * step ? 'hit-way' : over >= step ? 'hit-over' : 'hit-done';
-          card.className = `cg-pcard${valid ? '' : ' invalid'}${has ? ' has-target' : ''}${hit ? ` hit ${level}` : ''}${live?.alert ? ' alert' : ''}`;
-          tempEl.textContent = valid ? fmtTemp(live.temp) : '--';
-
-          if (wireless) {
-            const hasBat = live?.battery != null && live.battery >= 0;
-            const showBatTop = hasBat && showBatPhase;
-            const lk = showBatTop ? `B:${live.battery}` : `S:${valid ? live?.signal ?? 0 : 0}`;
-            if (linksSlot.dataset.k !== lk) {
-              linksSlot.dataset.k = lk;
-              linksSlot.className = `cg-plinks${showBatTop ? (live.battery <= 20 ? ' crit' : ' bat') : ''}`;
-              if (showBatTop) linksSlot.replaceChildren(vertBatt(live.battery), document.createTextNode(`${live.battery}%`));
-              else linksSlot.replaceChildren(...[btIcon(), sigBars(valid ? Math.max(0, Math.min(4, live?.signal ?? 0)) : 0)].filter(Boolean));
-            }
-          }
-
-          const restLbl = live?.resting
-            ? (live.rest_done ? 'REST DONE' : live.rest_remaining_s > 0 ? `REST ${fmtShort(live.rest_remaining_s)}` : 'RESTING')
-            : '';
-          const hasStep = !live?.alert && !live?.resting && !hit && !!live?.next_step && (live.next_step_temp > 0 || live.eta_step_s > 0);
-          const showStep = hasStep && (!has || !showBatPhase);
-
-          const blText = restLbl
-            ? restLbl
-            : live?.alert
-              ? live.alert.toUpperCase()
-              : showStep
-                ? (live.eta_step_s > 0 ? fmtShort(live.eta_step_s) : '')
-                : (has && !hit && live?.eta_s > 0 ? fmtShort(live.eta_s) : '');
-          if (blEl.dataset.k !== blText) {
-            blEl.dataset.k = blText;
-            blEl.className = 'cg-pbl';
-            blEl.textContent = blText;
-          }
-
-          const brKey = showStep
-            ? `S:${live.next_step_temp > 0 ? fmtTemp(live.next_step_temp) : live.next_step}`
-            : has
-              ? `F:${fmtTemp(live.target)}`
-              : '';
-          if (brEl.dataset.k !== brKey) {
-            brEl.dataset.k = brKey;
-            if (showStep) {
-              const lbl = live.next_step_temp > 0 ? fmtTemp(live.next_step_temp) : live.next_step.toUpperCase();
-              brEl.replaceChildren(lucide('rotate-ccw', 'ic cg-pbr-ic'), document.createTextNode(lbl));
-            } else if (has) {
-              brEl.replaceChildren(document.createTextNode(fmtTemp(live.target)));
-            } else {
-              brEl.replaceChildren();
-            }
-          }
+          if (live) updateProbeCard(c, live, showBatPhase);
         });
       }
     };

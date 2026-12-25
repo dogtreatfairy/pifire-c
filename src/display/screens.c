@@ -826,7 +826,13 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 		const char *lbl = lid_open ? "LID OPEN" : "RECOVER";
 		int lpx = 18;
 		while (lpx > 12 && pf_gfx_text_width(B, lpx, lbl) > w - 8) lpx--;
-		if (!blink) pf_gfx_text_center(g, B, lpx, cx, bot_y + (bot_h - pf_gfx_line_height(B, lpx)) / 2, lbl, fill);
+		int ly = bot_y + (bot_h - pf_gfx_line_height(B, lpx)) / 2;
+		if (!blink) {
+			pf_gfx_rect(g, x, bot_y, w, bot_h, fill);
+			pf_gfx_text_center(g, B, lpx, cx, ly, lbl, on_fill_text(g, fill));
+		} else {
+			pf_gfx_text_center(g, B, lpx, cx, ly, lbl, fill);
+		}
 	} else if (vstr[0]) {
 		int icon_w = show_countdown_icon ? 16 : 0;
 		int vpx = val_px;

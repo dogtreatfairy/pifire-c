@@ -1672,6 +1672,15 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		}
 
 		load_steps(p, units);
+		/* If the meat is already well past a later temperature step (e.g. 199 F past a 165 F Wrap
+		 * after a restart or late probe insert), silently retire that step and any earlier steps
+		 * so stale timed actions like Spritz can never linger near finish. */
+		for (int j = p->nsteps - 1; j >= 0; j--) {
+			if (!p->steps[j].fired && p->steps[j].temp_c > 0 && t >= p->steps[j].temp_c + 2.0) {
+				for (int m = 0; m <= j; m++) p->steps[m].fired = true;
+				break;
+			}
+		}
 		pf_notify_step *next_st = NULL;
 		for (int k = 0; k < p->nsteps; k++) {
 			if (!p->steps[k].fired) { next_st = &p->steps[k]; break; }

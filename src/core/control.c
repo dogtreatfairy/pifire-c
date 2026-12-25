@@ -44,6 +44,10 @@ static void load_cfg(pf_cfg *g)
 	cJSON *r = pf_settings_lock();
 	pf_units u = pf_json_str(r, "globals.units", "F")[0] == 'C' ? PF_UNITS_C : PF_UNITS_F;
 	g->units = u;
+	{
+		const char *pc = pf_json_str(r, "globals.pit_combine", "avg");
+		g->pit_combine = !strcasecmp(pc, "max") ? 1 : !strcasecmp(pc, "min") ? 2 : 0;
+	}
 #define T(path, dflt) pf_to_c(pf_json_num(r, path, dflt), u)
 #define D(path, dflt) pf_delta_to_c(pf_json_num(r, path, dflt), u)
 #define N(path, dflt) pf_json_num(r, path, dflt)
@@ -2587,18 +2591,19 @@ static void run_hold_cycle(pf_control *c, double now)
 					if (u > max_recov_u) u = max_recov_u;
 				}
 			}
-			/* Gentle mid-cook setpoint climb + optional grate-level companion Ambient guard:
+			/* Gentle mid-cook setpoint climb + optional grate-level companion Ambient flare guard:
 			 * Jumping setpoint mid-cook (e.g. 180 F -> 225 F in 3-2-1 ribs) can saturate auger feed
 			 * to 100%, flaring the firebox under the meat (~290 F at the grate) while the side pit
-			 * RTD lags. When already at cooking temp with a learned feed-forward, cap climb demand
-			 * above u_ff; and if any active cooking food probe has a valid paired Ambient sensor,
-			 * softly taper max feed as grate ambient climbs past setpoint + 14 F (reaching u_min by
-			 * setpoint + 36 F). Never replaces the Pit RTD if ambient probes are absent/offline. */
-			if (!c->lid_recovering && c->pit_valid && c->setpoint_c > 0 && !c->autotune.active && !pf_tuner_active(NULL, NULL, NULL)) {
-				if (c->pit_c >= c->cfg.min_target_c && c->setpoint_c > c->pit_c && c->learn.u_ff > 0) {
-					double max_climb_u = fmin(c->cfg.u_max, fmax(c->learn.u_ff + 0.25, c->cfg.u_min + 0.20));
-					if (u > max_climb_u) u = max_climb_u;
-				}
+			 * RTD lags. Only applies while actively climbing (!target_reached) from cooking temp:
+			 * cap excess climb overdrive above u_ff, and if a companion Ambient sensor spikes well
+			 * above setpoint during the climb, trim only the extra climb boost -- never below
+			 * steady-state feed (u_ff) so a hot-spot ambient probe can never starve the fire. */
+			if (!c->target_reached && !c->lid_recovering && c->pit_valid && c->setpoint_c > 0 &&
+			    c->pit_c >= c->cfg.min_target_c && c->setpoint_c > c->pit_c &&
+			    !c->autotune.active && !pf_tuner_active(NULL, NULL, NULL)) {
+				double base_ff = (c->learn.u_ff > 0) ? c->learn.u_ff : (c->cfg.u_min + 0.15);
+				double max_climb_u = fmin(c->cfg.u_max, fmax(base_ff + 0.25, c->cfg.u_min + 0.20));
+				if (c->learn.u_ff > 0 && u > max_climb_u) u = max_climb_u;
 				double max_amb_c = NAN;
 				for (int i = 0; i < c->sensors.n; i++) {
 					const pf_probe_reading *p = &c->sensors.p[i];
@@ -2610,12 +2615,12 @@ static void run_hold_cycle(pf_control *c, double now)
 				}
 				if (isfinite(max_amb_c)) {
 					double over_c = max_amb_c - c->setpoint_c;
-					double soft_c = pf_delta_to_c(14.0, PF_UNITS_F);
-					double hard_c = pf_delta_to_c(36.0, PF_UNITS_F);
+					double soft_c = pf_delta_to_c(25.0, PF_UNITS_F);
+					double hard_c = pf_delta_to_c(55.0, PF_UNITS_F);
 					if (over_c > soft_c) {
 						double frac = pf_clamp((over_c - soft_c) / (hard_c - soft_c), 0.0, 1.0);
-						double base_hi = (c->learn.u_ff > 0) ? fmin(c->cfg.u_max, c->learn.u_ff + 0.25) : c->cfg.u_max;
-						double amb_cap = base_hi * (1.0 - frac) + c->cfg.u_min * frac;
+						double floor_u = fmin(max_climb_u, fmax(base_ff + 0.05, c->cfg.u_min + 0.15));
+						double amb_cap = max_climb_u * (1.0 - frac) + floor_u * frac;
 						if (u > amb_cap) u = amb_cap;
 					}
 				}
@@ -3313,8 +3318,30 @@ static void read_sensors(pf_control *c)
 	             c->last_step - c->mode_start > PIT_STALE_S;
 	if (stale && !c->sensors_stale_said) LOGE(TAG, "no sensor poll for %.0f s: the pit reading is no longer believed", pf_now() - c->sensors_seen_real);
 	c->sensors_stale_said = stale;
-	if (p >= 0 && c->sensors.p[p].valid && !stale) { c->pit_c = c->sensors.p[p].temp_c; c->pit_valid = true; if (c->pit_c > c->cook_max_pit_c) c->cook_max_pit_c = c->pit_c; }
-	else c->pit_valid = false;
+	/* Combine all enabled, valid Primary (Pit) probes according to globals.pit_combine
+	 * (default Average, or Highest / Lowest). With a single Pit probe, all three are identical. */
+	double pit_sum = 0, pit_hi = -1e9, pit_lo = 1e9;
+	int pit_n = 0;
+	if (!stale) {
+		for (int i = 0; i < c->sensors.n; i++) {
+			const pf_probe_reading *pr = &c->sensors.p[i];
+			if (pr->role != PF_PROBE_PRIMARY || !pr->enabled || !pr->valid) continue;
+			pit_sum += pr->temp_c;
+			if (pr->temp_c > pit_hi) pit_hi = pr->temp_c;
+			if (pr->temp_c < pit_lo) pit_lo = pr->temp_c;
+			pit_n++;
+		}
+	}
+	if (pit_n > 0) {
+		c->pit_c = c->cfg.pit_combine == 1 ? pit_hi : c->cfg.pit_combine == 2 ? pit_lo : (pit_sum / pit_n);
+		c->pit_valid = true;
+		if (c->pit_c > c->cook_max_pit_c) c->cook_max_pit_c = c->pit_c;
+	} else if (p >= 0 && c->sensors.p[p].valid && !stale) {
+		c->pit_c = c->sensors.p[p].temp_c; c->pit_valid = true;
+		if (c->pit_c > c->cook_max_pit_c) c->cook_max_pit_c = c->pit_c;
+	} else {
+		c->pit_valid = false;
+	}
 	/* filtered pit slope in C/min (30 s time constant) for the startup exit rule */
 	if (c->pit_valid) {
 		double now_t = c->last_step > 0 ? c->last_step : 0;

@@ -13,6 +13,7 @@
 
 typedef struct {
 	pf_units units;
+	int pit_combine;     /* multi-pit mode: 0 = avg (default), 1 = max (highest), 2 = min (lowest) */
 	double hold_cycle_s, smoke_on_s, smoke_off_s;
 	int pmode;
 	double u_min, u_max;
