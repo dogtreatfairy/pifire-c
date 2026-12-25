@@ -4606,6 +4606,14 @@ form > .field:first-child, form > .toggle:first-child {
   line-height: 1;
   color: var(--muted);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cg-home .cg-pbl.is-lbl,
+.cg-probes-page .cg-pbl.is-lbl {
+  font-size: 11px;
+  letter-spacing: 0.03em;
 }
 .cg-home .cg-pbl.bat,
 .cg-probes-page .cg-pbl.bat { color: var(--text); }
@@ -4624,6 +4632,23 @@ form > .field:first-child, form > .toggle:first-child {
   color: var(--accent-ink);
   margin-left: auto;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.cg-home .cg-pbr.is-lbl,
+.cg-probes-page .cg-pbr.is-lbl {
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.cg-pbr.is-lbl .cg-pbr-ic {
+  width: 11px;
+  height: 11px;
+}
+.cg-pbr-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .cg-home .cg-pcard.hit .cg-pfoot,
 .cg-home .cg-pcard.alert .cg-pfoot,
@@ -6196,7 +6221,19 @@ body.ha-is-dragging {
   letter-spacing: 0.05em;
   color: var(--muted);
 }
-.tp-hms-in {
+.tp-hms-boxes {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.tp-hms-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.tp-hms-box {
   width: 100%;
   min-height: 46px;
   border-radius: var(--r-md);
@@ -6206,21 +6243,42 @@ body.ha-is-dragging {
   font-size: 24px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
   text-align: center;
-  padding: 6px 10px;
+  padding: 6px 4px;
 }
-.tp-hms-in:focus {
+.tp-hms-box:focus {
   outline: none;
   border-color: var(--accent);
 }
-.tp-hms-in.paused {
+.tp-hms-boxes.paused .tp-hms-box {
   color: var(--muted);
+}
+.tp-hms-sep {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--muted);
+  padding-bottom: 14px;
+  user-select: none;
+}
+.tp-hms-unit {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.tp-quick-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .tp-quick-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+.tp-plus-grid {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 .tp-qbtn {
   min-height: 38px;

@@ -394,27 +394,33 @@ function updateProbeCard(c, p, cyclePhase = false) {
 
   const blText = restLbl
     ? restLbl
-    : p.alert
-      ? p.alert.toUpperCase()
-      : showStep
-        ? (p.eta_step_s > 0 ? fmtShortEta(p.eta_step_s) : '')
-        : (has && !hit && p.eta_s > 0 ? fmtShortEta(p.eta_s) : '');
-  if (c.bl.dataset.k !== blText) {
-    c.bl.dataset.k = blText;
-    c.bl.className = 'cg-pbl';
+    : showStep
+      ? (p.eta_step_s > 0 ? fmtShortEta(p.eta_step_s) : '')
+      : (has && !hit && !p.alert && p.eta_s > 0 ? fmtShortEta(p.eta_s) : '');
+  const blIsLbl = !!restLbl;
+  const blKey = `${blIsLbl ? 'L:' : ''}${blText}`;
+  if (c.bl.dataset.k !== blKey) {
+    c.bl.dataset.k = blKey;
+    c.bl.className = `cg-pbl${blIsLbl ? ' is-lbl' : ''}`;
     c.bl.textContent = blText;
   }
 
-  const brKey = showStep
-    ? `S:${p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step}`
-    : has
-      ? `F:${fmtTemp(p.target)}`
-      : '';
+  const brIsLbl = !!p.alert || (showStep && !(p.next_step_temp > 0));
+  const brKey = p.alert
+    ? `A:${p.alert}`
+    : showStep
+      ? `S:${p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step}`
+      : has
+        ? `F:${fmtTemp(p.target)}`
+        : '';
   if (c.br.dataset.k !== brKey) {
     c.br.dataset.k = brKey;
-    if (showStep) {
+    c.br.className = `cg-pbr${brIsLbl ? ' is-lbl' : ''}`;
+    if (p.alert) {
+      c.br.replaceChildren(el('span', { class: 'cg-pbr-txt' }, p.alert.toUpperCase()));
+    } else if (showStep) {
       const lbl = p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step.toUpperCase();
-      c.br.replaceChildren(lucide('rotate-ccw', 'ic cg-pbr-ic'), document.createTextNode(lbl));
+      c.br.replaceChildren(lucide('rotate-ccw', 'ic cg-pbr-ic'), el('span', { class: 'cg-pbr-txt' }, lbl));
     } else if (has) {
       c.br.replaceChildren(document.createTextNode(fmtTemp(p.target)));
     } else {
@@ -430,7 +436,11 @@ function orderProbes(food) {
 }
 
 function renderProbeGrid(grid, cards, s, showBatPhase = false) {
-  const food = orderProbes(s.probes.filter((p) => p.role === 'Food' && p.enabled && p.home !== false && !p.companion));
+  const food = orderProbes(s.probes.filter((p) => {
+    if (!p.enabled || p.role === 'Primary') return false;
+    const isAmb = p.role !== 'Food' || !!p.companion;
+    return isAmb ? p.home === true : p.home !== false;
+  }));
   const seen = new Set();
   for (const p of food) {
     let c = cards.get(p.label);
@@ -1211,7 +1221,7 @@ export function renderHome(view) {
         subParts.push(rc.needs_lid ? 'Open lid to continue' : (rc.message || 'Ready to proceed to next step'));
       } else {
         if (rc.step_mode) subParts.push(rc.step_mode === 'Hold' && s.setpoint > 0 ? `Hold ${fmtTemp(s.setpoint)}${u}` : rc.step_mode);
-        if (rc.remaining_s > 0) subParts.push(`${fmtDur(rc.remaining_s)} left`);
+        if (rc.clock_s > 0) subParts.push(`${fmtDur(rc.clock_s)} left`);
         else if (rc.step_mode === 'Hold' && rc.at_temp === false) subParts.push('Heating to setpoint');
       }
       const backBtn = el('button', {

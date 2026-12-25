@@ -1358,25 +1358,91 @@ function makeTimerPanel() {
   let draftSec = lastTimer?.running ? Math.max(0, Math.round(lastTimer.remaining || 0)) : 0;
   let dirty = false;
 
-  const hmsInput = el('input', {
-    type: 'text',
-    class: 'tp-hms-in',
-    inputmode: 'numeric',
-    placeholder: '00:00:00',
-    'aria-label': 'Timer duration (hh:mm:ss)',
-    value: fmtHMS(draftSec),
-    onfocus: () => { dirty = true; hmsInput.select(); },
-    oninput: () => { dirty = true; draftSec = parseHMS(hmsInput.value); syncBtns(); },
-    onblur: () => {
-      draftSec = parseHMS(hmsInput.value);
-      hmsInput.value = fmtHMS(draftSec);
-      if (lastTimer?.running && !lastTimer.paused) dirty = false;
-      syncBtns();
-    },
-    onkeydown: (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); startBtn.click(); }
-    },
-  });
+  const hmsFields = [];
+  const pad2 = (n) => String(Math.max(0, Math.floor(n || 0))).padStart(2, '0');
+  const getDraftSecs = () => {
+    const h = Math.max(0, Math.min(99, parseInt(hmsFields[0].value, 10) || 0));
+    const m = Math.max(0, Math.min(59, parseInt(hmsFields[1].value, 10) || 0));
+    const s = Math.max(0, Math.min(59, parseInt(hmsFields[2].value, 10) || 0));
+    return h * 3600 + m * 60 + s;
+  };
+  const setDraftSecs = (secs) => {
+    const t = Math.max(0, Math.round(secs || 0));
+    const h = Math.min(99, Math.floor(t / 3600));
+    const m = Math.floor((t % 3600) / 60);
+    const s = t % 60;
+    hmsFields[0].value = pad2(h);
+    hmsFields[1].value = pad2(m);
+    hmsFields[2].value = pad2(s);
+    draftSec = h * 3600 + m * 60 + s;
+  };
+  const anyHmsFocused = () => hmsFields.includes(document.activeElement);
+
+  const makeBox = (idx, maxVal, aria) => {
+    let justFocused = false;
+    const inp = el('input', {
+      type: 'text',
+      class: 'tp-hms-box',
+      inputmode: 'numeric',
+      autocomplete: 'off',
+      maxlength: '2',
+      'aria-label': aria,
+      onfocus: () => {
+        justFocused = true;
+        inp.select();
+      },
+      onmouseup: (e) => {
+        if (justFocused) {
+          e.preventDefault();
+          justFocused = false;
+        }
+      },
+      oninput: (e) => {
+        justFocused = false;
+        dirty = true;
+        let digits = inp.value.replace(/\D/g, '').slice(0, 2);
+        if (digits.length === 2 && parseInt(digits, 10) > maxVal) digits = String(maxVal);
+        inp.value = digits;
+        draftSec = getDraftSecs();
+        syncBtns();
+        const isTyping = !e.inputType || e.inputType.startsWith('insert');
+        if (isTyping && digits.length === 2 && hmsFields[idx + 1]) {
+          hmsFields[idx + 1].focus();
+        }
+      },
+      onblur: () => {
+        justFocused = false;
+        const val = Math.max(0, Math.min(maxVal, parseInt(inp.value, 10) || 0));
+        inp.value = pad2(val);
+        draftSec = getDraftSecs();
+        setTimeout(() => {
+          if (!anyHmsFocused() && lastTimer?.running && !lastTimer.paused) dirty = false;
+          syncBtns();
+        }, 0);
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); startBtn.click(); }
+        else if (e.key === 'Backspace' && inp.value === '' && hmsFields[idx - 1]) {
+          e.preventDefault();
+          hmsFields[idx - 1].focus();
+        }
+      },
+    });
+    hmsFields.push(inp);
+    return inp;
+  };
+
+  const hhIn = makeBox(0, 99, 'Hours');
+  const mmIn = makeBox(1, 59, 'Minutes');
+  const ssIn = makeBox(2, 59, 'Seconds');
+  setDraftSecs(draftSec);
+
+  const hmsRow = el('div', { class: 'tp-hms-boxes' },
+    el('div', { class: 'tp-hms-col' }, hhIn, el('span', { class: 'tp-hms-unit' }, 'HR')),
+    el('span', { class: 'tp-hms-sep' }, ':'),
+    el('div', { class: 'tp-hms-col' }, mmIn, el('span', { class: 'tp-hms-unit' }, 'MIN')),
+    el('span', { class: 'tp-hms-sep' }, ':'),
+    el('div', { class: 'tp-hms-col' }, ssIn, el('span', { class: 'tp-hms-unit' }, 'SEC')));
 
   const barFill = el('i', { style: 'width:0%' });
   const barWrap = el('div', { class: 'tp-bar', hidden: true }, barFill);
@@ -1385,34 +1451,52 @@ function makeTimerPanel() {
 
   const addMins = (mins) => {
     const t = lastTimer || {};
-    if (t.running && !dirty) {
-      const next = Math.max(60, Math.round(t.remaining || 0) + mins * 60);
-      send('start', { seconds: next, after: t.after || 0 });
+    if (t.running) {
+      const next = Math.round(t.remaining || 0) + mins * 60;
+      dirty = false;
+      if (next <= 0) {
+        lastTimer = { ...t, running: false, remaining: 0 };
+        setDraftSecs(0);
+        send('cancel');
+      } else {
+        lastTimer = { ...t, remaining: next };
+        setDraftSecs(next);
+        send('start', { seconds: next, after: t.after || 0 });
+      }
     } else {
-      draftSec = Math.max(0, parseHMS(hmsInput.value) + mins * 60);
-      hmsInput.value = fmtHMS(draftSec);
+      setDraftSecs(Math.max(0, getDraftSecs() + mins * 60));
       dirty = true;
       syncBtns();
     }
   };
 
-  const quickGrid = el('div', { class: 'tp-quick-grid' },
-    ...[1, 5, 15, 30, 45, 60].map((m) => el('button', {
-      type: 'button', class: 'btn sm tp-qbtn', onclick: () => addMins(m),
+  const minsList = [1, 5, 15, 30, 45, 60];
+  const minusGrid = el('div', { class: 'tp-quick-grid tp-minus-grid' },
+    ...minsList.map((m) => el('button', {
+      type: 'button',
+      class: 'btn sm tp-qbtn ghost',
+      onclick: () => addMins(-m),
+    }, `-${m} Min`)));
+  const plusGrid = el('div', { class: 'tp-quick-grid tp-plus-grid' },
+    ...minsList.map((m) => el('button', {
+      type: 'button',
+      class: 'btn sm tp-qbtn',
+      onclick: () => addMins(m),
     }, `+${m} Min`)));
+  const quickGrid = el('div', { class: 'tp-quick-sections' }, minusGrid, plusGrid);
 
   const startBtn = el('button', {
     type: 'button', class: 'btn sm primary',
     onclick: () => {
       const t = lastTimer || {};
-      const secs = parseHMS(hmsInput.value);
+      const secs = getDraftSecs();
       if (t.running && t.paused && !dirty) {
         send('resume');
       } else if (secs > 0) {
         send('start', { seconds: secs, after: t.after || 0 });
       } else {
         toast('Enter a time or tap +Min', true);
-        hmsInput.focus();
+        mmIn.focus();
       }
     },
   }, iconEl('play'), el('span', {}, 'Start'));
@@ -1424,7 +1508,7 @@ function makeTimerPanel() {
 
   const stopBtn = el('button', {
     type: 'button', class: 'btn sm danger',
-    onclick: () => { draftSec = 0; hmsInput.value = fmtHMS(0); dirty = false; send('cancel'); },
+    onclick: () => { setDraftSecs(0); dirty = false; send('cancel'); },
   }, iconEl('square'), el('span', {}, 'Stop'));
 
   const resetBtn = el('button', {
@@ -1434,8 +1518,7 @@ function makeTimerPanel() {
       if (t.running && t.duration > 0) {
         send('start', { seconds: Math.round(t.duration), after: t.after || 0 });
       } else {
-        draftSec = 0;
-        hmsInput.value = fmtHMS(0);
+        setDraftSecs(0);
         dirty = false;
         syncBtns();
       }
@@ -1449,7 +1532,7 @@ function makeTimerPanel() {
     const t = lastTimer || {};
     const running = !!t.running;
     const paused = !!t.paused;
-    const secs = parseHMS(hmsInput.value);
+    const secs = getDraftSecs();
     startBtn.disabled = running && !paused && !dirty;
     startBtn.classList.toggle('primary', !running || paused || dirty);
     pauseBtn.disabled = !running || paused;
@@ -1459,24 +1542,35 @@ function makeTimerPanel() {
 
   const sync = () => {
     const t = lastTimer || {}, r = lastRecipe || {};
-    if (t.running && document.activeElement !== hmsInput && !dirty) {
-      draftSec = Math.max(0, Math.round(t.remaining || 0));
-      hmsInput.value = fmtHMS(draftSec);
+    if (t.running && !dirty) {
+      const rem = Math.max(0, Math.round(t.remaining || 0));
+      const vals = [Math.min(99, Math.floor(rem / 3600)), Math.floor((rem % 3600) / 60), rem % 60];
+      for (let i = 0; i < 3; i++) {
+        if (document.activeElement !== hmsFields[i]) hmsFields[i].value = pad2(vals[i]);
+      }
+      draftSec = rem;
+    } else if (t.running && dirty) {
+      // Editing one box freezes only that focused box; non-focused boxes keep counting down live
+      const rem = Math.max(0, Math.round(t.remaining || 0));
+      const vals = [Math.min(99, Math.floor(rem / 3600)), Math.floor((rem % 3600) / 60), rem % 60];
+      for (let i = 0; i < 3; i++) {
+        if (document.activeElement !== hmsFields[i] && anyHmsFocused()) hmsFields[i].value = pad2(vals[i]);
+      }
     }
-    hmsInput.classList.toggle('paused', !!(t.running && t.paused));
+    hmsRow.classList.toggle('paused', !!(t.running && t.paused));
     barWrap.hidden = !t.running;
     if (t.running) {
       const pct = t.duration > 0 ? Math.max(0, Math.min(100, 100 - (t.remaining / t.duration) * 100)) : 0;
       barFill.style.width = `${pct}%`;
     }
-    if (r.active && r.remaining_s > 0) {
+    if (r.active && r.clock_s > 0) {
       recSlot.hidden = false;
       recSlot.replaceChildren(el('button', {
         class: 'tp-row tp-link', type: 'button',
         onclick: () => { closePanel(); location.hash = '#/cook'; },
       }, el('div', { class: 'tp-head' },
         el('div', { class: 'tp-name' }, `${r.name} · step ${(r.step ?? 0) + 1} of ${r.nsteps || 0}`),
-        el('div', { class: 'tp-time' }, fmtDur(r.remaining_s)))));
+        el('div', { class: 'tp-time' }, fmtDur(r.clock_s)))));
     } else {
       recSlot.hidden = true;
     }
@@ -1485,8 +1579,8 @@ function makeTimerPanel() {
 
   const root = el('div', { class: 'tp tp-entry' },
     el('div', { class: 'tp-hms-wrap' },
-      el('label', { class: 'tp-hms-lbl' }, 'Timer (hh:mm:ss)'),
-      hmsInput,
+      el('label', { class: 'tp-hms-lbl' }, 'Timer'),
+      hmsRow,
       barWrap),
     quickGrid,
     actRow,
@@ -1502,7 +1596,7 @@ function paintTimer(s) {
   if (!btn) return;
   lastTimer = s.timer || null;
   lastRecipe = s.recipe || null;
-  const running = !!(lastTimer?.running) || !!(lastRecipe?.active && lastRecipe.remaining_s > 0);
+  const running = !!(lastTimer?.running) || !!(lastRecipe?.active && lastRecipe.clock_s > 0);
   btn.hidden = false;
   if (!running) {
     btn.className = 'tb-ind tb-timer idle';
@@ -1518,7 +1612,7 @@ function paintTimer(s) {
   /* Whichever is closest to going off is what the header shows, because that is the one about to
      need an answer. */
   const cands = [lastTimer?.running ? lastTimer.remaining : null,
-                 lastRecipe?.active && lastRecipe.remaining_s > 0 ? lastRecipe.remaining_s : null].filter((v) => v != null);
+                 lastRecipe?.active && lastRecipe.clock_s > 0 ? lastRecipe.clock_s : null].filter((v) => v != null);
   const soonest = Math.min(...cands);
   btn.className = `tb-ind tb-timer${lastTimer?.running && lastTimer.paused && cands.length === 1 ? ' paused' : ''}`;
   btn.title = 'Running Timer';

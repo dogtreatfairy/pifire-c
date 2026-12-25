@@ -79,10 +79,9 @@ static void on_disconnected(pf_ble_dev *d, void *ctx)
 {
 	(void)d;
 	cq_t *s = ctx;
-	pthread_mutex_lock(&s->mu);
-	s->valid = false;
-	pthread_mutex_unlock(&s->mu);
-	s->env->log(PF_LVL_WARN, "chefiq", "no advertisements for 60 s - probe off or out of range");
+	/* Keep holding the last valid reading in read_() for up to 180 s so brief RF dropouts
+	 * inside the metal grill barrel don't blank the probe while BlueZ rediscovers it. */
+	s->env->log(PF_LVL_DEBUG, "chefiq", "advertisement stream paused - holding last reading up to 180 s");
 }
 
 static void on_value(pf_ble_dev *d, const char *uuid, const uint8_t *data, size_t len, void *ctx)
@@ -141,7 +140,7 @@ static int read_(void *self, pf_probe_sample *out, int nports)
 {
 	cq_t *s = self;
 	pthread_mutex_lock(&s->mu);
-	bool fresh = s->valid && pf_now() - s->last_update < 45;   /* BlueZ keeps an unheard probe ~30 s, then it is gone */
+	bool fresh = s->valid && pf_now() - s->last_update < 180;   /* hold last reading through brief BLE RF dips */
 	if (nports > 0) { out[0].kind = fresh ? PF_SAMPLE_CELSIUS : PF_SAMPLE_INVALID; out[0].value = s->food_c; }
 	if (nports > 1) { out[1].kind = fresh && !isnan(s->ambient_c) ? PF_SAMPLE_CELSIUS : PF_SAMPLE_INVALID; out[1].value = s->ambient_c; }
 	pthread_mutex_unlock(&s->mu);

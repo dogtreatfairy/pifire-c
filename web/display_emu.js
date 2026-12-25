@@ -143,7 +143,11 @@ function drawRotateGlyph(ctx, x, y, col) {
 function getFoodProbes(status) {
   const probes = Array.isArray(status?.probes) ? status.probes : [];
   return probes
-    .filter((p) => p.enabled !== false && p.role !== 'Primary' && p.role !== 'Ambient')
+    .filter((p) => {
+      if (p.enabled === false || p.role === 'Primary') return false;
+      const isAmb = p.role !== 'Food' || !!p.companion;
+      return isAmb ? p.home === true : p.home !== false;
+    })
     .sort((a, b) => String(a.name || a.label || '').localeCompare(String(b.name || b.label || ''), undefined, { numeric: true, sensitivity: 'base' }))
     .slice(0, 3);
 }

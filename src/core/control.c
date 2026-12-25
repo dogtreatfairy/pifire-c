@@ -2586,6 +2586,39 @@ static void run_hold_cycle(pf_control *c, double now)
 					if (u > max_recov_u) u = max_recov_u;
 				}
 			}
+			/* Gentle mid-cook setpoint climb + optional grate-level companion Ambient guard:
+			 * Jumping setpoint mid-cook (e.g. 180 F -> 225 F in 3-2-1 ribs) can saturate auger feed
+			 * to 100%, flaring the firebox under the meat (~290 F at the grate) while the side pit
+			 * RTD lags. When already at cooking temp with a learned feed-forward, cap climb demand
+			 * above u_ff; and if any active cooking food probe has a valid paired Ambient sensor,
+			 * softly taper max feed as grate ambient climbs past setpoint + 14 F (reaching u_min by
+			 * setpoint + 36 F). Never replaces the Pit RTD if ambient probes are absent/offline. */
+			if (!c->lid_recovering && c->pit_valid && c->setpoint_c > 0 && !c->autotune.active && !pf_tuner_active(NULL, NULL, NULL)) {
+				if (c->pit_c >= c->cfg.min_target_c && c->setpoint_c > c->pit_c && c->learn.u_ff > 0) {
+					double max_climb_u = fmin(c->cfg.u_max, fmax(c->learn.u_ff + 0.25, c->cfg.u_min + 0.20));
+					if (u > max_climb_u) u = max_climb_u;
+				}
+				double max_amb_c = NAN;
+				for (int i = 0; i < c->sensors.n; i++) {
+					const pf_probe_reading *p = &c->sensors.p[i];
+					if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || !p->valid || p->is_companion) continue;
+					if (p->companion < 0 || p->companion >= c->sensors.n || !c->sensors.p[p->companion].valid) continue;
+					double amb = c->sensors.p[p->companion].temp_c;
+					if (!isfinite(amb) || amb < c->pit_c - 30.0 || amb > 400.0) continue;
+					if (isnan(max_amb_c) || amb > max_amb_c) max_amb_c = amb;
+				}
+				if (isfinite(max_amb_c)) {
+					double over_c = max_amb_c - c->setpoint_c;
+					double soft_c = pf_delta_to_c(14.0, PF_UNITS_F);
+					double hard_c = pf_delta_to_c(36.0, PF_UNITS_F);
+					if (over_c > soft_c) {
+						double frac = pf_clamp((over_c - soft_c) / (hard_c - soft_c), 0.0, 1.0);
+						double base_hi = (c->learn.u_ff > 0) ? fmin(c->cfg.u_max, c->learn.u_ff + 0.25) : c->cfg.u_max;
+						double amb_cap = base_hi * (1.0 - frac) + c->cfg.u_min * frac;
+						if (u > amb_cap) u = amb_cap;
+					}
+				}
+			}
 		}
 	}
 	c->u_raw = u;
@@ -2704,11 +2737,12 @@ static void setpoint_countdown(pf_control *c, double now)
 	c->eta_s += a * (raw - c->eta_s);
 }
 
-/* Standard lid-open detection: pit drops at least 12 F (~6.67 C) within 15 seconds,
+/* Standard lid-open detection: pit drops at least 12 F (~6.67 C) within 30 seconds
+ * (fires in 10-15 s at high temps, and still catches slower RTD drops at 180 F low smoke),
  * gated to working temperatures [min_target_c, max_target_c) so a cold start or
- * pre-working-temperature fire cannot falsely trigger it. Sampled once a second into a short ring. */
+ * pre-working-temperature fire cannot falsely trigger it. Sampled once a second into a 40 s ring. */
 #define LID_DROP_F   12.0
-#define LID_SPAN_S   15.0
+#define LID_SPAN_S   30.0
 static bool lid_watch(pf_control *c, double now)
 {
 	if (!c->pit_valid) return false;
@@ -2716,18 +2750,18 @@ static bool lid_watch(pf_control *c, double now)
 		c->lid_hist_last = now;
 		c->lid_hist_t[c->lid_hist_head] = now;
 		c->lid_hist_c[c->lid_hist_head] = c->pit_c;
-		c->lid_hist_head = (c->lid_hist_head + 1) % 20;
-		if (c->lid_hist_n < 20) c->lid_hist_n++;
+		c->lid_hist_head = (c->lid_hist_head + 1) % 40;
+		if (c->lid_hist_n < 40) c->lid_hist_n++;
 	}
 	double work = c->mode == PF_MODE_HOLD ? c->setpoint_c : c->cfg.smoke_min_c;
 	/* While intentionally coasting down from a hot pit (e.g. 450 F -> 225 F), Newton cooling
 	 * alone can be steep; do not misclassify intentional cooldown above work as an open lid. */
 	if (c->safety.stepdown_armed && c->pit_c > work) return false;
 	double drop_thresh_c = pf_delta_to_c(LID_DROP_F, PF_UNITS_F);
-	/* Check samples within the last 15 seconds: if the pit was within [min_target, max_target)
-	 * and has fallen by at least 12 F within <= 15 s, the lid is open. */
+	/* Check samples within the last 30 seconds: if the pit was within [min_target, max_target)
+	 * and has fallen by at least 12 F within <= 30 s, the lid is open. */
 	for (int k = 0; k < c->lid_hist_n; k++) {
-		int i = (c->lid_hist_head - 1 - k + 40) % 20;
+		int i = (c->lid_hist_head - 1 - k + 80) % 40;
 		double age = now - c->lid_hist_t[i];
 		if (age <= 0.0) continue;
 		if (age > LID_SPAN_S + 0.5) break;
@@ -2768,7 +2802,7 @@ static void run_mode(pf_control *c, double now)
 			c->aim_pit_c = c->pit_c;
 			c->eta_s = -1;
 			learn_reset_window(c, now);
-			LOGI(TAG, "lid opened: pit dropped >= 12 F in 15 s");
+			LOGI(TAG, "lid opened: pit dropped >= 12 F within 30 s");
 			event(PF_LVL_INFO, "LID_EVENT", "Lid opened");
 		}
 		/* at most five minutes: a fire that went out looks like a lid at first, and the stall and
@@ -3039,6 +3073,7 @@ char *pf_control_resume_json(const pf_control *c, double now)
 	cJSON_AddBoolToObject(o, "s_plus", c->s_plus);
 	cJSON_AddBoolToObject(o, "pwm_control", c->pwm_control);
 	cJSON_AddNumberToObject(o, "u_applied", c->u_applied);
+	cJSON_AddBoolToObject(o, "target_reached", c->target_reached);
 	cJSON_AddNumberToObject(o, "cook_start_wall", c->cook_start_wall);
 	cJSON_AddNumberToObject(o, "auger_total_on_s", c->auger_total_on_s);
 	cJSON_AddNumberToObject(o, "cook_max_pit_c", c->cook_max_pit_c);
@@ -3105,6 +3140,7 @@ char *pf_control_resume_json(const pf_control *c, double now)
 		if (p->rest_insulated) cJSON_AddBoolToObject(po, "rest_insulated", true);
 		cJSON_AddNumberToObject(po, "limit_high_c", p->limit_high_c);
 		cJSON_AddNumberToObject(po, "limit_low_c", p->limit_low_c);
+		pf_notify_probe_save_state(p, po);
 		cJSON_AddItemToArray(pr, po);
 	}
 	if (c->notify.timer.running) {
@@ -3177,6 +3213,7 @@ static void restore_targets(pf_control *c, cJSON *o, double now)
 		pf_notify_set_target_opts(&c->notify, label, pf_json_num(po, "thickness_mm", 0), pf_json_bool(po, "rest_insulated", false));
 		pf_notify_set_rest_min(&c->notify, label, pf_json_int(po, "rest_min", 0));
 		pf_notify_set_limits(&c->notify, label, pf_json_num(po, "limit_high_c", 0), pf_json_num(po, "limit_low_c", 0));
+		pf_notify_probe_restore_state(&c->notify, label, po, now);
 	}
 	cJSON *t = cJSON_GetObjectItem(o, "timer");
 	if (t) {
@@ -3242,8 +3279,14 @@ bool pf_control_resume(pf_control *c, const char *json, double now)
 		if (rl == PF_MODE_HOLD || rl == PF_MODE_SMOKE) c->safety.reignite_last = (pf_mode)rl;
 	}
 	if (m == PF_MODE_HOLD) {
+		c->target_reached = pf_json_bool(o, "target_reached", c->target_reached);
 		double u = pf_json_num(o, "u_applied", c->u_applied);
-		if (u > 0 && u <= 1) c->u_raw = c->u_applied = u;   /* bumpless controller reset on the first cycle */
+		if (u > 0 && u <= 1) {
+			c->u_raw = c->u_applied = u;
+			/* Resume the very first auger cycle at the pre-restart duty instead of u_min,
+			 * and feed u_prev_applied into the controller's bumpless reset. */
+			pf_cycle_begin(&c->cycle, &c->ccfg, now, u);
+		}
 	}
 	restore_targets(c, o, now);
 	char msg[128];

@@ -345,6 +345,74 @@ double pf_carryover_physics_c(double centre_c, double cook_c, double setpoint_c,
 	return pf_clamp(rise, 0.0, CARRY_MODEL_MAX_C);
 }
 
+static pf_notify_probe *find_mut(pf_notify *n, const char *label);
+
+void pf_notify_probe_save_state(const pf_notify_probe *p, cJSON *po)
+{
+	if (!p || !po) return;
+	if (p->eta_s >= 0) cJSON_AddNumberToObject(po, "eta_s", p->eta_s);
+	if (p->eta_step_s >= 0) cJSON_AddNumberToObject(po, "eta_step_s", p->eta_step_s);
+	if (p->cook_sm_c > 0) cJSON_AddNumberToObject(po, "cook_sm_c", p->cook_sm_c);
+	if (p->carry_sm_c > 0) cJSON_AddNumberToObject(po, "carry_sm_c", p->carry_sm_c);
+	if (p->last_regime_cook_c > 0) cJSON_AddNumberToObject(po, "last_regime_cook_c", p->last_regime_cook_c);
+	if (p->pde_init) {
+		cJSON_AddBoolToObject(po, "pde_init", true);
+		cJSON_AddNumberToObject(po, "pde_w", p->pde_w);
+		cJSON_AddNumberToObject(po, "flux_gain", p->flux_gain);
+		cJSON *pt = cJSON_AddArrayToObject(po, "pde_T");
+		for (int i = 0; i < 8; i++) cJSON_AddItemToArray(pt, cJSON_CreateNumber(p->pde_T[i]));
+	}
+	if (p->hist_len > 0) {
+		int take = p->hist_len > 80 ? 80 : p->hist_len;
+		cJSON *ha = cJSON_AddArrayToObject(po, "hist");
+		int start = (p->hist_head - take + PF_ETA_SAMPLES) % PF_ETA_SAMPLES;
+		for (int i = 0; i < take; i++) {
+			double v = p->hist[(start + i) % PF_ETA_SAMPLES];
+			cJSON_AddItemToArray(ha, cJSON_CreateNumber(round(v * 100.0) / 100.0));
+		}
+	}
+}
+
+void pf_notify_probe_restore_state(pf_notify *n, const char *label, const cJSON *po, double now)
+{
+	if (!n || !label || !*label || !po) return;
+	pf_notify_probe *p = find_mut(n, label);
+	if (!p) return;
+	double eta = pf_json_num((cJSON *)po, "eta_s", -1);
+	if (eta >= 0) p->eta_s = eta;
+	double estep = pf_json_num((cJSON *)po, "eta_step_s", -1);
+	if (estep >= 0) p->eta_step_s = estep;
+	double csm = pf_json_num((cJSON *)po, "cook_sm_c", 0);
+	if (csm > 0) p->cook_sm_c = csm;
+	double crsm = pf_json_num((cJSON *)po, "carry_sm_c", 0);
+	if (crsm > 0) p->carry_sm_c = crsm;
+	double lrc = pf_json_num((cJSON *)po, "last_regime_cook_c", 0);
+	if (lrc > 0) p->last_regime_cook_c = lrc;
+	if (pf_json_bool((cJSON *)po, "pde_init", false)) {
+		const cJSON *pt = cJSON_GetObjectItem((cJSON *)po, "pde_T");
+		if (cJSON_IsArray(pt) && cJSON_GetArraySize((cJSON *)pt) == 8) {
+			for (int i = 0; i < 8; i++) p->pde_T[i] = cJSON_GetArrayItem((cJSON *)pt, i)->valuedouble;
+			p->pde_w = pf_json_num((cJSON *)po, "pde_w", 1.0);
+			p->flux_gain = pf_json_num((cJSON *)po, "flux_gain", 1.0);
+			p->pde_init = true;
+			p->pde_last_t = now;
+		}
+	}
+	const cJSON *ha = cJSON_GetObjectItem((cJSON *)po, "hist");
+	if (cJSON_IsArray(ha)) {
+		p->hist_len = 0;
+		p->hist_head = 0;
+		const cJSON *it;
+		cJSON_ArrayForEach(it, ha) {
+			if (!cJSON_IsNumber(it)) continue;
+			p->hist[p->hist_head] = it->valuedouble;
+			p->hist_head = (p->hist_head + 1) % PF_ETA_SAMPLES;
+			if (p->hist_len < PF_ETA_SAMPLES) p->hist_len++;
+		}
+		p->last_sample_t = now;
+	}
+}
+
 void pf_notify_init(pf_notify *n)
 {
 	memset(n, 0, sizeof *n);

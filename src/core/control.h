@@ -133,7 +133,7 @@ typedef struct {
 	char restart_reason[96]; double restart_wall; bool restart_resumed;
 	int recoveries;            /* power-loss/crash recoveries already made during this cook */
 	double auger_rest_until;   /* after the auger cap trips, it stays off until then */
-	double lid_hist_t[20], lid_hist_c[20]; int lid_hist_n, lid_hist_head; double lid_hist_last;
+	double lid_hist_t[40], lid_hist_c[40]; int lid_hist_n, lid_hist_head; double lid_hist_last;
 	double fan_toggle_t, fan_update_t; bool fan_ramping; double ramp_end_t;
 	/* manual */
 	double manual_until[PF_OUT_COUNT];

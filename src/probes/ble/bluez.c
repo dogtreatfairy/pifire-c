@@ -373,7 +373,7 @@ static void passive_step(pf_ble_dev *d, double now)
 	refresh_rssi(d, now, false);
 	uint8_t buf[32];
 	int n = get_mfr_data(d->path, d->spec.manufacturer_id, buf, sizeof buf);
-	if (n < 0) { d->path[0] = 0; d->st = ST_IDLE; atomic_store(&d->connected, false); if (d->spec.on_disconnected) d->spec.on_disconnected(d, d->spec.ctx); LOGI(TAG, "%s went away", d->address); return; }   /* object removed */
+	if (n < 0) { d->path[0] = 0; d->st = ST_IDLE; d->next_action = now + 1; atomic_store(&d->connected, false); if (d->spec.on_disconnected) d->spec.on_disconnected(d, d->spec.ctx); LOGI(TAG, "%s went away", d->address); return; }   /* object removed */
 	if (n > 0) {
 		/* Deliver the payload on every poll while BlueZ still holds the device, changed or not. A probe at a
 		 * steady temperature repeats an identical packet, BlueZ then raises no property change, and a
@@ -384,7 +384,7 @@ static void passive_step(pf_ble_dev *d, double now)
 		g_passive_last_signal = now;
 		if (!atomic_exchange(&d->connected, true)) { if (d->spec.on_connected) d->spec.on_connected(d, d->spec.ctx); }
 		if (d->spec.on_value) d->spec.on_value(d, "mfr", buf, (size_t)n, d->spec.ctx);
-	} else if (atomic_load(&d->connected) && now - d->last_seen > 60) {
+	} else if (atomic_load(&d->connected) && now - d->last_seen > 180) {
 		atomic_store(&d->connected, false);
 		if (d->spec.on_disconnected) d->spec.on_disconnected(d, d->spec.ctx);
 	}

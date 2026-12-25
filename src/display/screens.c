@@ -173,7 +173,11 @@ static int main_food(const cJSON *status, const cJSON **food, int max)
 	int na = 0;
 	cJSON_ArrayForEach(p, probes) {
 		if (na >= 16) break;
-		if (!strcmp(pf_json_str((cJSON *)p, "role", ""), "Food") && pf_json_bool((cJSON *)p, "enabled", true) && pf_json_bool((cJSON *)p, "home", true) && !pf_json_bool((cJSON *)p, "companion", false)) all[na++] = p;
+		const char *role = pf_json_str((cJSON *)p, "role", "");
+		if (!strcmp(role, "Primary") || !pf_json_bool((cJSON *)p, "enabled", true)) continue;
+		bool is_amb = strcmp(role, "Food") != 0 || pf_json_bool((cJSON *)p, "companion", false);
+		bool show = is_amb ? pf_json_bool((cJSON *)p, "home", false) : pf_json_bool((cJSON *)p, "home", true);
+		if (show) all[na++] = p;
 	}
 	for (int i = 1; i < na; i++) {
 		const cJSON *k = all[i];

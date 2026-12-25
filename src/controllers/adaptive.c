@@ -321,7 +321,7 @@ static void reset(void *self, const pf_ctrl_in *in)
 	double ff = s->ff_gain * in->u_ff;
 	double p = s->kp * s->last_err;
 	s->inter = 0;
-	if (s->ki != 0 && fabs(s->last_err) <= IBAND_C) {
+	if (s->ki != 0 && (fabs(s->last_err) <= IBAND_C || (in->target_reached && in->u_prev_applied > in->u_min))) {
 		double seed = clampd(in->u_prev_applied - ff - p, -0.15, 0.15);
 		s->inter = seed / s->ki;
 	}
