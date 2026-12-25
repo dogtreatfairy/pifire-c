@@ -145,8 +145,9 @@ function getFoodProbes(status) {
   return probes
     .filter((p) => {
       if (p.enabled === false || p.role === 'Primary') return false;
+      if (typeof p.display === 'boolean') return p.display;
       const isAmb = p.role !== 'Food' || !!p.companion;
-      return isAmb ? p.home === true : p.home !== false;
+      return isAmb ? false : p.home !== false;
     })
     .sort((a, b) => String(a.name || a.label || '').localeCompare(String(b.name || b.label || ''), undefined, { numeric: true, sensitivity: 'base' }))
     .slice(0, 3);

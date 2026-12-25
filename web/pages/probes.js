@@ -94,7 +94,13 @@ export async function renderProbes(view, opts = {}) {
      that type. The destructive action is a row of its own, in red, away from the pair that commits.
      It was a stack of ten unlabelled rows with Remove, Cancel and Save crammed on one line. */
   const editProbe = (p, isNew = false) => pushScreen((close) => {
-    const draft = { ...p };
+    const isFoodDef = (p.type || 'Food') === 'Food' && !/ambient/i.test(p.port || '');
+    const draft = {
+      ...p,
+      show_on_probes: p.show_on_probes !== false,
+      show_on_home: typeof p.show_on_home === 'boolean' ? p.show_on_home : isFoodDef,
+      show_on_display: typeof p.show_on_display === 'boolean' ? p.show_on_display : (isFoodDef ? p.show_on_home !== false : false),
+    };
     const live = () => PF.status?.probes?.find((x) => x.label === p.label);
     const f = (label, input, help) => el('div', { class: 'field inline' },
       el('div', {}, el('label', {}, label), help ? el('div', { class: 'help' }, help) : null), input);
@@ -134,7 +140,9 @@ export async function renderProbes(view, opts = {}) {
 
         el('h2', {}, 'Visibility'),
         tog('Enabled', 'enabled'),
-        tog('Show on Home', 'show_on_home', 'Home screen and the grill display'),
+        tog('Show on Probes Screen', 'show_on_probes', 'Display on the Probes tab'),
+        tog('Show on Home Screen', 'show_on_home', 'Display on the Home dashboard'),
+        tog('Show on Grill Screen', 'show_on_display', 'Display on the physical & emulated grill screen'),
         auxOnly,
 
         ),
@@ -252,7 +260,7 @@ export async function renderProbes(view, opts = {}) {
       const name = ambient ? `${lastMeat || nextBt()} Ambient` : (lastMeat = nextBt());
       /* The ambient sensor inside a food probe reads air, so it is Aux from the moment it is
          added, and never appears in a list of things that can be brought to a temperature. */
-      map.probe_info.push({ type: ambient ? 'Aux' : 'Food', label: `${dev.device}${i + 1}`, name, profile: 'TWPS00', device: dev.device, port, enabled: true, show_on_home: !ambient && i < 3 });
+      map.probe_info.push({ type: ambient ? 'Aux' : 'Food', label: `${dev.device}${i + 1}`, name, profile: 'TWPS00', device: dev.device, port, enabled: true, show_on_probes: true, show_on_home: !ambient && i < 3, show_on_display: !ambient && i < 3 });
     });
     await save();
   };
@@ -270,8 +278,8 @@ export async function renderProbes(view, opts = {}) {
     updaters = [];
     table.innerHTML = '';
     const GROUPS = [['Primary', 'Pit'], ['Food', 'Food'], ['Aux', 'Aux & Ambient']];
-    const hidden = map.probe_info.filter((p) => p.show_on_home === false);
-    const shown = setup ? map.probe_info : map.probe_info.filter((p) => p.show_on_home !== false);
+    const hidden = map.probe_info.filter((p) => p.show_on_probes === false);
+    const shown = setup ? map.probe_info : map.probe_info.filter((p) => p.show_on_probes !== false);
 
     if (setup) {
       for (const [role, heading] of GROUPS) {

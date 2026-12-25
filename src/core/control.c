@@ -3141,7 +3141,7 @@ char *pf_control_resume_json(const pf_control *c, double now)
 		if (p->rest_insulated) cJSON_AddBoolToObject(po, "rest_insulated", true);
 		cJSON_AddNumberToObject(po, "limit_high_c", p->limit_high_c);
 		cJSON_AddNumberToObject(po, "limit_low_c", p->limit_low_c);
-		pf_notify_probe_save_state(p, po);
+		pf_notify_probe_save_state(p, po, now);
 		cJSON_AddItemToArray(pr, po);
 	}
 	if (c->notify.timer.running) {

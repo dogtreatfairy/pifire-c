@@ -346,8 +346,9 @@ double pf_carryover_physics_c(double centre_c, double cook_c, double setpoint_c,
 }
 
 static pf_notify_probe *find_mut(pf_notify *n, const char *label);
+static void load_steps(pf_notify_probe *p, pf_units units);
 
-void pf_notify_probe_save_state(const pf_notify_probe *p, cJSON *po)
+void pf_notify_probe_save_state(const pf_notify_probe *p, cJSON *po, double now)
 {
 	if (!p || !po) return;
 	if (p->eta_s >= 0) cJSON_AddNumberToObject(po, "eta_s", p->eta_s);
@@ -361,6 +362,16 @@ void pf_notify_probe_save_state(const pf_notify_probe *p, cJSON *po)
 		cJSON_AddNumberToObject(po, "flux_gain", p->flux_gain);
 		cJSON *pt = cJSON_AddArrayToObject(po, "pde_T");
 		for (int i = 0; i < 8; i++) cJSON_AddItemToArray(pt, cJSON_CreateNumber(p->pde_T[i]));
+	}
+	if (p->nsteps > 0) {
+		cJSON *sa = cJSON_AddArrayToObject(po, "steps_state");
+		for (int k = 0; k < p->nsteps && k < PF_MAX_STEPS; k++) {
+			cJSON *so = cJSON_CreateObject();
+			cJSON_AddBoolToObject(so, "fired", p->steps[k].fired);
+			double el = p->steps[k].started_t > 0 ? fmax(0.0, now - p->steps[k].started_t) : 0.0;
+			cJSON_AddNumberToObject(so, "elapsed_s", el);
+			cJSON_AddItemToArray(sa, so);
+		}
 	}
 	if (p->hist_len > 0) {
 		int take = p->hist_len > 80 ? 80 : p->hist_len;
@@ -396,6 +407,19 @@ void pf_notify_probe_restore_state(pf_notify *n, const char *label, const cJSON 
 			p->flux_gain = pf_json_num((cJSON *)po, "flux_gain", 1.0);
 			p->pde_init = true;
 			p->pde_last_t = now;
+		}
+	}
+	const cJSON *sa = cJSON_GetObjectItem((cJSON *)po, "steps_state");
+	if (cJSON_IsArray(sa)) {
+		load_steps(p, pf_settings_units());
+		int k = 0;
+		const cJSON *so;
+		cJSON_ArrayForEach(so, sa) {
+			if (k >= p->nsteps) break;
+			p->steps[k].fired = pf_json_bool((cJSON *)so, "fired", false);
+			double el = pf_json_num((cJSON *)so, "elapsed_s", 0);
+			p->steps[k].started_t = el > 0 ? now - el : 0;
+			k++;
 		}
 	}
 	const cJSON *ha = cJSON_GetObjectItem((cJSON *)po, "hist");
@@ -1310,6 +1334,12 @@ static void recalc_eta(pf_notify_probe *p, double cook_c, double sear_fac, doubl
 	if (e < 0) { p->eta_s = -1; return; }
 	double prev = p->eta_s > 0 ? p->eta_s - ETA_RECALC_S : -1;
 	p->eta_s = prev > 0 ? 0.6 * e + 0.4 * prev : e;
+	/* Never show a next-step countdown that falls after the meat will already reach its final target. */
+	if (p->eta_s > 0 && p->eta_step_s > p->eta_s) {
+		p->eta_step_s = -1;
+		p->next_step[0] = 0;
+		p->next_step_temp_c = 0;
+	}
 }
 
 /* ---- evaluation ---- */

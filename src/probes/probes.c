@@ -173,7 +173,9 @@ int pf_probes_init(void)
 		const char *type = pf_json_str(pi, "type", "Food");
 		r->role = !strcasecmp(type, "Primary") ? PF_PROBE_PRIMARY : !strcasecmp(type, "Aux") ? PF_PROBE_AUX : PF_PROBE_FOOD;
 		r->enabled = pf_json_bool(pi, "enabled", true);
-		r->home = pf_json_bool(pi, "show_on_home", true);
+		bool is_food = r->role == PF_PROBE_FOOD && !strcasestr(r->port, "Ambient");
+		r->home = pf_json_bool(pi, "show_on_home", is_food);
+		r->display = pf_json_bool(pi, "show_on_display", is_food ? r->home : false);
 		/* The explicit flag only. Whether an Aux probe named "ambient" is the ambient REFERENCE --
 		 * the outdoor temperature the feed-forward and the cold start are judged against -- cannot
 		 * be decided here, because the ambient sensor built into a Bluetooth food probe is also

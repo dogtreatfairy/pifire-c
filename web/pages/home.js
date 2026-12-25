@@ -435,25 +435,31 @@ function orderProbes(food) {
   return [...food].sort((a, b) => natCmp(a.name, b.name) || natCmp(a.label, b.label));
 }
 
-function renderProbeGrid(grid, cards, s, showBatPhase = false) {
-  const food = orderProbes(s.probes.filter((p) => {
-    if (!p.enabled || p.role === 'Primary') return false;
-    const isAmb = p.role !== 'Food' || !!p.companion;
-    return isAmb ? p.home === true : p.home !== false;
-  }));
+function renderProbeList(grid, cards, probes, showBatPhase = false) {
+  const ordered = orderProbes(probes);
   const seen = new Set();
-  for (const p of food) {
+  for (const p of ordered) {
     let c = cards.get(p.label);
     if (!c) { c = probeCard(p.label); cards.set(p.label, c); }
     updateProbeCard(c, p, showBatPhase);
     seen.add(p.label);
   }
   for (const [label, c] of cards) if (!seen.has(label)) { c.root.remove(); cards.delete(label); }
-  const want = food.map((p) => cards.get(p.label).root);
+  const want = ordered.map((p) => cards.get(p.label).root);
   if (want.length !== grid.children.length || want.some((n, i) => grid.children[i] !== n)) grid.replaceChildren(...want);
-  const cols = food.length === 1 ? 'cols-1' : (food.length === 3 || food.length >= 5) ? 'cols-3' : '';
+  const cols = ordered.length === 1 ? 'cols-1' : (ordered.length === 3 || ordered.length >= 5) ? 'cols-3' : '';
   grid.className = `cg-probe-grid ${cols}`.trim();
-  grid.hidden = !food.length;
+  grid.hidden = !ordered.length;
+}
+
+function renderProbeGrid(grid, cards, s, showBatPhase = false) {
+  const food = s.probes.filter((p) => p.enabled && p.role === 'Food' && !p.companion && p.home !== false);
+  renderProbeList(grid, cards, food, showBatPhase);
+}
+
+function renderAmbientGrid(grid, cards, s, showBatPhase = false) {
+  const amb = s.probes.filter((p) => p.enabled && p.role !== 'Primary' && (p.role !== 'Food' || !!p.companion) && p.home === true);
+  renderProbeList(grid, cards, amb, showBatPhase);
 }
 
 function drawPitSparkline(svgBox, pts, setpoint, curTemp) {
@@ -882,11 +888,14 @@ export function renderHome(view) {
   const manualBox = el('div', { class: 'cg-manual-box', hidden: true });
   const statusStrip = el('div', { class: 'cg-status-strip', hidden: true });
 
-  // Probes Grid
+  // Probes Grid: two separate groups on Home — Food Probes and Ambient Probes
   const probesHdr = el('div', { class: 'cg-sec-hdr' }, el('span', {}, 'Food Probes'), el('a', { href: '#/probes' }, 'Manage'));
   const probeGrid = el('div', { class: 'cg-probe-grid' });
-  const probesPanel = el('div', { class: 'cg-probes-panel' }, probesHdr, probeGrid);
+  const ambHdr = el('div', { class: 'cg-sec-hdr', hidden: true }, el('span', {}, 'Ambient Probes'));
+  const ambGrid = el('div', { class: 'cg-probe-grid', hidden: true });
+  const probesPanel = el('div', { class: 'cg-probes-panel' }, probesHdr, probeGrid, ambHdr, ambGrid);
   const cards = new Map();
+  const ambCards = new Map();
 
   // Pinned Bottom Action Dock (shared sliding mode bar)
   const modeDock = createModeDock();
@@ -1272,10 +1281,12 @@ export function renderHome(view) {
       statusStrip.hidden = true;
     }
 
-    // Food Probes Grid
+    // Food Probes & Ambient Probes Grids (separate sections on Home)
     renderProbeGrid(probeGrid, cards, s, showBatPhase);
+    renderAmbientGrid(ambGrid, ambCards, s, showBatPhase);
     probesHdr.hidden = probeGrid.hidden;
-    probesPanel.hidden = probeGrid.hidden;
+    ambHdr.hidden = ambGrid.hidden;
+    probesPanel.hidden = probeGrid.hidden && ambGrid.hidden;
 
     // Pinned Bottom Mode Control Bar with instant optimistic thumb glide + cross-family shift-left
     modeDock.update(s);

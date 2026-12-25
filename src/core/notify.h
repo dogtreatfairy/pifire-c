@@ -107,8 +107,8 @@ typedef struct {
 	double pit_temp_c;      /* live primary chamber reading (C), NAN when unavailable */
 } pf_notify;
 
-/* Persist & restore per-probe ETA slope history and PDE thermal observer across software restarts. */
-void pf_notify_probe_save_state(const pf_notify_probe *p, cJSON *po);
+/* Persist & restore per-probe ETA slope history, cook step progress, and PDE thermal observer across software restarts. */
+void pf_notify_probe_save_state(const pf_notify_probe *p, cJSON *po, double now);
 void pf_notify_probe_restore_state(pf_notify *n, const char *label, const cJSON *po, double now);
 void pf_notify_init(pf_notify *n);
 /* Keep probe entries aligned with the current sensor snapshot (by label). */

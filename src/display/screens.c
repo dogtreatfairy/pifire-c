@@ -176,8 +176,8 @@ static int main_food(const cJSON *status, const cJSON **food, int max)
 		const char *role = pf_json_str((cJSON *)p, "role", "");
 		if (!strcmp(role, "Primary") || !pf_json_bool((cJSON *)p, "enabled", true)) continue;
 		bool is_amb = strcmp(role, "Food") != 0 || pf_json_bool((cJSON *)p, "companion", false);
-		bool show = is_amb ? pf_json_bool((cJSON *)p, "home", false) : pf_json_bool((cJSON *)p, "home", true);
-		if (show) all[na++] = p;
+		bool def_disp = is_amb ? false : pf_json_bool((cJSON *)p, "home", true);
+		if (pf_json_bool((cJSON *)p, "display", def_disp)) all[na++] = p;
 	}
 	for (int i = 1; i < na; i++) {
 		const cJSON *k = all[i];
