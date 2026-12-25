@@ -1269,7 +1269,9 @@ void pf_rules_tick(const cJSON *status, double now)
 			if (!st) continue;
 			if (!ok) {
 				st->held_since = 0;
-				st->armed = true;
+				/* Rules with rearm_on_setpoint / rearm_on_mode stay disarmed until a new setpoint or
+				 * mode is selected (or cooking stops), so brief pit dips never re-fire "At Temperature". */
+				if (!rearm_sp && !rearm_mode) st->armed = true;
 				/* The condition is false again, so the thing it was reporting is over. Saying so
 				 * is the whole difference between a notification system and a pile of receipts:
 				 * a probe that has been plugged back in should not still be reported missing, and

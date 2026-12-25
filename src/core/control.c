@@ -1192,6 +1192,7 @@ static void recipe_begin_step(pf_control *c, double now)
 	c->recipe.wants_prompt = tree_mentions(c->recipe.ends, "prompt")
 	                         || tree_mentions(c->recipe.ends, "lid")
 	                         || tree_mentions(c->recipe.ends, "probe_heat");
+	double prev_sp_c = c->setpoint_c;
 	if (s->setpoint_c > 0) c->setpoint_c = s->setpoint_c;
 	c->s_plus = s->s_plus;
 	LOGI(TAG, "recipe '%s' step %d/%d: %s", c->recipe.r.name, c->recipe.step + 1, c->recipe.r.nsteps, pf_mode_name(s->mode));
@@ -1217,7 +1218,7 @@ static void recipe_begin_step(pf_control *c, double now)
 		if (c->mode == PF_MODE_STOP || c->mode == PF_MODE_MONITOR || c->mode == PF_MODE_MANUAL || c->mode == PF_MODE_PRIME || c->mode == PF_MODE_SHUTDOWN) { c->next_mode = s->mode; enter_mode(c, PF_MODE_STARTUP, now); }
 		else if (c->mode == PF_MODE_STARTUP || c->mode == PF_MODE_REIGNITE) c->next_mode = s->mode; /* startup finishes into it */
 		else if (c->mode != s->mode) enter_mode(c, s->mode, now);
-		else if (s->mode == PF_MODE_HOLD) { c->target_reached = false; c->ctrl_reset_needed = true; }
+		else if (s->mode == PF_MODE_HOLD && fabs(c->setpoint_c - prev_sp_c) > 0.25) { c->target_reached = false; c->ctrl_reset_needed = true; }
 		break;
 	case PF_MODE_SHUTDOWN: enter_mode(c, PF_MODE_SHUTDOWN, now); break;
 	case PF_MODE_STOP: enter_mode(c, PF_MODE_STOP, now); break;
