@@ -2105,11 +2105,13 @@ function stepsToBlocks(steps) {
     const mode = s.mode === 'Smoke' ? 'Smoke' : 'Hold';
     const sp = mode === 'Hold' ? (s.setpoint || (PF.units === 'C' ? 110 : 225)) : 0;
     const spPlus = !!s.s_plus;
-    const sameMode = prev && prev.mode === mode && prev.setpoint === sp && prev.s_plus === spPlus;
+    const isWaitTempStep = mode === 'Hold' && !!s.wait_temp;
+    const sameMode = prev && prev.mode === mode && prev.setpoint === sp && prev.s_plus === spPlus && !isWaitTempStep;
     if (!sameMode) {
-      blocks.push({ block: 'mode', mode, setpoint: sp, s_plus: spPlus, message: '' });
+      blocks.push({ block: 'mode', mode, setpoint: sp, s_plus: spPlus, wait_temp: isWaitTempStep, message: '' });
       prev = { mode, setpoint: sp, s_plus: spPlus };
     }
+    if (isWaitTempStep) continue;
     const hasEnds = s.ends && (s.ends.trait || (Array.isArray(s.ends.conditions) && s.ends.conditions.length > 0));
     if (hasEnds) {
       blocks.push({
@@ -2170,7 +2172,19 @@ function blocksToSteps(blocks) {
         out.push(st);
       } else {
         cur = { mode: b.mode === 'Smoke' ? 'Smoke' : 'Hold', setpoint: b.mode === 'Hold' ? (b.setpoint || 0) : 0, s_plus: !!b.s_plus };
-        pendingMode = cur;
+        if (cur.mode === 'Hold' && b.wait_temp) {
+          out.push({
+            mode: 'Hold',
+            setpoint: cur.setpoint,
+            s_plus: cur.s_plus,
+            wait_temp: true,
+            ends: { op: 'all', conditions: [{ trait: 'pit_within', op: '<=', value: PF.units === 'C' ? 5 : 10 }] },
+            message: '',
+          });
+          pendingMode = null;
+        } else {
+          pendingMode = cur;
+        }
       }
     } else if (b.block === 'cond') {
       const m = pendingMode || cur;
@@ -2287,7 +2301,8 @@ function recipeEditor(rec0, isNew) {
       if (b.block === 'mode') {
         if (b.mode === 'Shutdown') return { icon: 'flag-checkered', pill: 'Mode', main: 'Finish', sub: b.message || 'Shut down grill' };
         const main = b.mode === 'Hold' ? `Hold ${b.setpoint || 0}${degUnit()}` : 'Smoke';
-        return { icon: b.mode === 'Smoke' ? 'cloud' : 'crosshair', pill: 'Mode', main, sub: b.s_plus ? 'Set grill mode · Smoke+' : 'Set grill mode' };
+        const advLbl = b.mode === 'Hold' ? (b.wait_temp ? 'Wait for setpoint' : 'Advance immediately') : 'Set grill mode';
+        return { icon: b.mode === 'Smoke' ? 'cloud' : 'crosshair', pill: 'Mode', main, sub: b.s_plus ? `${advLbl} · Smoke+` : advLbl };
       }
       if (b.block === 'cond') {
         return { icon: condIconName(b.node), pill: condPill(b.node), main: condTitleText(b.node), sub: b.message ? `"${b.message}"` : '' };
@@ -2482,6 +2497,16 @@ function recipeEditor(rec0, isNew) {
                 onclick: () => { b.setpoint = v; spInput.value = String(v); syncChips(); changed(); },
               }, String(v))));
             inner.append(field(`Pit Setpoint (${degUnit()})`, el('div', { style: 'display:flex;flex-direction:column;gap:8px' }, spInput, chips)));
+            inner.append(field('Step Advance', segmented([
+              ['immediate', 'Immediate'],
+              ['reached', 'Wait for Temp'],
+            ], b.wait_temp ? 'reached' : 'immediate', (v) => {
+              b.wait_temp = v === 'reached';
+              changed();
+              drawInner();
+            }), b.wait_temp
+              ? 'Waits until the pit reaches the selected Hold temperature before advancing.'
+              : 'Sets the Hold temperature and advances immediately to the next step.'));
           }
           if (b.mode === 'Hold' || b.mode === 'Smoke') {
             inner.append(el('label', { class: 'toggle' },

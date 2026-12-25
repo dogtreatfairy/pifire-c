@@ -6456,9 +6456,15 @@ body.ha-is-dragging {
   .cg-home:has(.cg-status-strip.is-recipe) .cg-phase-foot {
     padding-top: 6px;
   }
-  .cg-home:has(.cg-status-strip.is-recipe) .cg-pcard {
-    min-height: 82px;
-    padding: 7px 9px;
+  .cg-home .cg-probes-panel {
+    flex: none;
+  }
+  .cg-home .cg-probe-grid {
+    flex: none;
+  }
+  .cg-home .cg-pcard {
+    min-height: 112px;
+    padding: 11px 12px 10px;
   }
   .cg-home:has(.cg-manual-box:not([hidden])) {
     padding-bottom: calc(186px + env(safe-area-inset-bottom));

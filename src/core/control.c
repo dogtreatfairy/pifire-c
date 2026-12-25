@@ -941,7 +941,7 @@ static food_stats food_numbers(pf_control *c)
 	int n = 0, targeted = 0, reached = 0;
 	for (int i = 0; i < c->sensors.n; i++) {
 		const pf_probe_reading *p = &c->sensors.p[i];
-		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use) continue;
+		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || p->is_companion) continue;
 		/* battery and time-to-target are about the probe, not its reading, and count even while
 		 * a reading is briefly missing */
 		if (p->wireless && p->battery >= 0 && (isnan(f.battery) || p->battery < f.battery)) f.battery = p->battery;
@@ -1116,7 +1116,7 @@ static double tree_eta_impl(pf_control *c, const cJSON *node, double now, bool c
 		double best = -1;
 		for (int i = 0; i < c->sensors.n; i++) {
 			const pf_probe_reading *p = &c->sensors.p[i];
-			if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use) continue;
+			if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || p->is_companion) continue;
 			const pf_notify_probe *np = pf_notify_find(&c->notify, p->label);
 			if (!np || !(np->target_c > 0)) continue;
 			double e = np->reached ? 0.0 : np->eta_s;
@@ -1146,7 +1146,7 @@ static double tree_eta_impl(pf_control *c, const cJSON *node, double now, bool c
 	double best = -1;
 	for (int i = 0; i < c->sensors.n; i++) {
 		const pf_probe_reading *p = &c->sensors.p[i];
-		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || !p->valid) continue;
+		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || !p->valid || p->is_companion) continue;
 		double e = pf_notify_probe_eta_to(&c->notify, p->label, target_c);
 		if (e < 0) continue;
 		/* the coolest probe decides when all of them have to be there; otherwise the first one */

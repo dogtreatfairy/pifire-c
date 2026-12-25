@@ -1210,9 +1210,9 @@ export function renderHome(view) {
       if (rc.waiting) {
         subParts.push(rc.needs_lid ? 'Open lid to continue' : (rc.message || 'Ready to proceed to next step'));
       } else {
-        if (rc.step_mode) subParts.push(rc.step_mode);
+        if (rc.step_mode) subParts.push(rc.step_mode === 'Hold' && s.setpoint > 0 ? `Hold ${fmtTemp(s.setpoint)}${u}` : rc.step_mode);
         if (rc.remaining_s > 0) subParts.push(`${fmtDur(rc.remaining_s)} left`);
-        if (rc.message) subParts.push(rc.message);
+        else if (rc.step_mode === 'Hold' && rc.at_temp === false) subParts.push('Heating to setpoint');
       }
       const backBtn = el('button', {
         type: 'button', class: 'cg-rc-btn', disabled: stepIx === 0,
