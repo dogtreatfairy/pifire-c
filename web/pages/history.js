@@ -47,8 +47,9 @@ export function renderHistory(view) {
 
   const toolbar = el('div', { class: 'cg-hist-toolbar' });
   const filterBar = el('div', { class: 'cg-chart-filters', role: 'group', 'aria-label': 'Tracked probes' });
+  const scrubBar = el('div', { class: 'cg-chart-scrub' }, el('span', { class: 'muted' }, 'Tap or drag chart to inspect values'));
   const chartWrap = el('div', { class: 'cg-chart-wrap' });
-  const chartCard = el('div', { class: 'cg-chart-card' }, filterBar, chartWrap);
+  const chartCard = el('div', { class: 'cg-chart-card' }, filterBar, scrubBar, chartWrap);
   const hiddenProbes = new Set();
   const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
   const predStrip = el('div', { class: 'cg-pred-strip' });
@@ -557,13 +558,87 @@ export function renderHistory(view) {
       },
     };
 
+    const paintScrub = (idx) => {
+      if (idx == null || idx < 0 || idx >= t.length) {
+        scrubBar.replaceChildren(el('span', { class: 'muted' }, 'Tap or drag chart to inspect values'));
+        return;
+      }
+      const ts = t[idx];
+      const u = degUnit();
+      const dtStr = new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+      const mVal = idx < modes.length ? modes[idx] : 0;
+      const mMeta = MODE_META[mVal];
+      const items = [
+        el('span', { class: 'cg-sc-time' }, dtStr),
+        mMeta ? el('span', { class: 'cg-sc-mode', style: `--sc-col:${mMeta.color}` }, mMeta.label) : null,
+      ];
+      // Show temperatures for every currently selected (visible) probe at this timestamp
+      for (const it of filterItems) {
+        if (it.key === '__setpoint__' || hiddenProbes.has(it.key)) continue;
+        const idxs = seriesByKey.get(it.key) || [];
+        // Primary temperature series is always index 0; if null (future), check prediction series
+        let val = data[idxs[0]]?.[idx];
+        let isPred = false;
+        if (val == null && idxs.length > 1) {
+          for (let k = 1; k < idxs.length; k++) {
+            const sLab = series[idxs[k]]?.label || '';
+            if (sLab.endsWith(' pred') && data[idxs[k]]?.[idx] != null) {
+              val = data[idxs[k]][idx];
+              isPred = true;
+              break;
+            }
+          }
+        }
+        items.push(el('span', { class: 'cg-sc-item' },
+          el('i', { class: 'cg-sc-dot', style: `background:${it.color}` }),
+          el('span', { class: 'cg-sc-lbl' }, it.name),
+          el('strong', {}, val == null ? '—' : `${isPred ? '~' : ''}${Math.round(val)}${u}`)));
+      }
+      // Show setpoint whenever Hold mode is engaged at this timestamp (or setpoint is present)
+      const spVal = sp[idx];
+      if (spVal != null && spVal > 0 && (mVal === 6 || mVal === 0 || !modes.length)) {
+        items.push(el('span', { class: 'cg-sc-item sp' },
+          el('i', { class: 'cg-sc-dot dash' }),
+          el('span', { class: 'cg-sc-lbl' }, 'Set'),
+          el('strong', {}, `${Math.round(spVal)}${u}`)));
+      }
+      scrubBar.replaceChildren(...items.filter(Boolean));
+    };
+    paintScrub(null);
+
+    let lastScrubIdx = null;
+    const scrubPlugin = {
+      hooks: {
+        setCursor: [(u) => {
+          const idx = u.cursor?.idx;
+          if (idx === lastScrubIdx) return;
+          lastScrubIdx = idx;
+          paintScrub(idx);
+        }],
+        ready: [(u) => {
+          const over = u.over;
+          if (!over) return;
+          const setTouch = (ev) => {
+            const touch = ev.touches?.[0];
+            if (!touch) return;
+            const rect = over.getBoundingClientRect();
+            const left = Math.max(0, Math.min(rect.width, touch.clientX - rect.left));
+            const top = Math.max(0, Math.min(rect.height, touch.clientY - rect.top));
+            u.setCursor({ left, top });
+          };
+          over.addEventListener('touchstart', setTouch, { passive: true });
+          over.addEventListener('touchmove', (ev) => { setTouch(ev); }, { passive: true });
+        }],
+      },
+    };
+
     const availH = Math.max(180, (chartWrap.clientHeight || 260) - 8);
     const opts = {
       width: chartWrap.clientWidth || 340,
       height: availH,
       series,
-      plugins: [predPlugin],
-      cursor: { drag: { x: true, y: false } },
+      plugins: [predPlugin, scrubPlugin],
+      cursor: { drag: { x: true, y: false }, focus: { prox: 30 } },
       axes: [
         { stroke: '#8F8882', grid: { stroke: 'rgba(255,255,255,0.06)' }, values: (u, vals) => vals.map((v) => new Date(v * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) },
         { stroke: '#8F8882', grid: { stroke: 'rgba(255,255,255,0.06)' }, size: 42, values: (u, vals) => vals.map((v) => `${v}°`) },

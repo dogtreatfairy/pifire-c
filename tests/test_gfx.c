@@ -607,6 +607,32 @@ static void test_probes_stay_in_natural_order(void)
 	cJSON_Delete(st);
 }
 
+static void test_pit_osc_and_vertical_centering(void)
+{
+	pf_gfx g;
+	TEST_ASSERT_EQUAL_INT(0, pf_gfx_init(&g, 320, 240));
+	pf_gfx_set_theme(&g, "dark");
+	cJSON *st = cJSON_Parse(status_json);
+	TEST_ASSERT_NOT_NULL(st);
+	cJSON *osc = cJSON_AddObjectToObject(st, "pit_osc");
+	cJSON_AddBoolToObject(osc, "valid", true);
+	cJSON_AddNumberToObject(osc, "plus", 4);
+	cJSON_AddNumberToObject(osc, "minus", 3);
+	cJSON_AddNumberToObject(osc, "cycles", 5);
+	pf_ui_state ui = { 0 };
+	render_to(&g, st, &ui, "pit_osc");
+	/* Verify white pixels appear in top-left (-3) and top-right (+4) of pit box (0..211, 32..152) */
+	int tl = 0, tr = 0;
+	for (int y = 34; y < 54; y++) {
+		for (int x = 4; x < 48; x++) if (g.px[y * g.w + x] == g.th.text) tl++;
+		for (int x = 164; x < 210; x++) if (g.px[y * g.w + x] == g.th.text) tr++;
+	}
+	TEST_ASSERT_TRUE_MESSAGE(tl > 10, "expected white -deg text in top-left of pit box");
+	TEST_ASSERT_TRUE_MESSAGE(tr > 10, "expected white +deg text in top-right of pit box");
+	cJSON_Delete(st);
+	pf_gfx_free(&g);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -622,5 +648,6 @@ int main(void)
 	RUN_TEST(test_the_flash_and_the_recipe_banner);
 	RUN_TEST(test_the_splash);
 	RUN_TEST(test_probes_stay_in_natural_order);
+	RUN_TEST(test_pit_osc_and_vertical_centering);
 	return UNITY_END();
 }

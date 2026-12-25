@@ -50,6 +50,7 @@ typedef struct {
 	 * one -- which after a tuning run is the one moment it is most certainly wrong. */
 	pf_ctrl_tuning tuning;
 	double ambient_c;
+	struct { bool valid; double plus_c, minus_c; int cycles; } pit_osc;
 	int reignite_retries_left;
 	pf_sensors sensors;
 	struct {

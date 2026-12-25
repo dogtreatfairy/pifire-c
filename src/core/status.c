@@ -140,6 +140,14 @@ cJSON *pf_status_to_json(const pf_status *s, pf_units units)
 	if (s->hopper_eta_s >= 0) cJSON_AddNumberToObject(o, "hopper_eta_s", round(s->hopper_eta_s));
 	else cJSON_AddNullToObject(o, "hopper_eta_s");
 	add_num_or_null(o, "ambient", r1(conv(s->ambient_c, units)));
+	if (s->pit_osc.valid) {
+		cJSON *osc = cJSON_AddObjectToObject(o, "pit_osc");
+		cJSON_AddBoolToObject(osc, "valid", true);
+		double scale = (units == PF_UNITS_F) ? (9.0 / 5.0) : 1.0;
+		cJSON_AddNumberToObject(osc, "plus", r1(s->pit_osc.plus_c * scale));
+		cJSON_AddNumberToObject(osc, "minus", r1(s->pit_osc.minus_c * scale));
+		cJSON_AddNumberToObject(osc, "cycles", s->pit_osc.cycles);
+	}
 
 	cJSON *out = cJSON_AddObjectToObject(o, "outputs");
 	for (int i = 0; i < PF_OUT_COUNT; i++) cJSON_AddBoolToObject(out, pf_output_name((pf_output)i), (s->outputs >> i) & 1);

@@ -841,7 +841,8 @@ static void draw_datablock(pf_gfx *g, const cJSON *s, const cJSON *primary, cons
 	}
 }
 
-static void draw_pit(pf_gfx *g, const cJSON *primary, const char *units, const char *mode, int cx, int y, int big, int maxw, bool focused)
+static void draw_pit(pf_gfx *g, const cJSON *s, const cJSON *primary, const char *units, const char *mode,
+                     int box_x, int box_y, int box_w, int box_h, int big, bool focused)
 {
 	(void)units;
 	bool stopped = !strcmp(mode, "Stop");
@@ -850,8 +851,38 @@ static void draw_pit(pf_gfx *g, const cJSON *primary, const char *units, const c
 	fmt_temp(v, sizeof v, valid ? cJSON_GetObjectItem((cJSON *)primary, "temp") : NULL);
 	if (stopped) { snprintf(v, sizeof v, "0"); valid = false; }
 	uint16_t c = focused ? sel_ink(g) : valid ? g->th.text : g->th.muted;
-	while (big > 40 && pf_gfx_number_width(B, big, v) > maxw) big -= 2;   /* shrink to fit */
-	pf_gfx_text_center(g, B, big, cx, y, v, c);
+
+	const cJSON *osc = (!strcmp(mode, "Hold") && s) ? cJSON_GetObjectItem((cJSON *)s, "pit_osc") : NULL;
+	bool show_osc = osc && cJSON_IsTrue(cJSON_GetObjectItem((cJSON *)osc, "valid"));
+	int osc_px = 18;
+	int osc_top = 0, osc_vh = 0;
+	if (show_osc) pf_gfx_text_vbounds(B, osc_px, "+0", &osc_top, &osc_vh);
+
+	int maxw = box_w - 12;
+	int max_vh = show_osc ? (box_h - 2 * (osc_vh + 6)) : (box_h - 10);
+	if (max_vh < 32) max_vh = 32;
+	int top_off = 0, vis_h = 0;
+	while (big > 40) {
+		pf_gfx_text_vbounds(B, big, v, &top_off, &vis_h);
+		if (pf_gfx_number_width(B, big, v) <= maxw && vis_h <= max_vh) break;
+		big -= 2;
+	}
+	pf_gfx_text_vbounds(B, big, v, &top_off, &vis_h);
+	int y = box_y + (box_h - vis_h) / 2 - top_off;
+	pf_gfx_text_center(g, B, big, box_x + box_w / 2, y, v, c);
+
+	if (show_osc) {
+		double pval = pf_json_num((cJSON *)osc, "plus", 0);
+		double mval = pf_json_num((cJSON *)osc, "minus", 0);
+		if (pval < 0) pval = 0;
+		if (mval < 0) mval = 0;
+		char mstr[16], pstr[16];
+		snprintf(mstr, sizeof mstr, "-%.0f", mval);
+		snprintf(pstr, sizeof pstr, "+%.0f", pval);
+		int oy = box_y + 4 - osc_top;
+		pf_gfx_text(g, B, osc_px, box_x + 6, oy, mstr, g->th.text);
+		pf_gfx_text_right(g, B, osc_px, box_x + box_w - 6, oy, pstr, g->th.text);
+	}
 }
 
 /* food probe card: name + Bluetooth signal, big temperature, target and time-to-target.
@@ -1080,16 +1111,10 @@ static void render_main(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 	if (landscape) {
 		pf_gfx_rect(g, x2, mid_top, 1, mid_h, g->th.line);
 		draw_datablock(g, s, primary, mode, units, ui->blink, ui->tick, x2 + 1, mid_top, W - x2 - 1, mid_h, true, DB_FOCUS_NONE);
-		int pit_big = 140;
-		while (pit_big > 60 && pf_gfx_line_height(B, pit_big) > mid_h - 4) pit_big -= 2;
-		int pit_maxw = x2 - 12;
-		int pit_fit = pit_big;
-		while (pit_fit > 40 && pf_gfx_number_width(B, pit_fit, "888") > pit_maxw) pit_fit -= 2;
-		int pit_y = mid_top + (mid_h - pf_gfx_line_height(B, pit_fit)) / 2;
-		draw_pit(g, primary, units, mode, x2 / 2, pit_y, pit_big, pit_maxw, false);
+		draw_pit(g, s, primary, units, mode, 0, mid_top, x2, mid_h, 140, false);
 		if (nf == 0) pf_gfx_text(g, R, 16, 8, top + 22, "No food probes enabled", g->th.muted);
 	} else {
-		draw_pit(g, primary, units, mode, W / 2, mid_top + 8, 128, W - 16, false);
+		draw_pit(g, s, primary, units, mode, 0, mid_top, W, 178 - mid_top, 128, false);
 		draw_datablock(g, s, primary, mode, units, ui->blink, ui->tick, 0, 178, W, top - 179, false, DB_FOCUS_NONE);
 	}
 	/* Squared-off uniform 3-slot probe table along the bottom */
@@ -1408,7 +1433,7 @@ static void render_manual(pf_gfx *g, const cJSON *s, const pf_ui_state *ui)
 	int pit_h = avail - block;
 	int big = pit_h > 58 ? 52 : pit_h - 6;
 	if (big < 26) big = 26;
-	draw_pit(g, primary, pf_json_str((cJSON *)s, "units", "F"), "Monitor", 8, 38, big, W - 16, false);
+	draw_pit(g, NULL, primary, pf_json_str((cJSON *)s, "units", "F"), "Monitor", 0, 38, W, pit_h, big, false);
 
 	int y = H - block - 2;
 	for (int i = 0; i < 3; i++) {

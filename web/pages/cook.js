@@ -1490,11 +1490,25 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
                     el('button', { class: 'btn ghost block', type: 'button', style: 'margin-top:8px', onclick: () => dc() }, 'Cancel')));
                 },
               }, lucide('ellipsis-vertical', 'ic')));
+            const hasT = st.trig !== 'timer';
+            const hasD = st.trig !== 'temp';
+            const setTrig = (tOn, dOn, all = st.trig === 'and') => {
+              if (!tOn && !dOn) { toast('Enable at least one condition'); return; }
+              st.trig = tOn && dOn ? (all ? 'and' : 'or') : tOn ? 'temp' : 'timer';
+              drawBody();
+            };
             const sBody = el('div', { class: 'ha-card-body' },
               el('div', { class: 'field' }, el('label', {}, 'Action'), el('input', { type: 'text', value: st.name, onchange: (e) => { st.name = e.target.value.trim() || 'Step'; sTitleEl.textContent = stepTitle(st); } })),
-              el('div', { class: 'field' }, el('label', {}, 'Trigger'), selectBox([['or', 'Timer OR Internal Temp'], ['and', 'Timer AND Internal Temp'], ['temp', 'Internal Temp'], ['timer', 'Timer']], st.trig, (v) => { st.trig = v; drawBody(); })));
-            if (st.trig !== 'timer') sBody.append(el('div', { class: 'field' }, el('label', {}, `Internal Temperature (${u})`), el('input', { type: 'text', inputmode: 'decimal', value: String(st.temp), onchange: (e) => { st.temp = Math.max(32, Math.round(parseFloat(e.target.value) || st.temp)); sTitleEl.textContent = stepTitle(st); } })));
-            if (st.trig !== 'temp') sBody.append(el('div', { class: 'field' }, el('label', {}, 'Duration (min)'), el('input', { type: 'text', inputmode: 'numeric', value: String(st.mins), onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); } })));
+              el('div', { class: 'field' }, el('label', {}, 'Conditions'),
+                el('div', { class: 'chips' },
+                  el('button', { type: 'button', class: `chip ${hasT ? 'on' : ''}`, onclick: () => setTrig(!hasT, hasD) }, 'Internal Temp'),
+                  el('button', { type: 'button', class: `chip ${hasD ? 'on' : ''}`, onclick: () => setTrig(hasT, !hasD) }, 'Timer'))));
+            if (hasT && hasD) {
+              sBody.append(el('div', { class: 'field' }, el('label', {}, 'Match'),
+                segmented([['or', 'OR (Any)'], ['and', 'AND (All)']], st.trig === 'and' ? 'and' : 'or', (v) => setTrig(true, true, v === 'and'))));
+            }
+            if (hasT) sBody.append(el('div', { class: 'field' }, el('label', {}, `Internal Temperature (${u})`), el('input', { type: 'text', inputmode: 'decimal', value: String(st.temp), onchange: (e) => { st.temp = Math.max(32, Math.round(parseFloat(e.target.value) || st.temp)); sTitleEl.textContent = stepTitle(st); } })));
+            if (hasD) sBody.append(el('div', { class: 'field' }, el('label', {}, 'Duration (min)'), el('input', { type: 'text', inputmode: 'numeric', value: String(st.mins), onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); } })));
             sBody.append(forDurationField(st, 'for_s', () => { sTitleEl.textContent = stepTitle(st); }, { label: 'Hold For' }));
             sDet.append(sHead, sBody);
             seqList.append(sDet);
@@ -1930,7 +1944,12 @@ function parseCondTree(n) {
   }
   if (n.trait === 'prompt') return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
   if (n.trait === 'lid') return { kind: 'lid', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
-  if (n.trait === 'probe_heat') return { kind: 'probe_heat', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400, for_s: fs };
+  if (n.trait === 'probe_heat') return {
+    kind: 'probe_heat',
+    rise: n.value > 0 ? Math.round(n.value) : (isC ? 6 : 10),
+    window_s: n.window_s > 0 ? Math.round(n.window_s) : 30,
+    for_s: fs,
+  };
   if (n.trait === 'all_probes_done') return { kind: 'probe', scope: 'all', metric: 'target', mins: 15, temp: isC ? 52 : 125, for_s: fs };
   if (n.trait === 'any_probe_done') return { kind: 'probe', scope: 'first', metric: 'target', mins: 15, temp: isC ? 52 : 125, for_s: fs };
   if (n.trait === 'pit_temp' && n.op === '>=') return { kind: 'pit', pitMode: 'custom', offset: isC ? 5 : 10, scope: 'all', metric: 'temp', mins: 15, temp: Math.round(n.value || 0), for_s: fs };
@@ -1970,7 +1989,13 @@ function buildCondTree(node, isRoot = true) {
     return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
   }
   if (node.kind === 'probe_heat') {
-    const leaf = { trait: 'probe_heat', op: 'is_on' };
+    const isC = PF.units === 'C';
+    const leaf = {
+      trait: 'probe_heat',
+      op: 'is_on',
+      value: Math.max(1, Math.round(node.rise || (isC ? 6 : 10))),
+      window_s: Math.max(5, Math.min(120, Math.round(node.window_s || 30))),
+    };
     return isRoot ? { op: 'all', conditions: [leaf] } : leaf;
   }
   let leaf = null;
@@ -2007,7 +2032,12 @@ function describeCondTree(node, nested = false) {
   }
   if (node.kind === 'manual') return 'Manual confirmation';
   if (node.kind === 'lid') return 'Lid opened';
-  if (node.kind === 'probe_heat') return 'Probe on heat (+10°F / 30s)';
+  if (node.kind === 'probe_heat') {
+    const isC = PF.units === 'C';
+    const rise = Math.max(1, Math.round(node.rise || (isC ? 6 : 10)));
+    const win = Math.max(5, Math.min(120, Math.round(node.window_s || 30)));
+    return `Probe on heat (+${rise}${u} / ${win}s)`;
+  }
   if (node.kind === 'pit') {
     const pm = node.pitMode || 'custom';
     const off = Math.max(0, Math.round(Math.abs(node.offset ?? (PF.units === 'C' ? 5 : 10))));
@@ -2023,7 +2053,7 @@ function describeCondTree(node, nested = false) {
   if (node.kind === 'probe') {
     const isAll = node.scope === 'all';
     const isAvg = node.scope === 'avg';
-    const who = isAll ? 'All probes' : isAvg ? 'Average probe' : 'Any probe';
+    const who = isAll ? 'All connected food probes' : isAvg ? 'Average food probe' : 'Any connected food probe';
     const verb = isAll ? 'reach' : 'reaches';
     if (node.metric === 'target') return `${who} ${verb} target${hold}`;
     if (node.metric === 'rested') return `${who} ${isAll ? 'rest' : 'rests'} to ${node.temp || 0}${u}${hold}`;
@@ -2038,18 +2068,10 @@ function describeTriggerPills(tr, carry) {
   return { whenPill, thenPill };
 }
 
-const NODE_KINDS = [
-  ['and', 'AND — All conditions match'],
-  ['or', 'OR — Any condition matches'],
-  ['probe', 'Food Probe'],
-  ['pit', 'Pit Temperature'],
-  ['timer', 'Timer'],
-  ['manual', 'Manual Confirmation'],
-];
 const PROBE_SCOPES = [
-  ['first', 'Any Probe'],
-  ['all', 'All Probes'],
-  ['avg', 'Average Probe'],
+  ['first', 'Any Connected Food Probe'],
+  ['all', 'All Connected Food Probes'],
+  ['avg', 'Average Food Probe'],
 ];
 
 const MODE_ONLY = [['Smoke', 'Smoke'], ['Hold', 'Hold'], ['Shutdown', 'Finish']];
@@ -2236,8 +2258,8 @@ function recipeEditor(rec0, isNew) {
       return 'sliders-horizontal';
     };
 
-    const condPill = (node) => (node?.kind === 'probe' ? 'Probes'
-      : node?.kind === 'probe_heat' ? 'Probe'
+    const condPill = (node) => (node?.kind === 'probe' ? 'Food Probes'
+      : node?.kind === 'probe_heat' ? 'Any Connected Food Probe'
       : node?.kind === 'pit' ? 'Pit'
       : node?.kind === 'timer' ? 'Timer'
       : node?.kind === 'lid' ? 'Lid'
@@ -2257,8 +2279,6 @@ function recipeEditor(rec0, isNew) {
       if (node.kind === 'timer') return `Wait ${fmtSecs(Math.max(1, node.mins || 1) * 60)}`;
       if (node.kind === 'pit') return describeCondTree(node, false);
       if (node.kind === 'manual') return 'Manual confirmation';
-  if (node.kind === 'lid') return 'Lid opened';
-  if (node.kind === 'probe_heat') return 'Probe on heat (+10°F / 30s)';
       return describeCondTree(node, false);
     };
 
@@ -2301,7 +2321,7 @@ function recipeEditor(rec0, isNew) {
       }
       if (kind === 'timer') return { kind: 'timer', scope: 'all', metric: 'temp', mins: 15, temp: isC ? 74 : 165 };
       if (kind === 'lid') return { kind: 'lid', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
-      if (kind === 'probe_heat') return { kind: 'probe_heat', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
+      if (kind === 'probe_heat') return { kind: 'probe_heat', rise: isC ? 6 : 10, window_s: 30 };
       return { kind: 'manual', scope: 'all', metric: 'target', mins: 15, temp: isC ? 190 : 400 };
     };
 
@@ -2475,34 +2495,16 @@ function recipeEditor(rec0, isNew) {
                 onchange: (e) => { b.message = e.target.value; changed(); } })));
           }
         } else if (b.block === 'cond') {
-          const switchNodeKind = (node, nextKind) => {
-            const wasGroup = node.kind === 'and' || node.kind === 'or';
-            const willBeGroup = nextKind === 'and' || nextKind === 'or';
-            if (!wasGroup && willBeGroup) {
-              const prevLeaf = { ...node };
-              node.kind = nextKind;
-              node.children = [prevLeaf, defaultLeaf(prevLeaf.kind === 'timer' ? 'probe' : 'timer')];
-            } else if (wasGroup && !willBeGroup) {
-              const firstLeaf = node.children?.find((k) => k.kind !== 'and' && k.kind !== 'or') || defaultLeaf(nextKind);
-              Object.assign(node, defaultLeaf(nextKind), firstLeaf, { kind: nextKind });
-              delete node.children;
-            } else {
-              node.kind = nextKind;
-              if (nextKind === 'pit') {
-                const prevMode = blocks.slice(0, i).reverse().find((x) => x.block === 'mode' && x.mode === 'Hold');
-                if (prevMode?.setpoint > 0) node.temp = Math.round(prevMode.setpoint);
-              }
-            }
-            changed(); drawInner();
-          };
-
-          /* Single recursive renderer used identically for top-level AND nested condition nodes. */
+          /* Single recursive renderer used identically for top-level AND nested condition nodes.
+             Groups use the standard AND (All) | OR (Any) segmented toggle; leaf cards show only
+             their own parameters (no legacy Condition Type dropdown). */
           const renderCondBody = (node, container) => {
-            const kindOpts = node.kind === 'raw' ? [...NODE_KINDS, ['raw', 'Custom']] : NODE_KINDS;
-            container.append(field('Condition Type', selectBox(kindOpts, node.kind, (nextKind) => switchNodeKind(node, nextKind))));
-
             if (node.kind === 'and' || node.kind === 'or') {
               node.children ||= [defaultLeaf('probe'), defaultLeaf('timer')];
+              container.append(field('Match Mode', segmented([['and', 'AND (All)'], ['or', 'OR (Any)']], node.kind, (v) => {
+                node.kind = v;
+                changed(); drawInner();
+              })));
               const list = el('div', { class: 'ha-nested-list' });
               node.children.forEach((child, ci) => {
                 const cDet = el('details', { class: 'ha-card', open: !!child._open });
@@ -2624,7 +2626,14 @@ function recipeEditor(rec0, isNew) {
             } else if (node.kind === 'lid') {
               container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers when the grill lid is opened.'));
             } else if (node.kind === 'probe_heat') {
-              container.append(el('p', { class: 'help', style: 'margin:0' }, 'Triggers when any food probe ambient temperature rises +10°F (+5.6°C) within 30 seconds.'));
+              const isC = PF.units === 'C';
+              if (!(node.rise > 0)) node.rise = isC ? 6 : 10;
+              if (!(node.window_s > 0)) node.window_s = 30;
+              container.append(
+                el('div', { class: 'cg-ha-grid' },
+                  field(`Rise (+${degUnit()})`, num(() => node.rise, (v) => { node.rise = Math.max(1, Math.round(v || (isC ? 6 : 10))); }, { placeholder: isC ? '6' : '10' })),
+                  field('Window (sec)', num(() => node.window_s, (v) => { node.window_s = Math.max(5, Math.min(120, Math.round(v || 30))); }, { placeholder: '30' }))),
+                el('p', { class: 'help', style: 'margin:0' }, `Triggers when the paired ambient sensor of any connected food probe selected for this cook rises +${node.rise}${degUnit()} within ${node.window_s} seconds.`));
             } else if (node.kind === 'raw') {
               container.append(el('div', { class: 'field' }, el('label', {}, 'Custom Condition'),
                 condNode(node.raw, 'step', changed, null, 0, { flat: true })));
@@ -3271,21 +3280,30 @@ export function renderCook(view) {
                 ]);
               },
             }, lucide('ellipsis-vertical', 'ic')));
+          const hasT = st.trig !== 'timer';
+          const hasD = st.trig !== 'temp';
+          const setTrig = (tOn, dOn, all = st.trig === 'and') => {
+            if (!tOn && !dOn) { toast('Enable at least one condition'); return; }
+            st.trig = tOn && dOn ? (all ? 'and' : 'or') : tOn ? 'temp' : 'timer';
+            draw();
+          };
           const sBody = el('div', { class: 'ha-card-body' },
             el('div', { class: 'field' }, el('label', {}, 'Action'), el('input', { type: 'text', value: st.name, placeholder: 'e.g. Flip, Wrap, Spritz', onchange: (e) => { st.name = e.target.value.trim() || 'Step'; sTitleEl.textContent = stepTitle(st); } })),
-            el('div', { class: 'field' }, el('label', {}, 'Trigger'), selectBox([
-              ['or', 'Timer OR Internal Temp'],
-              ['and', 'Timer AND Internal Temp'],
-              ['temp', 'Internal Temp'],
-              ['timer', 'Timer'],
-            ], st.trig, (v) => { st.trig = v; draw(); })));
-          if (st.trig !== 'timer') {
+            el('div', { class: 'field' }, el('label', {}, 'Conditions'),
+              el('div', { class: 'chips' },
+                el('button', { type: 'button', class: `chip ${hasT ? 'on' : ''}`, onclick: () => setTrig(!hasT, hasD) }, 'Internal Temp'),
+                el('button', { type: 'button', class: `chip ${hasD ? 'on' : ''}`, onclick: () => setTrig(hasT, !hasD) }, 'Timer'))));
+          if (hasT && hasD) {
+            sBody.append(el('div', { class: 'field' }, el('label', {}, 'Match'),
+              segmented([['or', 'OR (Any)'], ['and', 'AND (All)']], st.trig === 'and' ? 'and' : 'or', (v) => setTrig(true, true, v === 'and'))));
+          }
+          if (hasT) {
             sBody.append(el('div', { class: 'field' }, el('label', {}, `Internal Temperature (${u})`), el('input', {
               type: 'text', inputmode: 'decimal', value: String(st.temp),
               onchange: (e) => { st.temp = Math.max(32, Math.round(parseFloat(e.target.value) || st.temp)); sTitleEl.textContent = stepTitle(st); },
             })));
           }
-          if (st.trig !== 'temp') {
+          if (hasD) {
             sBody.append(el('div', { class: 'field' }, el('label', {}, 'Duration (min)'), el('input', {
               type: 'text', inputmode: 'numeric', value: String(st.mins),
               onchange: (e) => { st.mins = Math.max(1, Math.round(parseFloat(e.target.value) || 1)); sTitleEl.textContent = stepTitle(st); },

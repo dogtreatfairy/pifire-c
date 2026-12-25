@@ -1,5 +1,5 @@
 // PiFire UI core: API client, live status over WebSocket, router, shared widgets.
-import { renderHome } from './pages/home.js';
+import { renderHome, createModeDock } from './pages/home.js';
 import { renderHistory } from './pages/history.js';
 import { renderCook } from './pages/cook.js';
 import { renderProbes } from './pages/probes.js';
@@ -553,6 +553,8 @@ export function openGrillScreen() {
   let orient = 'auto';
   let themeMode = 'auto';
   let rafId = 0;
+  let offDock = null;
+  let modeDock = null;
 
   return pushScreen(() => {
     const wrap = el('div', { class: 'gs-wrap' });
@@ -598,6 +600,10 @@ export function openGrillScreen() {
     };
     paintTheme();
 
+    modeDock = createModeDock();
+    modeDock.update(PF.status || { mode: 'Stop', probes: [], outputs: {}, timers: {} });
+    offDock = onStatus((s) => modeDock?.update(s));
+
     wrap.append(
       el('div', { class: 'gs-head' },
         el('div', {},
@@ -605,13 +611,16 @@ export function openGrillScreen() {
           metaEl),
         el('div', { class: 'gs-live' }, el('span', { class: 'gs-dot live' }), el('span', {}, 'Emulated'))),
       bezel,
-      el('div', { class: 'gs-controls' }, orientSeg, themeSeg));
+      el('div', { class: 'gs-controls' }, orientSeg, themeSeg),
+      el('div', { class: 'cg-home-foot gs-dock-foot' }, modeDock.el));
 
     rafId = requestAnimationFrame(draw);
     return wrap;
   }, { title: 'Grill Screen', back: 'Back' }).then((v) => {
     alive = false;
     if (rafId) cancelAnimationFrame(rafId);
+    offDock?.();
+    modeDock?.destroy();
     return v;
   });
 }

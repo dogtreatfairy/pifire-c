@@ -154,8 +154,8 @@ typedef struct {
 		struct {
 			double last_t;
 			int head, count;
-			double temps[PF_MAX_PROBES][32];
-			double times[32];
+			double temps[PF_MAX_PROBES][128];
+			double times[128];
 		} heat_hist;
 		/* per-step overrides the cook sets while the run is going: 1 = pause when this step ends
 		 * until the cook continues, 2 = skip this step when the run reaches it */
@@ -243,6 +243,16 @@ typedef struct {
 	bool shutdown_in_prev;      /* the shutdown input on the previous tick: it acts on the press */
 	/* bookkeeping */
 	double auger_on_since, auger_total_on_s, cook_start_wall, cook_max_pit_c;
+	/* pit oscillation tracker around current Hold setpoint (last up to 5 cycles since first crossing) */
+	struct {
+		double sp_c;
+		bool   crossed;
+		int    side;       /* +1 above sp_c, -1 below sp_c, 0 uninitialized */
+		int    crossings;
+		double cur_hi_c, cur_lo_c;
+		double hi_ring[5], lo_ring[5];
+		int    hi_head, hi_n, lo_head, lo_n;
+	} osc;
 	int hopper_pct;
 	int hopper_ref_pct;
 	double hopper_ref_t, hopper_ref_auger_s, hopper_eta_s, hopper_eta_t;

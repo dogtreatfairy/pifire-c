@@ -516,12 +516,47 @@ export function renderIliEmulator(canvas, status, settings, { orient = 'auto', t
   const pitStr = stopped ? '0' : pitValid ? String(Math.round(primary.temp)) : '--';
   const pitCol = pitValid && !stopped ? th.text : th.muted;
 
+  const drawPitBox = (bx, by, bw, bh, maxPx) => {
+    const osc = mode === 'Hold' && status?.pit_osc?.valid ? status.pit_osc : null;
+    const oscPx = 14;
+    const maxVisH = osc ? Math.max(32, bh - 2 * (oscPx + 5)) : bh - 10;
+    ctx.textBaseline = 'alphabetic';
+    let px = maxPx;
+    while (px > 40) {
+      ctx.font = `700 ${px}px ${FONT}`;
+      const m = ctx.measureText(pitStr);
+      const visH = (m.actualBoundingBoxAscent || px * 0.72) + (m.actualBoundingBoxDescent || 0);
+      if (m.width <= bw - 12 && visH <= maxVisH) break;
+      px -= 2;
+    }
+    ctx.font = `700 ${px}px ${FONT}`;
+    const m = ctx.measureText(pitStr);
+    const asc = m.actualBoundingBoxAscent || px * 0.72;
+    const desc = m.actualBoundingBoxDescent || 0;
+    const visH = asc + desc;
+    const baseY = by + (bh - visH) / 2 + asc;
+    ctx.fillStyle = pitCol;
+    ctx.textAlign = 'center';
+    ctx.fillText(pitStr, bx + bw / 2, baseY);
+
+    if (osc) {
+      const mVal = Math.round(Math.max(0, Number(osc.minus) || 0));
+      const pVal = Math.round(Math.max(0, Number(osc.plus) || 0));
+      ctx.font = `700 ${oscPx}px ${FONT}`;
+      ctx.fillStyle = th.text;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+      ctx.fillText(`-${mVal}`, bx + 6, by + 4);
+      ctx.textAlign = 'right';
+      ctx.fillText(`+${pVal}`, bx + bw - 6, by + 4);
+    }
+  };
+
   if (landscape) {
     ctx.fillStyle = th.line;
     ctx.fillRect(x2, midTop, 1, midH);
     drawDatablock(ctx, th, status, settings, mode, blink, phase2s, x2 + 1, midTop, W - x2 - 1, midH, true);
-    fitFont(ctx, pitStr, 108, 42, x2 - 14, 700);
-    drawTextCenter(ctx, pitStr, x2 / 2, midTop + midH / 2 + 4, pitCol);
+    drawPitBox(0, midTop, x2, midH, 108);
     if (food.length === 0) {
       ctx.font = `500 13px ${FONT}`;
       ctx.fillStyle = th.muted;
@@ -530,8 +565,7 @@ export function renderIliEmulator(canvas, status, settings, { orient = 'auto', t
       ctx.fillText('No food probes enabled', 8, top + 24);
     }
   } else {
-    fitFont(ctx, pitStr, 106, 42, W - 20, 700);
-    drawTextCenter(ctx, pitStr, W / 2, midTop + 72, pitCol);
+    drawPitBox(0, midTop, W, 177 - midTop, 106);
     ctx.fillStyle = th.line;
     ctx.fillRect(0, 177, W, 1);
     drawDatablock(ctx, th, status, settings, mode, blink, phase2s, 0, 178, W, top - 179, false);

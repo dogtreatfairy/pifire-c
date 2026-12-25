@@ -641,6 +641,136 @@ export function buildDock(s, onOpt = null) {
   }
 }
 
+export function createModeDock() {
+  const dock = el('div', { class: 'cg-dock' });
+  let lastDockKey = '';
+  let lastDockFamily = '';
+  let lastDockMode = '';
+  let dockShiftTimer = null;
+  let dockShiftTarget = '';
+  let latestDockStatus = null;
+  let optMode = '';
+  let optUntil = 0;
+
+  const triggerOptimistic = (mode) => {
+    if (!latestDockStatus) return;
+    optMode = mode;
+    optUntil = Date.now() + 2500;
+    const fake = { ...latestDockStatus, mode };
+    latestDockStatus = fake;
+    applyDockStatus(fake);
+  };
+
+  const mountDock = (s, shiftLeft = false) => {
+    const built = buildDock(s, triggerOptimistic);
+    dock.replaceChildren(...built);
+    const remote = dock.querySelector('.cg-remote');
+    if (remote) {
+      const act = remote.querySelector('.cg-rm-key.active');
+      requestAnimationFrame(() => positionDockThumb(remote, act, false));
+      if (shiftLeft) {
+        remote.classList.add('shift-left');
+        setTimeout(() => remote.classList.remove('shift-left'), 210);
+      }
+    }
+    lastDockFamily = dockFamily(s.mode);
+    lastDockMode = s.mode;
+  };
+
+  const applyDockStatus = (s) => {
+    const pm = PF.settings?.cycle_data?.PMode ?? 2;
+    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${(s.mode === 'Startup' || s.mode === 'Relight') ? (canSkipStartup(s) ? 1 : 0) : 0}`;
+    if (dk === lastDockKey) return;
+    lastDockKey = dk;
+    const nextFam = dockFamily(s.mode);
+    const curRemote = dock.querySelector('.cg-remote');
+
+    if (dockShiftTimer && dockShiftTarget === s.mode) return;
+    if (dockShiftTimer) {
+      clearTimeout(dockShiftTimer);
+      dockShiftTimer = null;
+      dockShiftTarget = '';
+    }
+
+    if (!curRemote || !lastDockFamily) {
+      mountDock(s, false);
+    } else if (nextFam === lastDockFamily) {
+      // Same bar family: update button DOM & _onTap handlers in-place so thumb glides smoothly
+      const fresh = buildDock(s, triggerOptimistic)[0];
+      const curKeys = [...curRemote.querySelectorAll(':scope > .cg-rm-key')];
+      const newKeys = fresh ? [...fresh.querySelectorAll(':scope > .cg-rm-key')] : [];
+      if (fresh && curKeys.length === newKeys.length) {
+        for (let i = 0; i < curKeys.length; i++) {
+          curKeys[i].className = newKeys[i].className;
+          curKeys[i].disabled = newKeys[i].disabled;
+          curKeys[i].dataset.mode = newKeys[i].dataset.mode;
+          curKeys[i].setAttribute('aria-label', newKeys[i].getAttribute('aria-label') || '');
+          if (newKeys[i].hasAttribute('aria-pressed')) curKeys[i].setAttribute('aria-pressed', 'true');
+          else curKeys[i].removeAttribute('aria-pressed');
+          curKeys[i]._onTap = newKeys[i]._onTap;
+          curKeys[i].replaceChildren(...newKeys[i].childNodes);
+        }
+        const act = curRemote.querySelector('.cg-rm-key.active');
+        requestAnimationFrame(() => positionDockThumb(curRemote, act, true));
+        lastDockMode = s.mode;
+      } else {
+        mountDock(s, false);
+      }
+    } else {
+      // Cross-family transition: glide thumb to target button first, then shift bar left into new layout
+      const matchMode = s.mode === 'Relight' ? 'Startup' : s.mode;
+      const targetBtn = curRemote.querySelector(`:scope > .cg-rm-key[data-mode="${matchMode}"]`);
+      if (targetBtn && curRemote.classList.contains('has-thumb')) {
+        curRemote.querySelectorAll(':scope > .cg-rm-key.active').forEach((b) => {
+          b.classList.remove('active', 'cool', 'danger');
+          b.removeAttribute('aria-pressed');
+        });
+        targetBtn.classList.add('active');
+        if (s.mode === 'Shutdown') targetBtn.classList.add('cool');
+        if (s.mode === 'Stop') targetBtn.classList.add('danger');
+        targetBtn.setAttribute('aria-pressed', 'true');
+        positionDockThumb(curRemote, targetBtn, true);
+        dockShiftTarget = s.mode;
+        dockShiftTimer = setTimeout(() => {
+          dockShiftTimer = null;
+          dockShiftTarget = '';
+          mountDock(latestDockStatus || s, true);
+        }, 165);
+      } else {
+        mountDock(s, true);
+      }
+    }
+  };
+
+  const dockRo = new ResizeObserver(() => {
+    const remote = dock.querySelector('.cg-remote');
+    const act = remote?.querySelector('.cg-rm-key.active');
+    if (remote && act) positionDockThumb(remote, act, false);
+  });
+  dockRo.observe(dock);
+
+  const update = (s) => {
+    if (!s) return;
+    if (optMode) {
+      if (s.mode === optMode || Date.now() > optUntil) {
+        optMode = '';
+        optUntil = 0;
+      } else {
+        return;
+      }
+    }
+    latestDockStatus = s;
+    applyDockStatus(s);
+  };
+
+  const destroy = () => {
+    if (dockShiftTimer) clearTimeout(dockShiftTimer);
+    dockRo.disconnect();
+  };
+
+  return { el: dock, update, destroy };
+}
+
 export function renderHome(view) {
   // Pit Chamber Hero with Setpoint Stepper, Future-Setpoint Rail, and Live Sparkline
   const pitLabel = el('div', { class: 'cg-chamber-kicker' }, 'PIT TEMPERATURE');
@@ -653,10 +783,14 @@ export function renderHome(view) {
   const spStepper = el('div', { class: 'cg-sp-stepper cg-mode-box' }, modeLbl, spValBtn);
   const pitMeta = el('div', { class: 'cg-chamber-meta' }, '');
 
-  // Temperature bar with setpoint marker
+  // Temperature bar with setpoint marker + subdued -/+ oscillation markers
   const railFill = el('div', { class: 'cg-rail-fill', style: 'width:0%' });
   const railPin = el('div', { class: 'cg-rail-pin', hidden: true });
-  const railTrack = el('div', { class: 'cg-rail-track' }, railFill, railPin);
+  const railOscLoLbl = el('span', { class: 'cg-rail-osc-lbl lo' }, '');
+  const railOscLo = el('div', { class: 'cg-rail-osc lo', hidden: true }, railOscLoLbl);
+  const railOscHiLbl = el('span', { class: 'cg-rail-osc-lbl hi' }, '');
+  const railOscHi = el('div', { class: 'cg-rail-osc hi', hidden: true }, railOscHiLbl);
+  const railTrack = el('div', { class: 'cg-rail-track' }, railFill, railOscLo, railOscHi, railPin);
   const railTicks = el('div', { class: 'cg-rail-ticks' });
   const railWrap = el('div', { class: 'cg-rail-wrap', title: 'Tap to set target temperature' }, railTrack, railTicks);
 
@@ -744,8 +878,9 @@ export function renderHome(view) {
   const probesPanel = el('div', { class: 'cg-probes-panel' }, probesHdr, probeGrid);
   const cards = new Map();
 
-  // Pinned Bottom Action Dock (Timer integrated directly into the control bar)
-  const dock = el('div', { class: 'cg-dock' });
+  // Pinned Bottom Action Dock (shared sliding mode bar)
+  const modeDock = createModeDock();
+  const dock = modeDock.el;
 
   view.append(el('div', { class: 'cg-home' },
     telemetryBar, chamberCard, statusStrip, probesPanel,
@@ -790,113 +925,8 @@ export function renderHome(view) {
     renderProbeGrid(probeGrid, cards, lastStatus, showBatPhase);
   }, 2000);
 
-  let lastDockKey = '';
-  let lastDockFamily = '';
-  let lastDockMode = '';
-  let dockShiftTimer = null;
-  let dockShiftTarget = '';
-  let latestDockStatus = null;
-  let optMode = '';
-  let optUntil = 0;
   let lastFanSliderKey = '';
   let lastTicksUnit = '';
-
-  const applyDockStatus = (s) => {
-    const pm = PF.settings?.cycle_data?.PMode ?? 2;
-    const dk = `${s.mode}|${s.next_mode}|${s.s_plus}|${s.setpoint}|${pm}|${s.timers?.prime_amount}|${(s.mode === 'Startup' || s.mode === 'Relight') ? (canSkipStartup(s) ? 1 : 0) : 0}`;
-    if (dk === lastDockKey) return;
-    lastDockKey = dk;
-    const nextFam = dockFamily(s.mode);
-    const curRemote = dock.querySelector('.cg-remote');
-
-    if (dockShiftTimer && dockShiftTarget === s.mode) return;
-    if (dockShiftTimer) {
-      clearTimeout(dockShiftTimer);
-      dockShiftTimer = null;
-      dockShiftTarget = '';
-    }
-
-    if (!curRemote || !lastDockFamily) {
-      mountDock(s, false);
-    } else if (nextFam === lastDockFamily) {
-      // Same bar family: update button DOM & _onTap handlers in-place so thumb glides smoothly
-      const fresh = buildDock(s, triggerOptimistic)[0];
-      const curKeys = [...curRemote.querySelectorAll(':scope > .cg-rm-key')];
-      const newKeys = fresh ? [...fresh.querySelectorAll(':scope > .cg-rm-key')] : [];
-      if (fresh && curKeys.length === newKeys.length) {
-        for (let i = 0; i < curKeys.length; i++) {
-          curKeys[i].className = newKeys[i].className;
-          curKeys[i].disabled = newKeys[i].disabled;
-          curKeys[i].dataset.mode = newKeys[i].dataset.mode;
-          curKeys[i].setAttribute('aria-label', newKeys[i].getAttribute('aria-label') || '');
-          if (newKeys[i].hasAttribute('aria-pressed')) curKeys[i].setAttribute('aria-pressed', 'true');
-          else curKeys[i].removeAttribute('aria-pressed');
-          curKeys[i]._onTap = newKeys[i]._onTap;
-          curKeys[i].replaceChildren(...newKeys[i].childNodes);
-        }
-        const act = curRemote.querySelector('.cg-rm-key.active');
-        requestAnimationFrame(() => positionDockThumb(curRemote, act, true));
-        lastDockMode = s.mode;
-      } else {
-        mountDock(s, false);
-      }
-    } else {
-      // Cross-family transition: glide thumb to target button first, then shift bar left into new layout
-      const matchMode = s.mode === 'Relight' ? 'Startup' : s.mode;
-      const targetBtn = curRemote.querySelector(`:scope > .cg-rm-key[data-mode="${matchMode}"]`);
-      if (targetBtn && curRemote.classList.contains('has-thumb')) {
-        curRemote.querySelectorAll(':scope > .cg-rm-key.active').forEach((b) => {
-          b.classList.remove('active', 'cool', 'danger');
-          b.removeAttribute('aria-pressed');
-        });
-        targetBtn.classList.add('active');
-        if (s.mode === 'Shutdown') targetBtn.classList.add('cool');
-        if (s.mode === 'Stop') targetBtn.classList.add('danger');
-        targetBtn.setAttribute('aria-pressed', 'true');
-        positionDockThumb(curRemote, targetBtn, true);
-        dockShiftTarget = s.mode;
-        dockShiftTimer = setTimeout(() => {
-          dockShiftTimer = null;
-          dockShiftTarget = '';
-          mountDock(latestDockStatus || s, true);
-        }, 165);
-      } else {
-        mountDock(s, true);
-      }
-    }
-  };
-
-  const triggerOptimistic = (mode) => {
-    if (!latestDockStatus) return;
-    optMode = mode;
-    optUntil = Date.now() + 2500;
-    const fake = { ...latestDockStatus, mode };
-    latestDockStatus = fake;
-    applyDockStatus(fake);
-  };
-
-  const mountDock = (s, shiftLeft = false) => {
-    const built = buildDock(s, triggerOptimistic);
-    dock.replaceChildren(...built);
-    const remote = dock.querySelector('.cg-remote');
-    if (remote) {
-      const act = remote.querySelector('.cg-rm-key.active');
-      requestAnimationFrame(() => positionDockThumb(remote, act, false));
-      if (shiftLeft) {
-        remote.classList.add('shift-left');
-        setTimeout(() => remote.classList.remove('shift-left'), 210);
-      }
-    }
-    lastDockFamily = dockFamily(s.mode);
-    lastDockMode = s.mode;
-  };
-
-  const dockRo = new ResizeObserver(() => {
-    const remote = dock.querySelector('.cg-remote');
-    const act = remote?.querySelector('.cg-rm-key.active');
-    if (remote && act) positionDockThumb(remote, act, false);
-  });
-  dockRo.observe(dock);
 
   const update = (s) => {
     if (!s) return;
@@ -1001,7 +1031,7 @@ export function renderHome(view) {
       holdAt(s, holdLike, false, picked);
     } : null;
 
-    // Keep top meta line ultra-clean (no timer soup): only brief status tags when relevant
+    // Keep top meta line ultra-clean
     const modeRem = Math.max(0, Math.round(s.timers?.mode_remaining || 0));
     const metaBits = [];
     if (s.lid_open) metaBits.push('Lid open');
@@ -1074,10 +1104,25 @@ export function renderHome(view) {
     }
     railFill.className = `cg-rail-fill ${band}`;
 
-    railPin.hidden = !(sp > 0);
-    if (sp > 0) {
+    const showRailSp = sp > 0;
+    const showOsc = s.mode === 'Hold' && showRailSp && !!s.pit_osc?.valid && !s.lid_open;
+    railWrap.classList.toggle('has-sp', showOsc);
+    railPin.hidden = !showRailSp;
+    railOscLo.hidden = !showOsc;
+    railOscHi.hidden = !showOsc;
+    if (showRailSp) {
       const spPct = toPct(sp);
       railPin.style.left = `${spPct.toFixed(1)}%`;
+      if (showOsc) {
+        const mVal = Math.round(Math.max(0, Number(s.pit_osc.minus) || 0));
+        const pVal = Math.round(Math.max(0, Number(s.pit_osc.plus) || 0));
+        const loPct = Math.max(2, Math.min(spPct - 5, toPct(sp - mVal)));
+        const hiPct = Math.min(98, Math.max(spPct + 5, toPct(sp + pVal)));
+        railOscLo.style.left = `${loPct.toFixed(1)}%`;
+        railOscHi.style.left = `${hiPct.toFixed(1)}%`;
+        setText(railOscLoLbl, `-${mVal}`);
+        setText(railOscHiLbl, `+${pVal}`);
+      }
     }
 
     drawPitSparkline(sparkSvg, sparkPts, sp, t);
@@ -1136,10 +1181,6 @@ export function renderHome(view) {
         }, label);
         const kids = [
           el('div', { class: 'cg-manual-hdr' }, 'Manual Output Controls · Monitor Mode'),
-          el('div', { class: 'cg-manual-grid' },
-            mbtn(fanOn ? 'Fan On' : 'Fan', 'fan', fanOn),
-            mbtn(augOn ? 'Auger On' : 'Auger', 'auger', augOn),
-            mbtn(ignOn ? 'Igniter On' : 'Igniter', 'igniter', ignOn)),
         ];
         if (PF.settings?.platform?.dc_fan && fanOn) {
           const pct = el('span', { class: 'fanpct' }, `${s.outputs.fan_pct}%`);
@@ -1148,6 +1189,10 @@ export function renderHome(view) {
             onchange: (e) => cmd({ cmd: 'manual', output: 'pwm', pct: Number(e.target.value) }) });
           kids.push(el('div', { class: 'fanrow', style: 'border-top:0;padding:2px 0' }, el('span', { class: 'muted' }, 'Fan Speed'), sl, pct));
         }
+        kids.push(el('div', { class: 'cg-manual-grid' },
+          mbtn(fanOn ? 'Fan On' : 'Fan', 'fan', fanOn),
+          mbtn(augOn ? 'Auger On' : 'Auger', 'auger', augOn),
+          mbtn(ignOn ? 'Igniter On' : 'Igniter', 'igniter', ignOn)));
         manualBox.replaceChildren(...kids);
       }
     } else lastFanSliderKey = '';
@@ -1223,17 +1268,7 @@ export function renderHome(view) {
     probesPanel.hidden = probeGrid.hidden;
 
     // Pinned Bottom Mode Control Bar with instant optimistic thumb glide + cross-family shift-left
-    if (optMode) {
-      if (s.mode === optMode || Date.now() > optUntil) {
-        optMode = '';
-        optUntil = 0;
-      } else {
-        // Ignore stale pre-command WS ticks while optimistic transition is in flight
-        return;
-      }
-    }
-    latestDockStatus = s;
-    applyDockStatus(s);
+    modeDock.update(s);
   };
 
   update(PF.status);
@@ -1242,8 +1277,7 @@ export function renderHome(view) {
     offStatus();
     clearInterval(sparkTimer);
     clearInterval(batTimer);
-    if (dockShiftTimer) clearTimeout(dockShiftTimer);
     sparkRo.disconnect();
-    dockRo.disconnect();
+    modeDock.destroy();
   };
 }

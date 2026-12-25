@@ -1609,13 +1609,15 @@ static void convert_node_units(cJSON *node, const char *domain, bool to_c)
 		dom = dom_base;
 	}
 	const struct trait_def *d = trait_def_of(!strcmp(dom, "this") ? domain : dom, tr->valuestring);
-	if (!d || strcmp(d->type, "temperature")) return;
+	if (!d) return;
+	const bool is_probe_heat = !strcmp(tr->valuestring, "probe_heat");
+	if (!is_probe_heat && strcmp(d->type, "temperature")) return;
 
 	/* absolute unless the trait is a gap; an offset and the width of a "within" are always gaps */
 	const double R = 9.0 / 5.0;
 	#define CONV(x, delta) (to_c ? ((delta) ? (x) / R : ((x) - 32.0) / R) : ((delta) ? (x) * R : (x) * R + 32.0))
 	cJSON *v = (cJSON *)jget(node, "value");
-	if (cJSON_IsNumber(v)) cJSON_SetNumberValue(v, CONV(v->valuedouble, d->delta));
+	if (cJSON_IsNumber(v)) cJSON_SetNumberValue(v, CONV(v->valuedouble, d->delta || is_probe_heat));
 	else if (cJSON_IsObject(v)) {
 		cJSON *off = (cJSON *)jget(v, "offset");
 		if (cJSON_IsNumber(off)) cJSON_SetNumberValue(off, CONV(off->valuedouble, true));

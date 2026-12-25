@@ -1308,6 +1308,61 @@ static void recipe_hold_here(pf_control *c, const pf_recipe_step *s)
 	}
 }
 
+static bool tree_probe_heat_params(const cJSON *node, double *rise_c, double *win_s)
+{
+	if (!node) return false;
+	const cJSON *kids = cJSON_GetObjectItem((cJSON *)node, "conditions");
+	if (cJSON_IsArray(kids)) {
+		const cJSON *k;
+		cJSON_ArrayForEach(k, kids) if (tree_probe_heat_params(k, rise_c, win_s)) return true;
+		return false;
+	}
+	if (!strcmp(pf_json_str((cJSON *)node, "trait", ""), "probe_heat")) {
+		double r = pf_json_num((cJSON *)node, "value", 0);
+		double w = pf_json_num((cJSON *)node, "window_s", 0);
+		if (rise_c) *rise_c = r > 0.5 ? r : (10.0 * 5.0 / 9.0);
+		if (win_s) *win_s = w >= 5.0 ? fmin(w, 120.0) : 30.0;
+		return true;
+	}
+	return false;
+}
+
+/* Probe placed onto heat: detect a configurable ambient temperature rise (default +10 F / 30 s)
+ * strictly on Ambient sensors paired to currently cooking (in_use) food probes. */
+static void check_recipe_probe_heat(pf_control *c, double now)
+{
+	double thresh_c = 10.0 * 5.0 / 9.0, win_s = 30.0;
+	if (c->recipe.probe_heat_seen || !tree_probe_heat_params(c->recipe.ends, &thresh_c, &win_s)) return;
+	if (now - c->recipe.heat_hist.last_t < 1.0) return;
+	c->recipe.heat_hist.last_t = now;
+	int idx = c->recipe.heat_hist.head;
+	c->recipe.heat_hist.times[idx] = now;
+	for (int i = 0; i < PF_MAX_PROBES; i++) c->recipe.heat_hist.temps[i][idx] = NAN;
+	for (int i = 0; i < c->sensors.n && i < PF_MAX_PROBES; i++) {
+		const pf_probe_reading *p = &c->sensors.p[i];
+		if (p->role != PF_PROBE_FOOD || !p->enabled || !p->in_use || !p->valid || p->is_companion) continue;
+		if (p->companion < 0 || p->companion >= c->sensors.n || !c->sensors.p[p->companion].valid) continue;
+		double cur = c->sensors.p[p->companion].temp_c;
+		c->recipe.heat_hist.temps[i][idx] = cur;
+		if (!isfinite(cur)) continue;
+		for (int k = 0; k < c->recipe.heat_hist.count; k++) {
+			int slot = (idx - 1 - k + 128) % 128;
+			double dt = now - c->recipe.heat_hist.times[slot];
+			if (dt < 0 || dt > win_s + 0.5) continue;
+			double prev = c->recipe.heat_hist.temps[i][slot];
+			if (isfinite(prev) && (cur - prev) >= thresh_c) {
+				c->recipe.probe_heat_seen = true;
+				LOGI(TAG, "recipe '%s' step %d: probe '%s' ambient sensed heat (+%.1f C in %.0fs, thresh=%.1f C/%.0fs)",
+				     c->recipe.r.name, c->recipe.step + 1, p->name[0] ? p->name : p->label, cur - prev, dt, thresh_c, win_s);
+				break;
+			}
+		}
+		if (c->recipe.probe_heat_seen) break;
+	}
+	c->recipe.heat_hist.head = (idx + 1) % 128;
+	if (c->recipe.heat_hist.count < 128) c->recipe.heat_hist.count++;
+}
+
 static void run_recipe(pf_control *c, double now)
 {
 	if (!c->recipe.active) return;
@@ -1321,42 +1376,8 @@ static void run_recipe(pf_control *c, double now)
 		LOGI(TAG, "recipe '%s' step %d: the lid was opened", c->recipe.r.name, c->recipe.step + 1);
 	}
 
-	/* Probe placed onto heat: detect a >= 10 F (5.556 C) rise within 30 s on any enabled Food
-	 * probe's ambient sensor (falling back to the food sensor for single-sensor probes). */
-	if (!c->recipe.probe_heat_seen && tree_mentions(c->recipe.ends, "probe_heat")
-	    && now - c->recipe.heat_hist.last_t >= 1.0) {
-		c->recipe.heat_hist.last_t = now;
-		int idx = c->recipe.heat_hist.head;
-		c->recipe.heat_hist.times[idx] = now;
-		for (int i = 0; i < PF_MAX_PROBES; i++) c->recipe.heat_hist.temps[i][idx] = NAN;
-		const double thresh_c = 10.0 * 5.0 / 9.0; /* 10 F in Celsius */
-		for (int i = 0; i < c->sensors.n && i < PF_MAX_PROBES; i++) {
-			const pf_probe_reading *p = &c->sensors.p[i];
-			if (p->role != PF_PROBE_FOOD || !p->enabled || p->is_companion) continue;
-			double cur = NAN;
-			if (p->companion >= 0 && p->companion < c->sensors.n && c->sensors.p[p->companion].valid)
-				cur = c->sensors.p[p->companion].temp_c;
-			else if (p->valid)
-				cur = p->temp_c;
-			c->recipe.heat_hist.temps[i][idx] = cur;
-			if (!isfinite(cur)) continue;
-			for (int k = 0; k < c->recipe.heat_hist.count; k++) {
-				int slot = (idx - 1 - k + 32) % 32;
-				double dt = now - c->recipe.heat_hist.times[slot];
-				if (dt < 0 || dt > 30.5) continue;
-				double prev = c->recipe.heat_hist.temps[i][slot];
-				if (isfinite(prev) && (cur - prev) >= thresh_c) {
-					c->recipe.probe_heat_seen = true;
-					LOGI(TAG, "recipe '%s' step %d: probe '%s' sensed heat (+%.1f C in %.0fs)",
-					     c->recipe.r.name, c->recipe.step + 1, p->name[0] ? p->name : p->label, cur - prev, dt);
-					break;
-				}
-			}
-			if (c->recipe.probe_heat_seen) break;
-		}
-		c->recipe.heat_hist.head = (idx + 1) % 32;
-		if (c->recipe.heat_hist.count < 32) c->recipe.heat_hist.count++;
-	}
+	/* Probe placed onto heat: configurable ambient rise (default +10 F in 30 s) on any Food probe */
+	check_recipe_probe_heat(c, now);
 
 	/* The steps that are about the grill's own mode end when the mode does, not on a condition:
 	 * "light it" is over when it is lit. Everything else is decided by the step's tree. */
@@ -3280,6 +3301,51 @@ static void read_sensors(pf_control *c)
 	ambient_remember(c);
 }
 
+/* Track pit +/- oscillation around the current Hold setpoint from its first crossing,
+ * refined to the last 5 cycles (rolling off older cycles once >= 5 have occurred). */
+static void update_pit_osc(pf_control *c)
+{
+	if (c->mode != PF_MODE_HOLD || !(c->setpoint_c > 0) || !c->pit_valid) {
+		memset(&c->osc, 0, sizeof c->osc);
+		return;
+	}
+	if (fabs(c->setpoint_c - c->osc.sp_c) > 0.25) {
+		memset(&c->osc, 0, sizeof c->osc);
+		c->osc.sp_c = c->setpoint_c;
+	}
+	double err = c->pit_c - c->setpoint_c;
+	int cur_side = (err > 0.05) ? 1 : (err < -0.05) ? -1 : c->osc.side;
+	if (c->osc.side == 0) {
+		c->osc.side = cur_side;
+		return;
+	}
+	if (cur_side != 0 && cur_side != c->osc.side) {
+		if (!c->osc.crossed) {
+			c->osc.crossed = true;
+			c->osc.crossings = 1;
+			c->osc.cur_hi_c = (cur_side > 0) ? fmax(0.0, err) : 0.0;
+			c->osc.cur_lo_c = (cur_side < 0) ? fmax(0.0, -err) : 0.0;
+		} else {
+			if (c->osc.side > 0) {
+				c->osc.hi_ring[c->osc.hi_head] = c->osc.cur_hi_c;
+				c->osc.hi_head = (c->osc.hi_head + 1) % 5;
+				if (c->osc.hi_n < 5) c->osc.hi_n++;
+				c->osc.cur_lo_c = fmax(0.0, -err);
+			} else {
+				c->osc.lo_ring[c->osc.lo_head] = c->osc.cur_lo_c;
+				c->osc.lo_head = (c->osc.lo_head + 1) % 5;
+				if (c->osc.lo_n < 5) c->osc.lo_n++;
+				c->osc.cur_hi_c = fmax(0.0, err);
+			}
+			c->osc.crossings++;
+		}
+		c->osc.side = cur_side;
+	} else if (c->osc.crossed) {
+		if (err > 0 && err > c->osc.cur_hi_c) c->osc.cur_hi_c = err;
+		if (err < 0 && -err > c->osc.cur_lo_c) c->osc.cur_lo_c = -err;
+	}
+}
+
 static void publish(pf_control *c, double now)
 {
 	pf_status s;
@@ -3326,6 +3392,17 @@ static void publish(pf_control *c, double now)
 	s.ctrl_dbg = c->dbg;
 	s.tuning = ctrl_tuning(c);
 	s.ambient_c = c->ambient_c;
+	if (c->mode == PF_MODE_HOLD && c->osc.crossed) {
+		double pmax = (c->osc.side > 0) ? c->osc.cur_hi_c : 0.0;
+		for (int i = 0; i < c->osc.hi_n; i++) if (c->osc.hi_ring[i] > pmax) pmax = c->osc.hi_ring[i];
+		double mmax = (c->osc.side < 0) ? c->osc.cur_lo_c : 0.0;
+		for (int i = 0; i < c->osc.lo_n; i++) if (c->osc.lo_ring[i] > mmax) mmax = c->osc.lo_ring[i];
+		s.pit_osc.valid = true;
+		s.pit_osc.plus_c = pmax;
+		s.pit_osc.minus_c = mmax;
+		int cyc = (c->osc.crossings + 1) / 2;
+		s.pit_osc.cycles = cyc > 5 ? 5 : cyc;
+	}
 	s.reignite_retries_left = c->safety.reignite_retries_left;
 	s.sensors = c->sensors;
 	s.hopper_pct = c->hopper_pct;
@@ -3635,6 +3712,7 @@ void pf_control_step(pf_control *c, double now)
 	}
 	c->shutdown_in_prev = shut_in;
 
+	update_pit_osc(c);
 	publish(c, now);
 	checkpoint(c, now);
 	c->last_step = now;

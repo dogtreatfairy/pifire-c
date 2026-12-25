@@ -280,6 +280,37 @@ int pf_gfx_line_height(pf_font f, int px)
 	return (int)lroundf((ft->ascent - ft->descent) * s);
 }
 
+void pf_gfx_text_vbounds(pf_font f, int px, const char *s, int *top_off, int *vis_h)
+{
+	font_t *ft = font_get(f);
+	if (!ft || !s || !*s) {
+		if (top_off) *top_off = 0;
+		if (vis_h) *vis_h = pf_gfx_line_height(f, px);
+		return;
+	}
+	int fidx = ft == &g_fonts[1] ? 1 : 0;
+	int base = pf_gfx_ascent(f, px);
+	int min_y = 100000, max_y = -100000;
+	pthread_mutex_lock(&g_cache_mu);
+	while (*s) {
+		glyph_t *gl = glyph_get(ft, fidx, px, utf8_next(&s));
+		if (gl->h > 0) {
+			int t = base + gl->yoff;
+			int b = t + gl->h;
+			if (t < min_y) min_y = t;
+			if (b > max_y) max_y = b;
+		}
+	}
+	pthread_mutex_unlock(&g_cache_mu);
+	if (min_y >= max_y) {
+		if (top_off) *top_off = 0;
+		if (vis_h) *vis_h = pf_gfx_line_height(f, px);
+		return;
+	}
+	if (top_off) *top_off = min_y;
+	if (vis_h) *vis_h = max_y - min_y;
+}
+
 int pf_gfx_number_width(pf_font f, int px, const char *s)
 {
 	int bw = 0;

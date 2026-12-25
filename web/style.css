@@ -5834,7 +5834,8 @@ body.ha-is-dragging {
 }
 
 /* Live ILI9341 Grill Screen preview */
-.gs-wrap { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 16px; }
+.gs-wrap { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 calc(86px + env(safe-area-inset-bottom)); }
+.gs-dock-foot { max-width: 440px; width: 100%; margin-left: auto; margin-right: auto; }
 .gs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .gs-title { margin: 0; font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .gs-meta { font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -6773,4 +6774,84 @@ html, body, button, a, input, select, textarea, summary, label {
 @keyframes pfUpdSlide {
   0%   { transform: translateX(-110%); }
   100% { transform: translateX(260%); }
+}
+
+/* Subdued - / + oscillation markers flanking the orange setpoint pin on the temp rail */
+.cg-rail-wrap.has-sp {
+  padding-top: 15px;
+}
+.cg-rail-osc {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, .36);
+  z-index: 1;
+  pointer-events: none;
+  transition: left 200ms var(--ease);
+}
+.cg-rail-osc[hidden] { display: none; }
+.cg-rail-osc-lbl {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* Interactive Chart Scrub Readout Bar on Charts page */
+.cg-chart-scrub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 28px;
+  padding: 5px 10px;
+  margin-bottom: 4px;
+  border-radius: var(--r-md);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cg-sc-time {
+  font-weight: 700;
+  color: var(--text);
+}
+.cg-sc-mode {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  color: var(--sc-col, var(--text));
+  border: 1px solid color-mix(in srgb, var(--sc-col, var(--line)) 55%, transparent);
+}
+.cg-sc-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.cg-sc-item strong {
+  color: var(--text);
+  font-weight: 700;
+}
+.cg-sc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.cg-sc-dot.dash {
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(247, 244, 241, 0.7);
 }

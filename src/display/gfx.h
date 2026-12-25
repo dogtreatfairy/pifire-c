@@ -60,6 +60,8 @@ int  pf_gfx_text_width(pf_font f, int px, const char *s);
 int  pf_gfx_number_width(pf_font f, int px, const char *s);
 int  pf_gfx_line_height(pf_font f, int px);
 int  pf_gfx_ascent(pf_font f, int px);
+/* Exact painted vertical bounds of s relative to text y: top_off is the first lit row, vis_h is height. */
+void pf_gfx_text_vbounds(pf_font f, int px, const char *s, int *top_off, int *vis_h);
 void pf_gfx_text_center(pf_gfx *g, pf_font f, int px, int cx, int y, const char *s, uint16_t c);
 void pf_gfx_text_right(pf_gfx *g, pf_font f, int px, int rx, int y, const char *s, uint16_t c);
 /* Write as binary PPM (for tests / previews). */
