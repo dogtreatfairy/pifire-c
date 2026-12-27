@@ -1,5 +1,5 @@
 {
-  "schema_version": 37,
+  "schema_version": 38,
   "globals": {
     "grill_name": "",
     "units": "F",
@@ -708,6 +708,12 @@
             },
             {
               "entity": "grill",
+              "trait": "rate",
+              "op": ">",
+              "value": 0
+            },
+            {
+              "entity": "grill",
               "trait": "aiming_s",
               "op": ">",
               "value": 1200
@@ -748,9 +754,20 @@
             },
             {
               "entity": "grill",
+              "trait": "target_reached",
+              "op": "is_on"
+            },
+            {
+              "entity": "grill",
               "trait": "over",
               "op": "<",
               "value": -20
+            },
+            {
+              "entity": "grill",
+              "trait": "rate",
+              "op": "<",
+              "value": 0
             },
             {
               "entity": "grill",
@@ -919,6 +936,81 @@
         "deadband": 0
       },
       {
+        "id": "grill-overheat-warning",
+        "name": "Overheat Warning",
+        "kind": "notification",
+        "safety": true,
+        "enabled": true,
+        "select": {
+          "domain": "grill",
+          "match": "any"
+        },
+        "when": {
+          "op": "all",
+          "conditions": [
+            {
+              "entity": "grill",
+              "trait": "mode",
+              "op": "is",
+              "value": "Hold"
+            },
+            {
+              "entity": "grill",
+              "trait": "over",
+              "op": ">=",
+              "value": 50
+            },
+            {
+              "entity": "grill",
+              "trait": "rate",
+              "op": ">",
+              "value": 0
+            },
+            {
+              "entity": "grill",
+              "trait": "aiming_s",
+              "op": ">=",
+              "value": 180
+            }
+          ]
+        },
+        "actions": [
+          {
+            "type": "notify",
+            "title": "{grill}: Overheat Warning",
+            "body": "Pit {grill_temp} (+{pit_rate}/min) · Set {setpoint}. Possible overshoot or grease fire — check the grill.",
+            "level": "critical",
+            "sinks": [
+              "app",
+              "webpush",
+              "pushover",
+              "ntfy"
+            ]
+          },
+          {
+            "type": "display",
+            "text": "OVERHEAT WARN"
+          }
+        ],
+        "title": "{grill}: Overheat Warning",
+        "body": "Pit {grill_temp} (+{pit_rate}/min) · Set {setpoint}. Possible overshoot or grease fire — check the grill.",
+        "level": "critical",
+        "sinks": [
+          "app",
+          "webpush",
+          "pushover",
+          "ntfy"
+        ],
+        "for_s": 90,
+        "cooldown_s": 300,
+        "repeat_s": 0,
+        "only_while_cooking": true,
+        "deadband": 3,
+        "supersedes": [
+          "grill-hot"
+        ]
+      },
+      {
         "id": "grill-flameout",
         "name": "Flame-Out Shutdown",
         "kind": "automation",
@@ -957,6 +1049,12 @@
                   "trait": "over",
                   "op": "<=",
                   "value": -50
+                },
+                {
+                  "entity": "grill",
+                  "trait": "rate",
+                  "op": "<",
+                  "value": 0
                 },
                 {
                   "entity": "grill",

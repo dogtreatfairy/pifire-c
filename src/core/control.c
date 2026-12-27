@@ -1005,6 +1005,7 @@ static cJSON *step_facts(pf_control *c, double now, bool as_if_answered)
 	cJSON_AddBoolToObject(o, "lid_open", c->lid_open);
 	cJSON_AddBoolToObject(o, "lid_recovering", c->lid_recovering);
 	cJSON_AddBoolToObject(o, "target_reached", c->target_reached);
+	cJSON_AddNumberToObject(o, "pit_rate", c->pit_trend_c_min);
 	cJSON_AddBoolToObject(o, "s_plus", c->s_plus);
 	cJSON_AddNumberToObject(o, "cook_elapsed", c->cook_start_wall > 0 ? pf_wall() - c->cook_start_wall : 0);
 	cJSON_AddNumberToObject(o, "aiming_s", now - c->aim_since);
@@ -3080,6 +3081,7 @@ char *pf_control_resume_json(const pf_control *c, double now)
 	cJSON_AddBoolToObject(o, "pwm_control", c->pwm_control);
 	cJSON_AddNumberToObject(o, "u_applied", c->u_applied);
 	cJSON_AddBoolToObject(o, "target_reached", c->target_reached);
+	cJSON_AddNumberToObject(o, "pit_rate", c->pit_trend_c_min);
 	cJSON_AddNumberToObject(o, "cook_start_wall", c->cook_start_wall);
 	cJSON_AddNumberToObject(o, "auger_total_on_s", c->auger_total_on_s);
 	cJSON_AddNumberToObject(o, "cook_max_pit_c", c->cook_max_pit_c);
@@ -3342,13 +3344,18 @@ static void read_sensors(pf_control *c)
 	} else {
 		c->pit_valid = false;
 	}
-	/* filtered pit slope in C/min (30 s time constant) for the startup exit rule */
+	/* filtered pit slope in C/min: 30 s for startup exit, plus multi-cycle (~3 cycles / flameout window) trend */
 	if (c->pit_valid) {
 		double now_t = c->last_step > 0 ? c->last_step : 0;
 		if (c->pit_rate_last_t > 0 && now_t > c->pit_rate_last_t) {
 			double dt = now_t - c->pit_rate_last_t, inst = (c->pit_c - c->pit_rate_last_c) / dt * 60.0, a = dt / 30.0;
 			if (a > 1) a = 1;
 			c->pit_rate_c_min += (inst - c->pit_rate_c_min) * a;
+			double trend_tau = fmax(3.0 * (c->cfg.hold_cycle_s > 0 ? c->cfg.hold_cycle_s : 25.0),
+			                        fmax(c->cfg.relight_confirm_s, 75.0));
+			double at = dt / trend_tau;
+			if (at > 1) at = 1;
+			c->pit_trend_c_min += (inst - c->pit_trend_c_min) * at;
 		}
 		c->pit_rate_last_c = c->pit_c; c->pit_rate_last_t = now_t;
 	}
@@ -3463,6 +3470,7 @@ static void publish(pf_control *c, double now)
 	s.ctrl_dbg = c->dbg;
 	s.tuning = ctrl_tuning(c);
 	s.ambient_c = c->ambient_c;
+	s.pit_trend_c_min = c->pit_trend_c_min;
 	if (c->mode == PF_MODE_HOLD && c->osc.crossed) {
 		double pmax = (c->osc.side > 0) ? c->osc.cur_hi_c : 0.0;
 		for (int i = 0; i < c->osc.hi_n; i++) if (c->osc.hi_ring[i] > pmax) pmax = c->osc.hi_ring[i];

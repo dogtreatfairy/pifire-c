@@ -1065,19 +1065,21 @@ int pf_settings_init(const char *path)
 			LOGI(TAG, "settings migrated to schema 36 (coherent safety & notification rules)");
 			added = 1;
 		}
-		if (ver < 37) {
-			/* Require target_reached on grill-flameout's Hold fallback branch so a healthy cold-weather
-			 * climb to a high setpoint (e.g. 350 F) taking >12 min never trips a false flame-out shutdown. */
+		if (ver < 38) {
+			/* Require directional multi-cycle Pit Trend (rate) on flame-out and temperature deviation
+			 * rules so healthy climbs/recoveries and setpoint stepdowns never false-trigger. */
 			cJSON *rules = pf_json_path(g_root, "notify.rules");
 			cJSON *drules = pf_json_path(defaults, "notify.rules");
 			if (cJSON_IsArray(rules) && cJSON_IsArray(drules)) {
-				cJSON *def = NULL, *dr;
-				cJSON_ArrayForEach(dr, drules)
-					if (!strcmp(pf_json_str(dr, "id", ""), "grill-flameout")) { def = dr; break; }
-				if (def) {
+				static const char *const UPGRADE38[] = { "grill-flameout", "grill-hot", "grill-cold", NULL };
+				for (int k = 0; UPGRADE38[k]; k++) {
+					cJSON *def = NULL, *dr;
+					cJSON_ArrayForEach(dr, drules)
+						if (!strcmp(pf_json_str(dr, "id", ""), UPGRADE38[k])) { def = dr; break; }
+					if (!def) continue;
 					for (int i = 0; i < cJSON_GetArraySize(rules); i++) {
 						cJSON *r = cJSON_GetArrayItem(rules, i);
-						if (!strcmp(pf_json_str(r, "id", ""), "grill-flameout")) {
+						if (!strcmp(pf_json_str(r, "id", ""), UPGRADE38[k])) {
 							bool was_en = pf_json_bool(r, "enabled", true);
 							cJSON *repl = cJSON_Duplicate(def, 1);
 							cJSON_ReplaceItemInObject(repl, "enabled", cJSON_CreateBool(was_en));
@@ -1088,8 +1090,8 @@ int pf_settings_init(const char *path)
 				}
 			}
 			cJSON *sv = cJSON_GetObjectItem(g_root, "schema_version");
-			if (sv) cJSON_SetNumberValue(sv, 37); else cJSON_AddNumberToObject(g_root, "schema_version", 37);
-			LOGI(TAG, "settings migrated to schema 37 (grill-flameout requires target_reached)");
+			if (sv) cJSON_SetNumberValue(sv, 38); else cJSON_AddNumberToObject(g_root, "schema_version", 38);
+			LOGI(TAG, "settings migrated to schema 38 (trend-gated flame-out, overheat warning, and temp alerts)");
 			added = 1;
 		}
 		/* after the migrations so a new release's built-in rules reach an existing settings file */

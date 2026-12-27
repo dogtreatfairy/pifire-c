@@ -169,6 +169,7 @@ static val trait_of(const cJSON *status, const inst *in, const char *entity, con
 	static const struct { const char *domain, *trait, *path; } MAP[] = {
 		{ "grill", "mode", "mode" }, { "grill", "temp", NULL }, { "grill", "over", NULL }, { "grill", "within", NULL }, { "grill", "setpoint", "setpoint" },
 		{ "grill", "target_reached", "target_reached" },
+		{ "grill", "rate", "pit_rate" },
 		{ "grill", "error", "safety.error_code" }, { "grill", "cook_elapsed", "cook_elapsed" },
 		{ "grill", "mode_remaining", "timers.mode_remaining" }, { "grill", "lid_open", "lid_open" },
 		{ "grill", "lid_recovering", "lid_recovering" }, { "grill", "smoke_plus", "s_plus" },
@@ -659,6 +660,7 @@ static void render(char *out, size_t cap, const char *tpl, const cJSON *status, 
 			else if (!strcasecmp(key, "eta") || !strcasecmp(key, "eta_min")) v = trait_of(status, in, "this", "eta");
 			else if (!strcasecmp(key, "cook_time")) v = trait_of(status, in, "grill", "cook_elapsed");
 			else if (!strcasecmp(key, "grill_temp") || !strcasecmp(key, "pit_temp")) { v = trait_of(status, in, "grill", "temp"); is_temp_tok = true; }
+			else if (!strcasecmp(key, "pit_rate")) v = trait_of(status, in, "grill", "rate");
 			else if (!strcasecmp(key, "setpoint") || !strcasecmp(key, "pit_target")) { v = trait_of(status, in, "grill", "setpoint"); is_temp_tok = true; }
 			else if (!strcasecmp(key, "hopper")) v = trait_of(status, in, "hopper", "level");
 			else if (!strcasecmp(key, "outdoor_temp")) { v = trait_of(status, in, "weather", "temp"); is_temp_tok = true; }
@@ -1424,7 +1426,7 @@ static const struct trait_def TRAIT_TABLE[] = {
 		{ "grill", "mode", "enum", "", "Mode", false }, { "grill", "temp", "temperature", "deg", "Pit Temperature", false },
 		{ "grill", "over", "temperature", "deg", "Degrees From Set Point", true },
 		{ "grill", "within", "temperature", "deg", "Distance From Set Point", true },
-		{ "grill", "setpoint", "temperature", "deg", "Set Point", false }, { "grill", "target_reached", "bool", "", "Set Point Reached", false }, { "grill", "error", "string", "", "Error Code", false },
+		{ "grill", "setpoint", "temperature", "deg", "Set Point", false }, { "grill", "target_reached", "bool", "", "Set Point Reached", false }, { "grill", "rate", "number", "°/min", "Pit Trend", false }, { "grill", "error", "string", "", "Error Code", false },
 		{ "grill", "cook_elapsed", "duration", "s", "Cook Time", false }, { "grill", "mode_remaining", "duration", "s", "Time Left In Mode", false },
 		/* How long the grill has been aiming at the target it has now. A pit short of its set point
 		 * is ordinary while it climbs; this is what separates climbing from not getting there. */
@@ -1552,7 +1554,7 @@ cJSON *pf_rules_catalogue_json(const cJSON *status)
 	}
 
 	static const char *const TOKENS[] = { "probe", "temp", "ambient", "target", "over", "eta", "eta_min", "step", "eta_step", "battery",
-		"signal", "grill", "grill_temp", "setpoint", "mode", "hopper", "outdoor_temp", "cook_time", "value", "time", NULL };
+		"signal", "grill", "grill_temp", "pit_rate", "setpoint", "mode", "hopper", "outdoor_temp", "cook_time", "value", "time", NULL };
 	cJSON *tk = cJSON_AddArrayToObject(o, "tokens");
 	for (int i = 0; TOKENS[i]; i++) cJSON_AddItemToArray(tk, cJSON_CreateString(TOKENS[i]));
 	cJSON *md = cJSON_AddArrayToObject(o, "modes");

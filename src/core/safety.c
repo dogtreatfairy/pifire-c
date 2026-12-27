@@ -430,10 +430,19 @@ int pf_safety_tick(pf_control *c, double now)
 			double ref = (hold ? c->target_reached : s->reached) ? work : fmin(s->peak_c, work);
 			double amb = isfinite(c->ambient_c) ? c->ambient_c : 20.0;
 			double drop = fmax(cfg->relight_drop_c, FALL_FRACTION * (ref - amb));
-			if (pit <= ref - drop) {
+			/* Only treat a low pit as a flame-out when the multi-cycle trend is downward (or flat-dead)
+			 * and we are not actively running a stepdown/modified-startup recovery prove. If the pit is
+			 * climbing overall (e.g. cold-weather climb or recovering after a dip), it has not flamed out. */
+			bool trending_down = c->pit_trend_c_min <= 0.15;
+			if (pit <= ref - drop && trending_down && !s->proving) {
 				if (s->fall_since <= 0) {
 					s->fall_since = now;
-					LOGI(TAG, "pit %.0f C under its reference %.0f C: a flame-out if it stands %.0f s", ref - pit, ref, cfg->relight_confirm_s);
+					s->fall_start_c = pit;
+					LOGI(TAG, "pit %.0f C under its reference %.0f C (trend %.1f C/min): a flame-out if it stands %.0f s",
+					     ref - pit, ref, c->pit_trend_c_min, cfg->relight_confirm_s);
+				} else if (pit >= s->fall_start_c + 1.0) {
+					/* Pit turned upward by >= 1 C (~1.8 F) during confirmation: recovering, not flamed out. */
+					s->fall_since = 0;
 				} else if (now - s->fall_since >= cfg->relight_confirm_s) {
 					char why[96];
 					snprintf(why, sizeof why, "pit %.0f° below %.0f° for %.0f s", pf_delta_from_c(ref - pit, cfg->units), pf_from_c(ref, cfg->units), now - s->fall_since);

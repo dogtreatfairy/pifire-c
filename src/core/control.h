@@ -67,6 +67,7 @@ typedef struct {
 	double filt_c;              /* filtered pit (PROVE_FILTER_S) */
 	double fire_c;              /* the pit the fire is judged on: filtered over FIRE_FILTER_S, so a flare is not a peak and a gust not a fall */
 	double fall_since;          /* when the pit first read a flame-out's drop under its reference; 0 while it does not */
+	double fall_start_c;        /* filtered pit when fall_since started, to detect upward recovery */
 	double jump_ref_c, jump_ref_t, jump_said_t;   /* the raw pit three seconds ago, for the jump diagnostic */
 	/* flame supervision in Smoke and Hold */
 	double peak_c;              /* the highest the pit has been since it left startup (NAN outside) */
@@ -142,7 +143,8 @@ typedef struct {
 	double prime_duration_s, prime_amount_g, prime_setpoint_c;
 	pf_mode prime_after_mode;
 	int ss_profile;
-	double pit_rate_c_min, pit_rate_last_c, pit_rate_last_t;   /* filtered pit slope, C per minute */
+	double pit_rate_c_min, pit_rate_last_c, pit_rate_last_t;   /* filtered pit slope, C per minute (30 s) */
+	double pit_trend_c_min;                                    /* multi-cycle pit trend, C per minute (~3 cycles) */
 	pf_safety safety;
 	pf_notify notify;
 	struct {
