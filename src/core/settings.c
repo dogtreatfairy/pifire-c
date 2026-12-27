@@ -1065,6 +1065,33 @@ int pf_settings_init(const char *path)
 			LOGI(TAG, "settings migrated to schema 36 (coherent safety & notification rules)");
 			added = 1;
 		}
+		if (ver < 37) {
+			/* Require target_reached on grill-flameout's Hold fallback branch so a healthy cold-weather
+			 * climb to a high setpoint (e.g. 350 F) taking >12 min never trips a false flame-out shutdown. */
+			cJSON *rules = pf_json_path(g_root, "notify.rules");
+			cJSON *drules = pf_json_path(defaults, "notify.rules");
+			if (cJSON_IsArray(rules) && cJSON_IsArray(drules)) {
+				cJSON *def = NULL, *dr;
+				cJSON_ArrayForEach(dr, drules)
+					if (!strcmp(pf_json_str(dr, "id", ""), "grill-flameout")) { def = dr; break; }
+				if (def) {
+					for (int i = 0; i < cJSON_GetArraySize(rules); i++) {
+						cJSON *r = cJSON_GetArrayItem(rules, i);
+						if (!strcmp(pf_json_str(r, "id", ""), "grill-flameout")) {
+							bool was_en = pf_json_bool(r, "enabled", true);
+							cJSON *repl = cJSON_Duplicate(def, 1);
+							cJSON_ReplaceItemInObject(repl, "enabled", cJSON_CreateBool(was_en));
+							cJSON_ReplaceItemInArray(rules, i, repl);
+							break;
+						}
+					}
+				}
+			}
+			cJSON *sv = cJSON_GetObjectItem(g_root, "schema_version");
+			if (sv) cJSON_SetNumberValue(sv, 37); else cJSON_AddNumberToObject(g_root, "schema_version", 37);
+			LOGI(TAG, "settings migrated to schema 37 (grill-flameout requires target_reached)");
+			added = 1;
+		}
 		/* after the migrations so a new release's built-in rules reach an existing settings file */
 		if (adopt_builtin_rules(g_root, defaults)) added = 1;
 		cJSON_Delete(defaults);

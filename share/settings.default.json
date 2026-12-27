@@ -1,5 +1,5 @@
 {
-  "schema_version": 36,
+  "schema_version": 37,
   "globals": {
     "grill_name": "",
     "units": "F",
@@ -946,6 +946,11 @@
                   "trait": "mode",
                   "op": "is",
                   "value": "Hold"
+                },
+                {
+                  "entity": "grill",
+                  "trait": "target_reached",
+                  "op": "is_on"
                 },
                 {
                   "entity": "grill",
