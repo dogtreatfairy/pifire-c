@@ -344,14 +344,33 @@ function vertBattSvg(pct) {
   return svg;
 }
 
-export function probeCard(label) {
+const ackedProbeHits = new Map();
+
+export function probeCard(label, onOpen = null) {
   const c = {};
   c.name = el('span', { class: 'cg-pname' });
   c.links = el('span', { class: 'cg-plinks' });
   c.tempVal = el('div', { class: 'cg-ptemp' }, '--');
   c.bl = el('span', { class: 'cg-pbl' });
   c.br = el('span', { class: 'cg-pbr' });
-  c.root = el('button', { class: 'cg-pcard', type: 'button', onclick: () => openProbe(label, { returnOnSet: true }) },
+  c.root = el('button', {
+    class: 'cg-pcard',
+    type: 'button',
+    onclick: () => {
+      const flashing = c.root.classList.contains('alert') || c.root.classList.contains('hit');
+      if (flashing) {
+        if (c._lastAlert) api('/alarms/ack', { body: { all: true } }).catch(() => {});
+        if (c._hitKey) ackedProbeHits.set(label, c._hitKey);
+        c.root.classList.remove('alert', 'hit');
+        if (c._hitKey) c.root.classList.add('hit-acked');
+        c._lastAlert = false;
+        toast(`${c._probeName || label} acknowledged`);
+        return;
+      }
+      if (onOpen) onOpen();
+      else openProbe(label, { returnOnSet: true });
+    },
+  },
     el('div', { class: 'cg-pcard-head' }, c.name, c.links),
     c.tempVal,
     el('div', { class: 'cg-pfoot' }, c.bl, c.br));
@@ -359,12 +378,24 @@ export function probeCard(label) {
 }
 
 export function updateProbeCard(c, p, cyclePhase = false) {
-  const hit = p.target > 0 && p.valid && p.temp >= p.target;
+  const resting = !!p.resting;
+  const restDone = resting && !!p.rest_done;
+  const hit = !resting && p.target > 0 && p.valid && p.temp >= p.target;
   const step = PF.units === 'C' ? 3 : 5;
   const over = hit ? p.temp - p.target : 0;
   const level = !hit ? '' : over >= 2 * step ? 'hit-way' : over >= step ? 'hit-over' : 'hit-done';
   const has = p.target > 0;
-  const cls = `cg-pcard${p.valid ? '' : ' invalid'}${has ? ' has-target' : ''}${hit ? ` hit ${level}` : ''}${p.alert ? ' alert' : ''}`;
+  c._probeName = p.name || p.label;
+  c._lastAlert = !!p.alert;
+  if (!hit || !has) {
+    ackedProbeHits.delete(p.label);
+    c._hitKey = '';
+  } else {
+    c._hitKey = `${p.target}:${level}`;
+  }
+  const hitAcked = hit && ackedProbeHits.get(p.label) === c._hitKey;
+  const hitCls = !hit ? '' : hitAcked ? ` hit-acked ${level}` : ` hit ${level}`;
+  const cls = `cg-pcard${p.valid ? '' : ' invalid'}${has ? ' has-target' : ''}${restDone ? ' rest-done' : ''}${hitCls}${p.alert ? ' alert' : ''}`;
   if (c.root.className !== cls) c.root.className = cls;
 
   setText(c.name, (p.name || '?').toUpperCase());
@@ -384,20 +415,29 @@ export function updateProbeCard(c, p, cyclePhase = false) {
   /* Center: big centered reading (matches grill display) */
   setText(c.tempVal, p.valid ? fmtTemp(p.temp) : '--');
 
-  /* Bottom-left & Bottom-right: synchronized 2s cycle between next sequence step (rotate icon + temp + step ETA)
-     and final target (plain temp with no symbol + final ETA). */
-  const restLbl = p.resting
-    ? (p.rest_done ? 'REST DONE' : p.rest_remaining_s > 0 ? `REST ${fmtShortEta(p.rest_remaining_s)}` : 'RESTING')
-    : '';
-  const hasStep = !p.alert && !p.resting && !hit && !!p.next_step && (p.next_step_temp > 0 || p.eta_step_s > 0);
+  /* Bottom-left & Bottom-right:
+     - Rest complete: centered "REST COMPLETE"
+     - Resting: "REST" on bottom-left, live rest countdown on bottom-right
+     - Otherwise: synchronized 2s cycle between next step and final target */
+  const fmtRestCountdown = (sec) => {
+    const s = Math.max(0, Math.round(sec));
+    if (s >= 3600) {
+      const m = Math.round(s / 60);
+      return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+    }
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const hasStep = !p.alert && !resting && !hit && !!p.next_step && (p.next_step_temp > 0 || p.eta_step_s > 0);
   const showStep = hasStep && (!has || !cyclePhase);
 
-  const blText = restLbl
-    ? restLbl
-    : showStep
-      ? (p.eta_step_s > 0 ? fmtShortEta(p.eta_step_s) : '')
-      : (has && !hit && !p.alert && p.eta_s > 0 ? fmtShortEta(p.eta_s) : '');
-  const blIsLbl = !!restLbl;
+  const blText = restDone
+    ? 'REST COMPLETE'
+    : resting
+      ? 'REST'
+      : showStep
+        ? (p.eta_step_s > 0 ? fmtShortEta(p.eta_step_s) : '')
+        : (has && !hit && !p.alert && p.eta_s > 0 ? fmtShortEta(p.eta_s) : '');
+  const blIsLbl = resting;
   const blKey = `${blIsLbl ? 'L:' : ''}${blText}`;
   if (c.bl.dataset.k !== blKey) {
     c.bl.dataset.k = blKey;
@@ -405,18 +445,26 @@ export function updateProbeCard(c, p, cyclePhase = false) {
     c.bl.textContent = blText;
   }
 
-  const brIsLbl = !!p.alert || (showStep && !(p.next_step_temp > 0));
-  const brKey = p.alert
-    ? `A:${p.alert}`
-    : showStep
-      ? `S:${p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step}`
-      : has
-        ? `F:${fmtTemp(p.target)}`
-        : '';
+  const brIsLbl = !restDone && !resting && (!!p.alert || (showStep && !(p.next_step_temp > 0)));
+  const brKey = restDone
+    ? 'RD'
+    : resting
+      ? `R:${p.rest_remaining_s > 0 ? Math.round(p.rest_remaining_s) : ''}`
+      : p.alert
+        ? `A:${p.alert}`
+        : showStep
+          ? `S:${p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step}`
+          : has
+            ? `F:${fmtTemp(p.target)}`
+            : '';
   if (c.br.dataset.k !== brKey) {
     c.br.dataset.k = brKey;
     c.br.className = `cg-pbr${brIsLbl ? ' is-lbl' : ''}`;
-    if (p.alert) {
+    if (restDone) {
+      c.br.replaceChildren();
+    } else if (resting) {
+      c.br.replaceChildren(document.createTextNode(p.rest_remaining_s > 0 ? fmtRestCountdown(p.rest_remaining_s) : ''));
+    } else if (p.alert) {
       c.br.replaceChildren(el('span', { class: 'cg-pbr-txt' }, p.alert.toUpperCase()));
     } else if (showStep) {
       const lbl = p.next_step_temp > 0 ? fmtTemp(p.next_step_temp) : p.next_step.toUpperCase();

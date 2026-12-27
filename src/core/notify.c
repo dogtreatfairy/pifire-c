@@ -1512,11 +1512,19 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			}
 		}
 
-		/* Wireless ambient removal detection (>15 C / 27 F drop below on-grill ambient, twice running). */
+		/* Track cook start time for food-learning duration logging */
+		if (p->target_c > 0 && p->cook_start_t <= 0 && !p->resting) p->cook_start_t = now;
+
+		/* Wireless ambient removal detection (>15-20 C drop below on-grill ambient, twice running).
+		 * Use a slow dt-scaled EMA (tau = 180 s) while within 10 C of amb_on so amb_on tracks
+		 * gradual pit drift without chasing a probe that is cooling off the grill. */
 		{
 			if (amb_ok && !p->removed) {
 				if (!(p->amb_on > 0) || amb > p->amb_on) p->amb_on = amb;
-				else if (amb > p->amb_on - 15.0) p->amb_on += (amb - p->amb_on) * 0.02;
+				else if (amb > p->amb_on - 10.0) {
+					double a_amb = fmin(1.0, (tick_dt > 0 ? tick_dt : 0.1) / 180.0);
+					p->amb_on += (amb - p->amb_on) * a_amb;
+				}
 			}
 			double drop_thresh = p->amb_on > 110.0 ? 20.0 : 15.0;
 			if (amb_ok && p->target_c > 0 && p->amb_on > t + 8.0 && amb < p->amb_on - drop_thresh) {

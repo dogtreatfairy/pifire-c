@@ -476,6 +476,7 @@ static void enter_mode(pf_control *c, pf_mode m, double now)
 		pf_outputs_all_off();
 		c->s_plus = false;
 		c->next_mode = PF_MODE_STOP;
+		if (prev != PF_MODE_STOP) c->stop_targets_cleared = false;
 		if (c->cook_start_wall > 0) {
 			pf_cookfile_request(c->cook_start_wall, pf_wall(), c->auger_total_on_s, c->cook_max_pit_c);
 			c->cook_start_wall = 0;
@@ -2963,6 +2964,31 @@ static void run_mode(pf_control *c, double now)
 			pf_events_emit("E01_FIRE", "Pit Rising in Error", "Fan stopped. Keep the lid closed.");
 		}
 		break;
+	case PF_MODE_STOP:
+		if (!c->stop_targets_cleared && now - c->mode_start >= 900.0) {
+			int cleared = 0;
+			for (int i = 0; i < c->notify.n; i++) {
+				pf_notify_probe *np = &c->notify.probes[i];
+				if (np->target_c > 0 || np->rest_c > 0 || np->resting || np->nsteps > 0) {
+					pf_notify_set_target(&c->notify, np->label, 0, 0);
+					np->nsteps = 0;
+					np->next_step[0] = 0;
+					cleared++;
+				}
+			}
+			if (cleared > 0) {
+				cJSON *root = pf_settings_lock();
+				cJSON *ps = pf_json_path(root, "notify.probe_steps");
+				if (cJSON_IsObject(ps)) {
+					while (ps->child) cJSON_DeleteItemFromObject(ps, ps->child->string);
+				}
+				pf_settings_unlock();
+				pf_settings_save();
+				LOGI(TAG, "cleared %d probe target(s) 15 min after entering Stop", cleared);
+			}
+			c->stop_targets_cleared = true;
+		}
+		break;
 	default: break;
 	}
 }
@@ -3024,6 +3050,7 @@ void pf_control_init(pf_control *c, bool sim)
 	pf_notify_init(&c->notify);
 	controller_load(c, c->cfg.controller_id);
 	c->mode = PF_MODE_STOP;
+	c->stop_targets_cleared = true;
 	pf_outputs_all_off();
 	if (c->cfg.dc_fan) pf_outputs_pwm_frequency(c->cfg.pwm_hz);
 }

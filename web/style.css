@@ -2347,6 +2347,7 @@ button.cg-tile { cursor: pointer; }
   text-overflow: ellipsis;
 }
 .cg-pcard.hit { border-color: var(--hitc); animation: pf-hit 1.5s steps(1, end) infinite; }
+.cg-pcard.hit-acked { border-color: var(--hitc); }
 .cg-pcard.hit-done { --hitc: var(--ok); --hitink: var(--on-ok); }
 .cg-pcard.hit-over { --hitc: var(--accent); --hitink: var(--on-accent); }
 .cg-pcard.hit-way { --hitc: var(--danger); --hitink: var(--on-danger); }
@@ -4649,6 +4650,30 @@ form > .field:first-child, form > .toggle:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+.cg-home .cg-pcard.rest-done .cg-pfoot,
+.cg-probes-page .cg-pcard.rest-done .cg-pfoot {
+  justify-content: center;
+  gap: 0;
+}
+.cg-home .cg-pcard.rest-done .cg-pbl,
+.cg-probes-page .cg-pcard.rest-done .cg-pbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ok);
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+}
+.cg-home .cg-probe-grid.cols-3 .cg-pcard.rest-done .cg-pbl,
+.cg-probes-page .cg-probe-grid.cols-3 .cg-pcard.rest-done .cg-pbl {
+  font-size: 9px;
+  letter-spacing: 0.01em;
+}
+.cg-home .cg-pcard.rest-done .cg-pbr,
+.cg-probes-page .cg-pcard.rest-done .cg-pbr {
+  display: none;
 }
 .cg-home .cg-pcard.hit .cg-pfoot,
 .cg-home .cg-pcard.alert .cg-pfoot,

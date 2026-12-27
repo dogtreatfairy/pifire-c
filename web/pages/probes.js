@@ -360,7 +360,7 @@ export async function renderProbes(view, opts = {}) {
       table.append(hdr, grid);
 
       for (const p of list) {
-        const c = probeCard(p.label);
+        const c = probeCard(p.label, () => openProbe(p.label));
         if (p.enabled === false) {
           c.root.className = 'cg-pcard invalid';
           c.root.style.opacity = '0.5';
@@ -369,8 +369,6 @@ export async function renderProbes(view, opts = {}) {
           c.tempVal.textContent = 'Off';
           c.bl.textContent = 'Disabled';
           c.br.textContent = '';
-        } else {
-          c.root.onclick = () => openProbe(p.label);
         }
         grid.append(c.root);
 

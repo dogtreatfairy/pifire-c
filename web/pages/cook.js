@@ -1294,6 +1294,7 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
       }
 
       const has = q.target > 0;
+      if (!has) showPicker = true;
       const limitsVal = q.limit_high > 0 || q.limit_low > 0
         ? [q.limit_low > 0 ? `Lo ${fmtTemp(q.limit_low)}${u}` : null, q.limit_high > 0 ? `Hi ${fmtTemp(q.limit_high)}${u}` : null].filter(Boolean).join(' · ')
         : 'Off';
@@ -1331,8 +1332,13 @@ export function probeSheet(label, { returnOnSet = false } = {}) {
             onclick: async () => {
               await saveProbeSteps(q.label, []);
               await cmd({ cmd: 'target', label: q.label, target: 0, after: 0 });
-              toast('Target cleared');
+              q.target = 0; q.rest = 0; q.meat = ''; q.done = ''; q.steps = [];
+              navPath = [];
+              selItem = null;
               showPicker = true;
+              toast('Target cleared');
+              drawBody();
+              drawChart();
               setTimeout(() => { drawBody(); drawChart(); }, 250);
             },
           }));

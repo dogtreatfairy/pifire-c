@@ -145,6 +145,7 @@ typedef struct {
 	int ss_profile;
 	double pit_rate_c_min, pit_rate_last_c, pit_rate_last_t;   /* filtered pit slope, C per minute (30 s) */
 	double pit_trend_c_min;                                    /* multi-cycle pit trend, C per minute (~3 cycles) */
+	bool   stop_targets_cleared;                               /* true once post-Stop 15 min target cleanup has run */
 	pf_safety safety;
 	pf_notify notify;
 	struct {
