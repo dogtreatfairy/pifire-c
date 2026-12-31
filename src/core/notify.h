@@ -6,6 +6,7 @@
 #include <cJSON.h>
 
 #define PF_ETA_SAMPLES 400   /* 20 min at 3 s */
+#define PF_AMB_HIST    50    /* ~50 s at 1 Hz for 45 s ambient-drop removal window */
 
 enum { PF_AFTER_NONE = 0, PF_AFTER_KEEPWARM = 1, PF_AFTER_SHUTDOWN = 2 };
 
@@ -46,9 +47,13 @@ typedef struct {
 	 * then the peak, so the carry-over that actually happened can correct the next estimate. */
 	bool rest_watch; double pull_c, pull_rate, pull_predicted_c, rest_peak_c, rest_peak_t, rest_watch_t;
 	/* A Bluetooth probe's own ambient sensor says when the meat leaves the heat: it falls from the
-	 * grill's air towards the room's. amb_on follows the ambient while on the heat; `removed` is
-	 * set when it has fallen well below that, and cleared if it climbs back. */
-	double amb_on; bool removed; int removed_n;
+	 * grill's air towards the room's. Automatic removal triggers only when ambient drops >=50 F
+	 * (27.8 C) within 45 s AND is >=50 F below the current measured pit temp (when pit is valid),
+	 * and clears (along with auto-entered rest) if ambient climbs back onto the grill. */
+	double amb_on; bool removed; bool auto_removed; int removed_n;
+	double amb_hist_t[PF_AMB_HIST], amb_hist_c[PF_AMB_HIST];
+	int amb_hist_head, amb_hist_len;
+	double amb_hist_last_t;
 	double thickness_mm;     /* full cut thickness in mm (0 = smart preset default) */
 	bool rest_insulated;     /* true = foil/cooler insulated rest, false = open board */
 	int rest_min;            /* configured rest duration in minutes (0 = none) */
@@ -126,10 +131,6 @@ double pf_notify_default_thickness_mm(const char *meat, const char *done);
 /* USDA FSIS Appendix A minimum safe pull temperature (C) for poultry, ground/comminuted meats & pork. */
 double pf_notify_safe_pull_floor_c(const char *meat, const char *done, double rest_c);
 /* Aim at a rested temperature instead of a take-off one (see rest_c). Sets the target too. */
-/* how far above the rest asked for a rest-to target aims, so the actual rest lands on it:
- * notify.rest_margin in the user's units, 2 F by default */
-double pf_notify_rest_margin_c(void);
-#define PF_REST_MARGIN_C pf_notify_rest_margin_c()
 int  pf_notify_set_rest(pf_notify *n, const char *label, double rest_c, int after);
 /* the take-off point for a rest-to target at this rate of climb */
 double pf_notify_rest_pull_c(double rest_c, double rate_c_s, double centre_c, double cook_c, const char *meat);

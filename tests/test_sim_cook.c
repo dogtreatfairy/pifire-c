@@ -1122,7 +1122,7 @@ static void test_a_rest_target_comes_off_early_by_the_climb(void)
 	const pf_notify_probe *np = pf_notify_find(&ctrl.notify, "Probe1");
 	TEST_ASSERT_NOT_NULL(np);
 	TEST_ASSERT_DOUBLE_WITHIN(0.05, rest, np->rest_c);
-	TEST_ASSERT_TRUE(np->target_c <= rest + PF_REST_MARGIN_C + 1e-6);
+	TEST_ASSERT_TRUE(np->target_c <= rest + 1e-6);
 }
 
 /* Carry-over learns from rests: a meat whose rests keep carrying further than predicted comes off
@@ -1584,6 +1584,155 @@ static void test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors(
 	TEST_ASSERT_TRUE_MESSAGE(pull_lag_f >= 96.0 && pull_lag_f <= 108.0, "500 F setpoint anchors pull temp around ~101 F for 125 F target");
 }
 
+static void test_auto_removal_requires_50f_drop_in_45s_and_recovers_on_grill(void)
+{
+	pf_notify nt; pf_notify_init(&nt);
+	nt.pit_temp_c = pf_f_to_c(400.0);
+	nt.cook_temp_c = pf_f_to_c(400.0);
+	pf_sensors s; memset(&s, 0, sizeof s);
+	s.n = 2; s.primary = -1;
+	pf_strlcpy(s.p[0].label, "BT2", sizeof s.p[0].label); pf_strlcpy(s.p[0].name, "BT2", sizeof s.p[0].name);
+	s.p[0].role = PF_PROBE_FOOD; s.p[0].enabled = true; s.p[0].valid = true; s.p[0].companion = 1;
+	pf_strlcpy(s.p[1].label, "BT2Amb", sizeof s.p[1].label); s.p[1].role = PF_PROBE_AUX; s.p[1].enabled = true; s.p[1].valid = true;
+	s.p[1].companion = -1; s.p[1].is_companion = true;
+	pf_notify_sync(&nt, &s);
+	TEST_ASSERT_EQUAL(0, pf_notify_set_rest(&nt, "BT2", pf_f_to_c(135.0), 0));
+	pf_notify_set_target_note(&nt, "BT2", "Beef", "Medium rare", pf_f_to_c(135.0));
+	pf_notify_set_target_opts(&nt, "BT2", 31.75, false);
+	pf_notify_set_rest_min(&nt, "BT2", 5);
+
+	double t = 1000.0;
+	s.p[0].temp_c = pf_f_to_c(85.0);
+	s.p[1].temp_c = pf_f_to_c(400.0);
+	for (int k = 0; k < 30; k++) { t += 2.0; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	const pf_notify_probe *np = pf_notify_find(&nt, "BT2");
+	TEST_ASSERT_FALSE(np->removed);
+	TEST_ASSERT_FALSE(np->resting);
+
+	/* 1. A 42 F dip (e.g. grill cycle) must NOT trigger removal or rest */
+	s.p[1].temp_c = pf_f_to_c(358.0);
+	for (int k = 0; k < 10; k++) { t += 2.0; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	TEST_ASSERT_FALSE_MESSAGE(np->removed, "42 F ambient dip must not trigger removal");
+	TEST_ASSERT_FALSE_MESSAGE(np->resting, "42 F ambient dip must not trigger rest");
+
+	/* 2. Lid open: ambient drops 80 F in 20 s, but pit also drops to 340 F (only 20 F above amb) -> must NOT trigger */
+	s.p[1].temp_c = pf_f_to_c(400.0);
+	nt.pit_temp_c = pf_f_to_c(400.0);
+	for (int k = 0; k < 25; k++) { t += 2.0; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	for (int k = 1; k <= 10; k++) {
+		t += 2.0;
+		nt.pit_temp_c = pf_f_to_c(400.0 - 6.0 * k);     /* 400 -> 340 F */
+		s.p[1].temp_c = pf_f_to_c(400.0 - 8.0 * k);     /* 400 -> 320 F (only 20 F below pit) */
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	TEST_ASSERT_FALSE_MESSAGE(np->removed, "lid open where pit drops with ambient must not trigger removal");
+	TEST_ASSERT_FALSE_MESSAGE(np->resting, "lid open where pit drops with ambient must not trigger rest");
+
+	/* 3. Cooler upper rack (330 F steady from start while pit is 400 F) -> 70 F below pit, but NO ambient drop -> must NOT trigger */
+	{
+		pf_notify nt_rack; pf_notify_init(&nt_rack);
+		nt_rack.pit_temp_c = pf_f_to_c(400.0);
+		nt_rack.cook_temp_c = pf_f_to_c(400.0);
+		pf_notify_sync(&nt_rack, &s);
+		TEST_ASSERT_EQUAL(0, pf_notify_set_rest(&nt_rack, "BT2", pf_f_to_c(135.0), 0));
+		double tr = 1000.0;
+		s.p[0].temp_c = pf_f_to_c(85.0);
+		s.p[1].temp_c = pf_f_to_c(330.0);
+		for (int k = 0; k < 30; k++) { tr += 2.0; pf_notify_tick(&nt_rack, &s, PF_MODE_HOLD, tr, PF_UNITS_F); }
+		const pf_notify_probe *npr = pf_notify_find(&nt_rack, "BT2");
+		TEST_ASSERT_FALSE_MESSAGE(npr->removed, "steady cooler rack zone must not trigger removal without an ambient drop");
+	}
+
+	/* 4. Hot zone (460 F ambient vs 400 F pit) -> ambient > pit, never triggers */
+	s.p[1].temp_c = pf_f_to_c(460.0);
+	for (int k = 0; k < 10; k++) { t += 2.0; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	TEST_ASSERT_FALSE_MESSAGE(np->removed, "ambient hotter than pit must not trigger removal");
+
+	/* 5. Slow 60 F drift over 90 s (0.67 F/s -> <=30 F in any 45 s window) must NOT trigger removal */
+	s.p[1].temp_c = pf_f_to_c(400.0);
+	for (int k = 0; k < 30; k++) { t += 2.0; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	for (int k = 1; k <= 45; k++) {
+		t += 2.0;
+		s.p[1].temp_c = pf_f_to_c(400.0 - 60.0 * (k / 45.0));
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	TEST_ASSERT_FALSE_MESSAGE(np->removed, "slow 60 F drift over 90 s must not trigger removal");
+	TEST_ASSERT_FALSE_MESSAGE(np->resting, "slow 60 F drift over 90 s must not trigger rest");
+
+	/* 6. True removal: ambient drops >=50 F within 45 s AND is >=50 F below pit -> DOES trigger */
+	nt.pit_temp_c = pf_f_to_c(400.0);
+	s.p[1].temp_c = pf_f_to_c(400.0);
+	s.p[0].temp_c = pf_f_to_c(110.5);
+	for (int k = 0; k < 25; k++) { t += 2.0; pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F); }
+	for (int k = 1; k <= 10; k++) {
+		t += 2.0;
+		s.p[1].temp_c = pf_f_to_c(400.0 - 5.5 * k);
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	t += 2.0;
+	pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	TEST_ASSERT_TRUE_MESSAGE(np->removed && np->resting, "55 F drop in 20 s (>=50 F below pit) triggers automatic removal and rest");
+	TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.2, 110.5, pf_c_to_f(np->pull_c), "pull_c records probe temp at removal");
+
+	/* 7. Crossing target_c while already resting off the grill must NOT fire target reached */
+	s.p[0].temp_c = np->target_c + 1.0;
+	t += 2.0;
+	pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	TEST_ASSERT_FALSE_MESSAGE(np->reached, "resting probe must not fire Remove from Heat alert");
+
+	/* 8. If ambient recovers back onto the grill, auto-rest is cancelled cleanly */
+	s.p[1].temp_c = pf_f_to_c(395.0);
+	t += 2.0;
+	pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	TEST_ASSERT_FALSE_MESSAGE(np->removed, "ambient recovery clears removed");
+	TEST_ASSERT_FALSE_MESSAGE(np->resting, "ambient recovery cancels auto-entered rest");
+	TEST_ASSERT_FALSE_MESSAGE(np->rest_watch, "ambient recovery cancels rest_watch");
+}
+
+static void test_cook51_steak_carryover_predicts_110f_pull_for_125f_peak(void)
+{
+	/* Replays Cook 51 BT1: 1.25" Beef Rare on 400 F setpoint / 425 F ambient, climbing
+	 * from 45 F to 110.5 F over 17 min (actual pull 110.5 F -> peak 125.7 F, carry 15.2 F).
+	 * With rest_margin removed, should predict pull ~109-111.5 F for exact 125 F peak. */
+	pf_notify nt; pf_notify_init(&nt);
+	nt.pit_temp_c = pf_f_to_c(385.0);
+	nt.cook_temp_c = pf_f_to_c(400.0);
+	pf_sensors s; memset(&s, 0, sizeof s);
+	s.n = 2; s.primary = -1;
+	pf_strlcpy(s.p[0].label, "BT1", sizeof s.p[0].label); pf_strlcpy(s.p[0].name, "BT1", sizeof s.p[0].name);
+	s.p[0].role = PF_PROBE_FOOD; s.p[0].enabled = true; s.p[0].valid = true; s.p[0].companion = 1;
+	pf_strlcpy(s.p[1].label, "BT1Amb", sizeof s.p[1].label); s.p[1].role = PF_PROBE_AUX; s.p[1].enabled = true; s.p[1].valid = true;
+	s.p[1].companion = -1; s.p[1].is_companion = true;
+	pf_notify_sync(&nt, &s);
+	pf_notify_set_rest(&nt, "BT1", pf_f_to_c(125.0), PF_AFTER_NONE);
+	pf_notify_set_target_note(&nt, "BT1", "Beef", "Rare", pf_f_to_c(125.0));
+	pf_notify_set_target_opts(&nt, "BT1", 31.75, false);
+
+	double t = 2000.0;
+	s.p[1].temp_c = pf_f_to_c(425.0);
+	for (int i = 0; i < 60; i++) {
+		t += 3.0;
+		s.p[0].temp_c = pf_f_to_c(45.0);
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	for (int i = 1; i <= 280; i++) {
+		t += 3.0;
+		double cur_f = 45.0 + 65.5 * (i / 280.0);
+		s.p[0].temp_c = pf_f_to_c(cur_f);
+		pf_notify_tick(&nt, &s, PF_MODE_HOLD, t, PF_UNITS_F);
+	}
+	const pf_notify_probe *np = pf_notify_find(&nt, "BT1");
+	double pull_f = pf_c_to_f(np->target_c);
+	printf("Cook 51 BT1 replay (1.25in Beef Rare @ 400F SP / 425F amb): pull=%.1f F for 125 F peak\n", pull_f);
+	TEST_ASSERT_TRUE_MESSAGE(pull_f >= 108.0 && pull_f <= 111.5, "Cook 51 BT1 should predict pull around ~109-111 F for exact 125 F peak");
+
+	/* Learning on a Beef Rare steak must influence ALL Beef cuts/donenesses (not just Rare) */
+	pf_carryover_learn_ex("BeefCrossTest", 31.75, pf_f_to_c(400.0), 8.0, 10.0);
+	double k_med_sear = pf_carryover_k_ex("BeefCrossTest", 31.75, pf_f_to_c(400.0));
+	double k_roast_smoke = pf_carryover_k_ex("BeefCrossTest", 95.0, pf_f_to_c(250.0));
+	TEST_ASSERT_TRUE_MESSAGE(k_med_sear > 1.05 && k_roast_smoke > 1.05, "learned Beef cook influences all Beef sizes and heat regimes");
+}
+
 int main(void)
 {
 	pf_log_init(PF_LOG_WARN);
@@ -1641,5 +1790,7 @@ int main(void)
 	RUN_TEST(test_lid_open_mid_climb_and_in_smoke);
 	RUN_TEST(test_empirical_carryover_across_meats_and_counter_ignore);
 	RUN_TEST(test_1d_radial_carryover_across_thickness_sear_foil_and_usda_floors);
+	RUN_TEST(test_auto_removal_requires_50f_drop_in_45s_and_recovers_on_grill);
+	RUN_TEST(test_cook51_steak_carryover_predicts_110f_pull_for_125f_peak);
 	return UNITY_END();
 }

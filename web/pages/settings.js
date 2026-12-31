@@ -120,8 +120,7 @@ const PAGES = [
      named for having no subject is where settings go to be lost. The auger's feed rate is with the
      pellets it meters, lid detection is with the Hold mode it pauses, and the two things that
      happen when a probe reaches its target are this page. */
-  { key: 'targets', title: 'Probe Targets', sub: 'Rest-to offset, keep warm', section: 'Cooking', icon: 'thermometer', color: '#ff453a', sections: [
-    { id: 'notify', title: 'Rest-To Targets', fields: [{ path: 'rest_margin', label: 'Rest-to offset', help: 'Added to rest-to targets so the rested temperature lands on target', type: 'tempdelta' }] },
+  { key: 'targets', title: 'Probe Targets', sub: 'Keep warm temperature & Smoke+', section: 'Cooking', icon: 'thermometer', color: '#ff453a', sections: [
     { id: 'keep_warm', title: 'Keep Warm', fields: [T('temp', 'Keep-warm temperature', 'When a Keep Warm probe reaches target'), B('s_plus', 'Use Smoke+ while keeping warm', '')] },
   ] },
   { key: 'pellets', title: 'Pellets & Hopper', sub: 'Hopper level, feed rate, loaded pellets', section: 'Cooking', icon: 'package', color: '#ac8e68', custom: pelletsPage },

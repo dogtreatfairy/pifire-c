@@ -27,7 +27,7 @@ static const char *const temp_paths[] = {
  * and was left as it stood, so 60 F of band became 60 C of band -- the loop at 0.56 of its gain. */
 static const char *const delta_paths[] = {
 	"startup.smartstart.prove_rise", "startup.smartstart.exit_rise", "safety.relight_drop",
-	"cycle_data.LidOpenResumeRise", "notify.rest_margin",
+	"cycle_data.LidOpenResumeRise",
 	"controller.config.pid.PB", "controller.config.adaptive.PB",
 	NULL
 };

@@ -21,6 +21,8 @@
 #define CARRY_FADE_RATE_C_S 0.004  /* about 0.4 F a minute */
 #define CARRY_SMOOTH_S      300.0  /* slow decay time constant on brief flip/lid dips */
 #define CARRY_FREEZE_C      3.0    /* within ~5 F of take-off, target may only move earlier */
+#define REMOVE_DROP_C       (50.0 * 5.0 / 9.0) /* 50 F drop required for automatic removal */
+#define REMOVE_WINDOW_S     45.0               /* within 45 s */
 
 #define PDE_NODES 8
 
@@ -479,7 +481,8 @@ int pf_notify_set_target(pf_notify *n, const char *label, double target_c, int a
 	p->eta_hits = 0;
 	p->target_c = target_c > 0 ? target_c : 0;
 	p->rest_c = 0;   /* a plain target is a take-off; pf_notify_set_rest makes it a rest-to */
-	p->rest_watch = false; p->removed = false; p->removed_n = 0; p->amb_on = 0;
+	p->rest_watch = false; p->removed = false; p->auto_removed = false; p->removed_n = 0; p->amb_on = 0;
+	p->amb_hist_head = 0; p->amb_hist_len = 0; p->amb_hist_last_t = 0;
 	p->resting = false; p->rest_done = false; p->rest_end_t = 0;
 	p->max_rate_c_s = 0;
 	p->pull_thick_mm = 0;
@@ -530,6 +533,7 @@ int pf_notify_set_resting(pf_notify *n, const char *label, bool start, double no
 	if (!p) return -1;
 	if (start) {
 		p->removed = true;
+		p->auto_removed = false;
 		p->resting = true;
 		p->rest_done = false;
 		p->rest_end_t = p->rest_min > 0 ? now + p->rest_min * 60.0 : 0;
@@ -551,18 +555,12 @@ int pf_notify_set_resting(pf_notify *n, const char *label, bool start, double no
 		LOGI("notify", "%s entered rest phase (%d min)", p->label, p->rest_min);
 	} else {
 		p->resting = false;
+		p->auto_removed = false;
 		p->rest_done = false;
 		p->rest_end_t = 0;
 		LOGI("notify", "%s rest phase ended", p->label);
 	}
 	return 0;
-}
-
-double pf_notify_rest_margin_c(void)
-{
-	double v = pf_set_num("notify.rest_margin", 0);
-	if (!(v >= 0) || v > 20) v = 0;
-	return pf_settings_units() == PF_UNITS_C ? v : v * 5.0 / 9.0;
 }
 
 /* ---- Hierarchical Empirical-Bayes Carryover Learning ---- */
@@ -1050,8 +1048,7 @@ double pf_carryover_learned_c(double rate_c_s, double centre_c, double cook_c, c
 
 double pf_notify_rest_pull_c(double rest_c, double rate_c_s, double centre_c, double cook_c, const char *meat)
 {
-	double aim = rest_c + PF_REST_MARGIN_C;
-	double pull = aim - pf_carryover_learned_c(rate_c_s, centre_c, cook_c, meat);
+	double pull = rest_c - pf_carryover_learned_c(rate_c_s, centre_c, cook_c, meat);
 	double floor_c = pf_notify_safe_pull_floor_c(meat, "", rest_c);
 	if (floor_c > 0 && pull < floor_c) pull = floor_c;
 	return pull > rest_c ? rest_c : pull;
@@ -1419,6 +1416,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		bool on_counter = !cooking || (amb_ok && amb < 45.0 && !p->removed && !(p->amb_on >= 50.0));
 		if (on_counter && !p->rest_watch) {
 			p->hist_len = 0; p->hist_head = 0; p->last_sample_t = 0;
+			p->amb_hist_len = 0; p->amb_hist_head = 0; p->amb_hist_last_t = 0;
 			p->eta_s = -1; p->eta_step_s = -1;
 			p->carry_sm_c = -1;
 			p->cook_sm_c = 0;
@@ -1491,7 +1489,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 				double after_p = pde_probe_temp(p->pde_T, L_m);
 				double r_pde = pdt > 0 ? (after_p - before_p) / pdt : 0;
 
-				/* Shift profile to anchor core reading exactly to measured probe temp while preserving outer gradient */
+				/* Shift profile to anchor core reading to measured probe temp while preserving outer gradient */
 				double err_c = t - after_p;
 				for (int k = 0; k < PDE_NODES; k++) {
 					double w_shift = k == PDE_NODES - 1 ? 0.35 : 1.0;
@@ -1515,21 +1513,39 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 		/* Track cook start time for food-learning duration logging */
 		if (p->target_c > 0 && p->cook_start_t <= 0 && !p->resting) p->cook_start_t = now;
 
-		/* Wireless ambient removal detection (>15-20 C drop below on-grill ambient, twice running).
-		 * Use a slow dt-scaled EMA (tau = 180 s) while within 10 C of amb_on so amb_on tracks
-		 * gradual pit drift without chasing a probe that is cooling off the grill. */
+		/* Wireless ambient removal detection: only trigger automatically when ambient drops
+		 * >= 50 F (27.8 C) within 45 s AND (when pit temp is available) is >= 50 F below the
+		 * current measured pit temp (never above pit temp), sustained for 2 readings.
+		 * Requiring both an active ambient drop and >=50 F below pit prevents lid-open dips
+		 * (pit drops with ambient) and cooler rack zones (no sudden ambient drop) from falsely
+		 * triggering rest. If ambient climbs back onto the grill, cancel auto-entered rest. */
 		{
+			double amb_max_45s = 0.0;
+			double pit_c = (isfinite(n->pit_temp_c) && n->pit_temp_c > 0) ? n->pit_temp_c
+			             : (s->primary >= 0 && s->primary < s->n && s->p[s->primary].valid && isfinite(s->p[s->primary].temp_c))
+			               ? s->p[s->primary].temp_c : NAN;
+			bool pit_ok = isfinite(pit_c) && pit_c > 0;
 			if (amb_ok && !p->removed) {
-				if (!(p->amb_on > 0) || amb > p->amb_on) p->amb_on = amb;
-				else if (amb > p->amb_on - 10.0) {
-					double a_amb = fmin(1.0, (tick_dt > 0 ? tick_dt : 0.1) / 180.0);
-					p->amb_on += (amb - p->amb_on) * a_amb;
+				if (p->amb_hist_len == 0 || now - p->amb_hist_last_t >= 1.0) {
+					p->amb_hist_t[p->amb_hist_head] = now;
+					p->amb_hist_c[p->amb_hist_head] = amb;
+					p->amb_hist_head = (p->amb_hist_head + 1) % PF_AMB_HIST;
+					if (p->amb_hist_len < PF_AMB_HIST) p->amb_hist_len++;
+					p->amb_hist_last_t = now;
 				}
+				for (int k = 0; k < p->amb_hist_len; k++) {
+					int idx = (p->amb_hist_head - p->amb_hist_len + k + PF_AMB_HIST) % PF_AMB_HIST;
+					if (now - p->amb_hist_t[idx] <= REMOVE_WINDOW_S && p->amb_hist_c[idx] > amb_max_45s)
+						amb_max_45s = p->amb_hist_c[idx];
+				}
+				if (amb_max_45s > 0.0) p->amb_on = amb_max_45s;
 			}
-			double drop_thresh = p->amb_on > 110.0 ? 20.0 : 15.0;
-			if (amb_ok && p->target_c > 0 && p->amb_on > t + 8.0 && amb < p->amb_on - drop_thresh) {
-				if (!p->removed && ++p->removed_n >= 2) {
+			bool amb_dropped = amb_ok && amb_max_45s > t + 8.0 && (amb_max_45s - amb) >= REMOVE_DROP_C;
+			bool below_pit = !pit_ok || (pit_c - amb) >= REMOVE_DROP_C;
+			if (amb_dropped && below_pit && !p->removed && p->target_c > 0) {
+				if (++p->removed_n >= 2) {
 					p->removed = true;
+					p->auto_removed = true;
 					p->resting = true;
 					p->rest_done = false;
 					p->rest_end_t = p->rest_min > 0 ? now + p->rest_min * 60.0 : 0;
@@ -1537,17 +1553,27 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 					p->pull_predicted_c = p->carry_sm_c > 0 ? p->carry_sm_c : 0;
 					p->pull_cook_c = cook_c;
 					p->pull_thick_mm = eff_mm;
-					p->pull_amb_c = p->amb_on > 0 ? p->amb_on : cook_c;
+					p->pull_amb_c = amb_max_45s > 0 ? amb_max_45s : cook_c;
 					p->pull_setpoint_c = n->cook_temp_c;
 					p->rest_peak_c = t; p->rest_peak_t = now; p->rest_watch_t = now;
 					char key[96];
 					snprintf(key, sizeof key, "RULE_probe-target:%.32s", p->label);
 					pf_alarms_ack(key);
-					LOGI("notify", "%s came off the heat at %.1f C (ambient %.0f C, was %.0f C); entering rest (%d min)", p->label, t, amb, p->amb_on, p->rest_min);
+					LOGI("notify", "%s came off the heat at %.1f C (ambient %.0f C, dropped %.0f C in <=45s); entering rest (%d min)",
+					     p->label, t, amb, amb_max_45s - amb, p->rest_min);
 				}
-			} else if (amb_ok && p->removed && amb > p->amb_on - 8.0) {
+			} else if (amb_ok && p->removed && p->amb_on > 60.0 && amb > p->amb_on - 15.0) {
 				p->removed = false; p->removed_n = 0;
-				/* Probe returned to the grill (e.g. after wrapping ribs): purge stale pre-wrap slope. */
+				p->amb_hist_len = 0; p->amb_hist_head = 0; p->amb_hist_last_t = 0;
+				if (p->auto_removed) {
+					p->auto_removed = false;
+					p->resting = false;
+					p->rest_done = false;
+					p->rest_end_t = 0;
+					p->rest_watch = false;
+					LOGI("notify", "%s ambient recovered to %.0f C; returned to grill, cancelling auto-rest", p->label, amb);
+				}
+				/* Probe returned to the grill (e.g. after wrapping ribs or closing lid): purge stale slope. */
 				purge_stale_hist(p);
 			} else if (!p->removed) p->removed_n = 0;
 		}
@@ -1557,8 +1583,8 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			double raw = 0;
 			if (p->pde_init && isfinite(cook_c) && cook_c > t + 2.0) {
 				if (p->rest_c > 0) {
-					/* Bisection for exact pull temp where pull + k * pde_carry(pull) == aim */
-					double aim = p->rest_c + PF_REST_MARGIN_C;
+					/* Bisection for exact pull temp where pull + k * pde_carry(pull) == rest_c */
+					double aim = p->rest_c;
 					double k_corr = pf_carryover_k_ex(p->meat, eff_mm, cook_c);
 					double lo = fmax(t - 2.0, p->rest_c - CARRY_LEARNED_MAX_C), hi = p->rest_c;
 					if (lo > hi) lo = hi;
@@ -1593,7 +1619,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			if (p->rest_c > 0) {
 				double k_corr = pf_carryover_k_ex(p->meat, eff_mm, cook_c);
 				double carry = pf_clamp(p->carry_sm_c * k_corr, 0.0, CARRY_LEARNED_MAX_C);
-				double off = p->rest_c + PF_REST_MARGIN_C - carry;
+				double off = p->rest_c - carry;
 				double safe_floor = pf_notify_safe_pull_floor_c(p->meat, p->done, p->rest_c);
 				if (safe_floor > 0 && off < safe_floor) off = safe_floor;
 				if (off > p->rest_c) off = p->rest_c;
@@ -1648,7 +1674,7 @@ void pf_notify_tick(pf_notify *n, const pf_sensors *s, pf_mode mode, double now,
 			LOGI("notify", "%s rest complete (%d min) at %.1f C", p->label, p->rest_min, t);
 		}
 
-		if (p->target_c > 0 && !p->reached) {
+		if (p->target_c > 0 && !p->reached && !p->resting && !p->removed) {
 			if (t >= p->target_c) {
 				/* Wireless probes start rest_watch on actual ambient drop (removal from heat);
 				 * wired probes (no companion ambient) start rest_watch here with on-grate guard above. */
